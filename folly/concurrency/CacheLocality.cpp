@@ -14,10 +14,13 @@
  * limitations under the License.
  */
 
+#if !defined(_MSC_VER) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1 // for RTLD_NOLOAD, RTLD_DEFAULT, sched_getcpu
+#endif
+
 #include <folly/concurrency/CacheLocality.h>
 
 #ifndef _MSC_VER
-#define _GNU_SOURCE 1 // for RTLD_NOLOAD
 #include <dlfcn.h>
 #endif
 #include <string.h>
@@ -39,6 +42,7 @@
 #include <folly/hash/Hash.h>
 #include <folly/lang/Exception.h>
 #include <folly/portability/Fcntl.h>
+#include <folly/portability/Sched.h>
 #include <folly/portability/Unistd.h>
 #include <folly/system/ThreadId.h>
 
@@ -433,6 +437,40 @@ Getcpu::Func Getcpu::resolveVdsoFunc() {
 #endif
 }
 
+#if defined(__linux__) && defined(__GLIBC__) && !defined(FOLLY_SANITIZE_MEMORY)
+static int rseqGetcpu(unsigned* cpu, unsigned* node, void* /* unused */) {
+  if (cpu != nullptr) {
+    const int c = sched_getcpu();
+    if (c >= 0) [[likely]] {
+      *cpu = static_cast<unsigned>(c);
+    } else {
+      FallbackGetcpuType::getcpu(cpu, nullptr, nullptr);
+    }
+  }
+  if (node != nullptr) {
+    *node = 0;
+  }
+  return 0;
+}
+#endif
+
+Getcpu::Func Getcpu::resolveRseqFunc() {
+#if !defined(__linux__) || !defined(__GLIBC__) || defined(FOLLY_SANITIZE_MEMORY)
+  return nullptr;
+#else
+  // In glibc 2.35+ (and RHEL 9's backported glibc 2.34), __rseq_size >= 20
+  // indicates an active per-thread rseq registration, guaranteeing
+  // sched_getcpu() is a fast userspace TLS read rather than a syscall.
+  constexpr unsigned kMinRseqSize = 20;
+  const auto* rseqSize =
+      static_cast<const unsigned*>(dlsym(RTLD_DEFAULT, "__rseq_size"));
+  if (rseqSize == nullptr || *rseqSize < kMinRseqSize || sched_getcpu() < 0) {
+    return nullptr;
+  }
+  return &rseqGetcpu;
+#endif
+}
+
 /////////////// SequentialThreadId
 uint64_t SequentialThreadId::get() {
   return get_unique_thread_id();
@@ -510,6 +548,9 @@ bool AccessSpreaderBase::initialize(
 LLCAccessSpreader::LLCAccessSpreader(PrivateTag) {
 #ifdef __linux__
   auto getcpu = Getcpu::resolveVdsoFunc();
+  if (getcpu == nullptr) {
+    getcpu = Getcpu::resolveRseqFunc();
+  }
   getcpu_ = getcpu ? getcpu : &FallbackGetcpuType::getcpu;
 
   // /proc/cpuinfo does not have accurate LLC info, we need to force a read

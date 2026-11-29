@@ -39,8 +39,8 @@ namespace folly {
 // trying to dynamically optimize cache locality: CacheLocality reads
 // cache sharing information from procfs or sysfs to determine how CPUs
 // should be grouped to minimize contention, Getcpu provides fast access
-// to the current CPU via __vdso_getcpu, and AccessSpreader uses these two
-// to optimally spread accesses among a predetermined number of stripes.
+// to the current CPU via __vdso_getcpu or rseq, and AccessSpreader uses these
+// two to optimally spread accesses among a predetermined number of stripes.
 //
 // AccessSpreader<>::current(n) microbenchmarks at 22 nanos, which is
 // substantially less than the cost of a cache miss.  This means that we
@@ -141,8 +141,8 @@ struct CacheLocality {
   explicit CacheLocality(std::vector<std::vector<size_t>> equivClasses);
 };
 
-/// Knows how to derive a function pointer to the VDSO implementation of
-/// getcpu(2), if available
+/// Knows how to derive a function pointer to a fast userspace implementation
+/// of getcpu(2), if available
 struct Getcpu {
   /// Function pointer to a function with the same signature as getcpu(2).
   using Func = int (*)(unsigned* cpu, unsigned* node, void* unused);
@@ -151,6 +151,12 @@ struct Getcpu {
   /// available, or nullptr otherwise.  This function may be quite
   /// expensive, be sure to cache the result.
   static Func resolveVdsoFunc();
+
+  /// Returns a pointer to an rseq-backed userspace implementation of
+  /// getcpu(2), if available, or nullptr otherwise.  Only populates cpu
+  /// (sets *node = 0 if non-null).  This function may be quite expensive,
+  /// be sure to cache the result.
+  static Func resolveRseqFunc();
 };
 
 struct SequentialThreadId {
@@ -163,7 +169,7 @@ struct HashingThreadId {
 
 /// A class that lazily binds a unique (for each implementation of Atom)
 /// identifier to a thread.  This is a fallback mechanism for the access
-/// spreader if __vdso_getcpu can't be loaded
+/// spreader if neither __vdso_getcpu nor rseq can be loaded
 template <typename ThreadId>
 struct FallbackGetcpu {
   /// Fills the thread id into the cpu and node out params (if they
@@ -239,7 +245,7 @@ class AccessSpreaderBase {
 /// in both 2.6 and 3.2 kernels).
 ///
 /// If available (and not using the deterministic testing implementation)
-/// AccessSpreader uses the getcpu system call via VDSO and the
+/// AccessSpreader uses fast userspace getcpu (via VDSO or rseq) and the
 /// precise locality information retrieved from sysfs by CacheLocality.
 /// This provides optimal anti-sharing at a fraction of the cost of a
 /// cache miss.
@@ -251,10 +257,10 @@ class AccessSpreaderBase {
 /// 16 core system plus hyperthreading (32 cpus), each core will get its
 /// own stripe and there will be no cache sharing at all.
 ///
-/// AccessSpreader has a fallback mechanism for when __vdso_getcpu can't be
-/// loaded, or for use during deterministic testing.  Using sched_getcpu
-/// or the getcpu syscall would negate the performance advantages of
-/// access spreading, so we use a thread-local value and a shared atomic
+/// AccessSpreader has a fallback mechanism for when neither __vdso_getcpu
+/// nor rseq is available, or for use during deterministic testing.
+/// Falling back to the getcpu syscall would negate the performance advantages
+/// of access spreading, so we use a thread-local value and a shared atomic
 /// counter to spread access out.  On systems lacking both a fast getcpu()
 /// and TLS, we hash the thread id to spread accesses.
 ///
@@ -369,8 +375,13 @@ struct AccessSpreader : private detail::AccessSpreaderBase {
 
   /// Returns the best getcpu implementation for Atom
   static Getcpu::Func pickGetcpuFunc() {
-    auto best = Getcpu::resolveVdsoFunc();
-    return best ? best : &FallbackGetcpuType::getcpu;
+    if (auto best = Getcpu::resolveVdsoFunc()) {
+      return best;
+    }
+    if (auto best = Getcpu::resolveRseqFunc()) {
+      return best;
+    }
+    return &FallbackGetcpuType::getcpu;
   }
 
   // The function to call for fast lookup of getcpu is a singleton, as
