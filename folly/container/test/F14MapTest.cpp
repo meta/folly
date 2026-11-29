@@ -2322,6 +2322,20 @@ TEST(F14FastMap, disabledDoubleTransparent) {
   EXPECT_TRUE(map.find(C{20}) == map.end());
 }
 
+namespace {
+struct ConvertibleToString {
+  /* implicit */ operator std::string() const { return "foo"; }
+};
+} // namespace
+
+TEST(F14FastMap, keyConvertibleOnlyToStringIsNotTransparent) {
+  F14FastMap<std::string, int> map;
+  map.emplace(ConvertibleToString{}, 1);
+  map.try_emplace(ConvertibleToString{}, 2);
+  const F14FastMap<std::string, int> expected{{"foo", 1}};
+  EXPECT_EQ(map, expected);
+}
+
 template <typename M>
 void runRandomInsertOrderTest() {
   if (FOLLY_F14_PERTURB_INSERTION_ORDER) {

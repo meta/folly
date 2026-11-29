@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <concepts>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -99,6 +100,8 @@ struct TransparentRangeEqualTo {
       std::is_base_of<detail::TransparentRangeEqualTo<T>, TOtherHash>;
 
   template <typename U1, typename U2>
+    requires std::constructible_from<Range<T const*>, U1 const&> &&
+      std::constructible_from<Range<T const*>, U2 const&>
   bool operator()(U1 const& lhs, U2 const& rhs) const {
     return Range<T const*>{lhs} == Range<T const*>{rhs};
   }
@@ -120,6 +123,8 @@ struct TransparentRangeEqualTo<char> {
       std::is_base_of<detail::TransparentRangeEqualTo<char>, TOtherHash>;
 
   template <typename U1, typename U2>
+    requires std::constructible_from<StringPiece, U1 const&> &&
+      std::constructible_from<StringPiece, U2 const&>
   bool operator()(U1 const& lhs, U2 const& rhs) const {
     StringPiece l{lhs};
     StringPiece r{rhs};
@@ -142,6 +147,7 @@ struct TransparentRangeHash {
       std::is_base_of<detail::TransparentRangeHash<T>, TOtherHash>;
 
   template <typename U>
+    requires std::constructible_from<Range<T const*>, U const&>
   std::size_t operator()(U const& stringish) const {
     return hasher<Range<T const*>>{}(Range<T const*>{stringish});
   }
@@ -157,6 +163,7 @@ struct TransparentRangeHash<char> {
       std::is_base_of<detail::TransparentRangeHash<char>, TOtherHash>;
 
   template <typename U>
+    requires std::constructible_from<StringPiece, U const&>
   std::size_t operator()(U const& stringish) const {
     auto sp = StringPiece{stringish};
     return static_cast<std::size_t>(folly::hash::rapidhashNano_with_seed(

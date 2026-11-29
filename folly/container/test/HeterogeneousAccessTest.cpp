@@ -17,7 +17,9 @@
 #include <folly/container/HeterogeneousAccess.h>
 
 #include <set>
+#include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 #include <folly/FBString.h>
@@ -49,6 +51,10 @@ struct StringVector {
   [[maybe_unused]] /* implicit */ operator Range<std::string const*>() const {
     return {&data_[0], data_.size()};
   }
+};
+
+struct ConvertibleToString {
+  [[maybe_unused]] /* implicit */ operator std::string() const { return {}; }
 };
 
 } // namespace
@@ -115,6 +121,18 @@ TEST(HeterogeneousAccess, transparentIsNotSelected) {
   checkNotTransparent<float>();
   checkNotTransparent<std::pair<StringPiece, StringPiece>>();
   checkNotTransparent<StringVector>(); // no folly::hasher for Range
+}
+
+TEST(HeterogeneousAccess, transparentRequiresRangeArguments) {
+  static_assert(
+      !std::is_invocable_v<
+          HeterogeneousAccessHash<std::string>,
+          ConvertibleToString const&>);
+  static_assert(
+      !std::is_invocable_v<
+          HeterogeneousAccessEqualTo<std::string>,
+          ConvertibleToString const&,
+          std::string_view const&>);
 }
 
 template <typename L, typename R, typename S>
