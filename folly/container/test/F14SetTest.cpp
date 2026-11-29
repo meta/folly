@@ -1037,31 +1037,51 @@ template <typename S>
 void runCopyFindsKeyOverflowedFromEmptyChunk() {
   // Four chunks for every policy: with an identity hash, multiples of 4 share
   // chunk 0, so once it is full (12 or 14 slots) the rest overflow out of it.
+  //
+  // ASAN builds perform spurious rehashes with 1/size() probability on
+  // inserts past the initial reserve, which can move the overflowed key back
+  // into its home chunk and destroy the layout below. Rebuild until the
+  // required shape is observed instead of assuming the first attempt has it.
   S set;
-  set.reserve(32);
-  for (uint64_t key = 0; key < 60; key += 4) {
-    set.insert(key);
-  }
-  // Chunk 0 is now empty but still counts the overflowed key 56.
-  for (uint64_t key = 0; key < 56; key += 4) {
-    set.erase(key);
-  }
-  for (uint64_t key = 1; key < 32; ++key) {
-    if (key % 4 != 0) {
+#if FOLLY_F14_VECTOR_INTRINSICS_AVAILABLE
+  F14TableStats stats;
+  int constexpr kMaxSetupAttempts = 10;
+  int attempt = 0;
+#endif
+  for (;;) {
+    set = S{};
+    set.reserve(32);
+    for (uint64_t key = 0; key < 60; key += 4) {
       set.insert(key);
     }
-  }
+    // Chunk 0 is now empty but still counts the overflowed key 56.
+    for (uint64_t key = 0; key < 56; key += 4) {
+      set.erase(key);
+    }
+    for (uint64_t key = 1; key < 32; ++key) {
+      if (key % 4 != 0) {
+        set.insert(key);
+      }
+    }
 #if FOLLY_F14_VECTOR_INTRINSICS_AVAILABLE
-  auto stats = F14TableStats::compute(set);
-  ASSERT_EQ(stats.chunkCount, std::size_t{4});
-  if (!FOLLY_F14_PERTURB_INSERTION_ORDER) {
-    // The layout the test relies on: one chunk is empty while it still counts
-    // the overflowed key.  Debug builds randomise placement, so it is only
-    // guaranteed without that.
-    ASSERT_GE(stats.chunkOccupancyHisto.at(0), 1);
-    ASSERT_GE(stats.chunkOutboundOverflowHisto.size(), std::size_t{2});
-  }
+    stats = F14TableStats::compute(set);
+    ASSERT_EQ(stats.chunkCount, std::size_t{4});
+    if (FOLLY_F14_PERTURB_INSERTION_ORDER) {
+      // Debug builds randomise placement, so the layout below is not
+      // guaranteed there.
+      break;
+    }
+    if (stats.chunkOccupancyHisto.at(0) >= 1 &&
+        stats.chunkOutboundOverflowHisto.size() >= std::size_t{2}) {
+      break;
+    }
+    ASSERT_LT(attempt, kMaxSetupAttempts)
+        << "could not establish an empty chunk with outbound overflow";
+    ++attempt;
+#else
+    break;
 #endif
+  }
 
   S copy{set};
   EXPECT_EQ(copy.size(), set.size());
