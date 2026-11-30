@@ -532,7 +532,7 @@ TEST(DwarfUtil, SplitDwarfAllowsDotDotIndexedName) {
   EXPECT_FALSE(result.splitCU.hasValue());
 }
 
-std::vector<uint8_t> unitAbbreviations() {
+std::vector<uint8_t> unitAbbreviations(uint64_t cuHighPcForm = DW_FORM_addr) {
   std::vector<uint8_t> bytes;
   appendAbbreviation(
       bytes,
@@ -544,7 +544,7 @@ std::vector<uint8_t> unitAbbreviations() {
           {DW_AT_comp_dir, DW_FORM_string},
           {DW_AT_name, DW_FORM_string},
           {DW_AT_low_pc, DW_FORM_addr},
-          {DW_AT_high_pc, DW_FORM_addr},
+          {DW_AT_high_pc, cuHighPcForm},
       });
   appendAbbreviation(
       bytes,
@@ -695,6 +695,16 @@ void appendCompileUnitDie(std::vector<uint8_t>& info) {
   appendCString(info, "main.cpp");
   append<uintptr_t>(info, kUnitLowPc);
   append<uintptr_t>(info, kUnitHighPc);
+}
+
+void appendCompileUnitDieWithOffsetHighPc(
+    std::vector<uint8_t>& info, uint64_t highPcOffset) {
+  appendULEB(info, kCompileUnitCode);
+  append<uint32_t>(info, 0); // DW_AT_stmt_list
+  appendCString(info, "/build");
+  appendCString(info, "main.cpp");
+  append<uintptr_t>(info, kUnitLowPc);
+  appendULEB(info, highPcOffset);
 }
 
 // Returns the offset to use as DW_AT_abstract_origin.
@@ -1000,6 +1010,31 @@ TEST(DwarfLineNumberVM, FindsDefineFileAfterFixedAdvancePc) {
 
   EXPECT_EQ("extra.cpp", file.file());
   EXPECT_EQ(1, line);
+}
+
+TEST(DwarfImpl, TreatsOffsetHighPcAsLowPcRelative) {
+  // The compilation unit range is [kUnitLowPc, kUnitLowPc + 0x100): the query
+  // address is covered by the compilation unit, the line program, and the
+  // subprogram. Reading the offset high_pc as an absolute address would
+  // reject the unit because the query address is above the raw offset value.
+  InlineUnit unit;
+  unit.abbrev = unitAbbreviations(DW_FORM_udata);
+  appendCompileUnitDieWithOffsetHighPc(unit.info, 0x100);
+  appendSubprogramDie(unit.info);
+  appendChildrenTerminator(unit.info); // subprogram
+  appendChildrenTerminator(unit.info); // compile unit
+  auto units = unit.units();
+  DwarfImpl dwarf(nullptr, units, LocationInfoMode::FULL);
+  SymbolizedFrame frame;
+
+  ASSERT_TRUE(dwarf.findLocation(
+      kUnitLowPc + 0x50,
+      frame,
+      folly::Range<SymbolizedFrame*>{},
+      ignoreParameterName));
+
+  EXPECT_STREQ("caller", frame.name);
+  EXPECT_TRUE(frame.location.hasFileAndLine);
 }
 
 TEST(DwarfImpl, TreatsGnuAddrIndexHighPcAsAddress) {

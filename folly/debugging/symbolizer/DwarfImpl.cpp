@@ -325,6 +325,7 @@ bool DwarfImpl::findLocation(
   folly::Optional<folly::StringPiece> mainFileName;
   folly::Optional<uint64_t> baseAddrCU;
   folly::Optional<uint64_t> rangesOffset;
+  folly::Optional<uint64_t> pendingHighPcOffset;
   bool seenLowPC = false;
   bool seenHighPC = false;
   enum : unsigned {
@@ -398,6 +399,14 @@ bool DwarfImpl::findLocation(
           }
           seenLowPC = true;
           if (seenHighPC) {
+            if (pendingHighPcOffset) {
+              uint64_t end = 0;
+              if (!folly::checked_add(
+                      &end, *baseAddrCU, *pendingHighPcOffset) ||
+                  address >= end) {
+                return false;
+              }
+            }
             foundAddress = true;
           } else if (rangesOffset) {
             auto rangeMatch = isAddressInRangeList(
@@ -421,8 +430,20 @@ bool DwarfImpl::findLocation(
         }
         expectedAttributes &= ~kHighPCOrRanges;
         if (!foundAddress) {
-          if (address >= *value) {
-            return false;
+          if (isHighPcAddressForm(attr.spec.form)) {
+            if (address >= *value) {
+              return false;
+            }
+          } else if (seenLowPC) {
+            uint64_t end = 0;
+            if (!folly::checked_add(&end, *baseAddrCU, *value) ||
+                address >= end) {
+              return false;
+            }
+          } else {
+            // low_pc has not been seen yet; resolve the offset when it
+            // arrives.
+            pendingHighPcOffset = *value;
           }
           seenHighPC = true;
           foundAddress = seenLowPC;
