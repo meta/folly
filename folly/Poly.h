@@ -448,12 +448,12 @@ struct PolyVal : PolyImpl<I> {
 
   /**
    * Construct a Poly<I> from a concrete type that satisfies the I concept
-   * \note This uses SFINAE rather than a `requires`-clause: `ModelsInterface`
-   *     checks whether `Poly<I>` is constructible from `T`, which recurses
-   *     into this constructor. SFINAE tolerates that, but constraint
-   *     satisfaction rejects it as depending on itself.
+   * \note The defaulted readiness probe precedes constraint checking so a
+   *     recursive construction probe can reject an incomplete
+   * `ModelsInterface`.
    */
-  template <class T, std::enable_if_t<ModelsInterface<T, I>::value, int> = 0>
+  template <class T, bool Ready = requires { ModelsInterface<T, I>::value; }>
+    requires(Ready && ModelsInterface<T, I>::value)
   /* implicit */ PolyVal(T&& t);
 
   /**
@@ -467,9 +467,9 @@ struct PolyVal : PolyImpl<I> {
   /**
    * Assign to this `Poly<I>` from a concrete type that satisfies the `I`
    * concept.
-   * \note Uses SFINAE for the same reason as the converting constructor.
    */
-  template <class T, std::enable_if_t<ModelsInterface<T, I>::value, int> = 0>
+  template <class T, bool Ready = requires { ModelsInterface<T, I>::value; }>
+    requires(Ready && ModelsInterface<T, I>::value)
   Poly<I>& operator=(T&& t);
 
   /**
@@ -525,12 +525,12 @@ struct PolyRef : private PolyImpl<I> {
   /**
    * Construct a `Poly<I>` from a concrete type that satisfies concept `I`.
    * \post `!poly_empty(*this)`
-   * \note This uses SFINAE rather than a `requires`-clause: `ModelsInterface`
-   *     checks whether `Poly<I>` is constructible from `T`, which recurses
-   *     into this constructor. SFINAE tolerates that, but constraint
-   *     satisfaction rejects it as depending on itself.
+   * \note The defaulted readiness probe precedes constraint checking so a
+   *     recursive construction probe can reject an incomplete
+   * `ModelsInterface`.
    */
-  template <class T, std::enable_if_t<ModelsInterface<T, I>::value, int> = 0>
+  template <class T, bool Ready = requires { ModelsInterface<T, I>::value; }>
+    requires(Ready && ModelsInterface<T, I>::value)
   /* implicit */ PolyRef(T&& t) noexcept;
 
   /**
@@ -555,9 +555,9 @@ struct PolyRef : private PolyImpl<I> {
   /**
    * Assign to a `Poly<I>` from a concrete type that satisfies concept `I`.
    * \post `!poly_empty(*this)`
-   * \note Uses SFINAE for the same reason as the converting constructor.
    */
-  template <class T, std::enable_if_t<ModelsInterface<T, I>::value, int> = 0>
+  template <class T, bool Ready = requires { ModelsInterface<T, I>::value; }>
+    requires(Ready && ModelsInterface<T, I>::value)
   Poly<I>& operator=(T&& t) noexcept;
 
   /**

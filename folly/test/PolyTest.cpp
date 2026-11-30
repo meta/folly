@@ -397,6 +397,39 @@ TEST(Poly, Singular) {
 }
 
 namespace {
+struct recursive_foo : foo_ {
+  using foo_::foo_;
+  recursive_foo(Poly<Foo> const&) = delete;
+};
+} // namespace
+
+TEST(Poly, RecursiveConstruction) {
+  const recursive_foo source{42};
+  Poly<Foo> p = source;
+  int i = 1;
+  p.foo(i);
+  EXPECT_EQ(43, i);
+  EXPECT_EQ(typeid(recursive_foo), poly_type(p));
+
+  p = recursive_foo{68};
+  i = 1;
+  p.foo(i);
+  EXPECT_EQ(69, i);
+
+  recursive_foo first{42};
+  recursive_foo second{68};
+  Poly<Foo&> r = first;
+  EXPECT_EQ(&first, &poly_cast<recursive_foo>(r));
+  r = second;
+  EXPECT_EQ(&second, &poly_cast<recursive_foo>(r));
+
+  static_assert(std::is_constructible_v<Poly<Foo>, recursive_foo>);
+  static_assert(std::is_assignable_v<Poly<Foo>&, recursive_foo const&>);
+  static_assert(!std::is_constructible_v<Poly<Foo>, int>);
+  static_assert(!std::is_assignable_v<Poly<Foo>&, int>);
+}
+
+namespace {
 struct FooBar : PolyExtends<Foo> {
   template <class Base>
   struct Interface : Base {

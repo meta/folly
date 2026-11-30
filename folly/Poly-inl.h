@@ -44,7 +44,8 @@ inline Poly<I>& PolyVal<I>::operator=(PolyVal that) noexcept {
 }
 
 template <class I>
-template <class T, std::enable_if_t<ModelsInterface<T, I>::value, int>>
+template <class T, bool Ready>
+  requires(Ready && ModelsInterface<T, I>::value)
 inline PolyVal<I>::PolyVal(T&& t) {
   using U = std::decay_t<T>;
   static_assert(
@@ -81,7 +82,8 @@ inline PolyVal<I>::PolyVal(Poly<I2> that) {
 }
 
 template <class I>
-template <class T, std::enable_if_t<ModelsInterface<T, I>::value, int>>
+template <class T, bool Ready>
+  requires(Ready && ModelsInterface<T, I>::value)
 inline Poly<I>& PolyVal<I>::operator=(T&& t) {
   *this = PolyVal(static_cast<T&&>(t));
   return static_cast<Poly<I>&>(*this);
@@ -160,7 +162,8 @@ inline Poly<I>& PolyRef<I>::operator=(PolyRef const& that) noexcept {
 }
 
 template <class I>
-template <class T, std::enable_if_t<ModelsInterface<T, I>::value, int>>
+template <class T, bool Ready>
+  requires(Ready && ModelsInterface<T, I>::value)
 inline PolyRef<I>::PolyRef(T&& t) noexcept {
   _data_()->pobj_ =
       const_cast<void*>(static_cast<void const*>(std::addressof(t)));
@@ -180,7 +183,8 @@ inline PolyRef<I>::PolyRef(Poly<I2>&& that) noexcept(
 }
 
 template <class I>
-template <class T, std::enable_if_t<ModelsInterface<T, I>::value, int>>
+template <class T, bool Ready>
+  requires(Ready && ModelsInterface<T, I>::value)
 inline Poly<I>& PolyRef<I>::operator=(T&& t) noexcept {
   *this = PolyRef(static_cast<T&&>(t));
   return static_cast<Poly<I>&>(*this);
