@@ -751,6 +751,17 @@ fb_dirsync_cpp_unittest(
     ],
 )
 
+fb_dirsync_cpp_benchmark(
+    name = "sorted_vector_benchmark",
+    srcs = ["SortedVectorBenchmark.cpp"],
+    deps = [
+        "//folly:benchmark",
+        "//folly:conv",
+        "//folly/container:sorted_vector_types",
+        "//folly/init:init",
+    ],
+)
+
 fb_dirsync_cpp_unittest(
     name = "sorted_vector_types_test",
     srcs = ["sorted_vector_test.cpp"],

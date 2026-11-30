@@ -65,6 +65,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <memory>
@@ -80,6 +81,7 @@
 #include <folly/Utility.h>
 #include <folly/container/range_traits.h>
 #include <folly/lang/Access.h>
+#include <folly/lang/Builtin.h>
 #include <folly/lang/Exception.h>
 #include <folly/memory/MemoryResource.h>
 #include <folly/small_vector.h>
@@ -240,6 +242,107 @@ void bulk_insert(
             return !cmp(a, b);
           }),
       cont.end());
+}
+
+// Key projections from container elements: sets compare elements directly,
+// maps compare the first member of each pair.
+using sorted_vector_set_key = std::identity;
+
+struct sorted_vector_map_key {
+  template <typename Pair>
+  constexpr const auto& operator()(const Pair& pair) const noexcept {
+    return pair.first;
+  }
+};
+
+// The branch-free search wins only when each probe is one inline load and one
+// cheap comparison.  Custom comparators may be arbitrarily expensive, keys
+// like std::string load out-of-line data, and non-contiguous containers may
+// add an indirection per probe; in those cases the branching search is faster
+// because the CPU speculatively loads ahead along the predicted path.
+template <
+    typename Iter,
+    typename K,
+    typename Compare,
+    typename Proj,
+    typename Key = std::remove_cvref_t<
+        std::invoke_result_t<const Proj&, std::iter_reference_t<Iter>>>>
+inline constexpr bool sorted_vector_branch_free_search_v =
+    std::contiguous_iterator<Iter> && std::is_scalar_v<Key> &&
+    std::is_scalar_v<K> &&
+    (std::is_same_v<Compare, std::less<Key>> ||
+     std::is_same_v<Compare, std::less<>>);
+
+// Returns {lower_bound, upper_bound} of key in one downward pass over
+// [first, last), with no data-dependent branches: each step advances both
+// bounds with conditional moves, so lookups of unpredictable keys do not pay
+// a branch misprediction per step.  The unpredictable hint keeps the compiler
+// from turning the conditional moves back into branches.  The two bounds are
+// independent, so when a caller uses only one, optimized builds drop the
+// other.
+// https://mhdm.dev/posts/sb_lower_bound/
+template <typename Iter, typename K, typename Compare, typename Proj>
+std::pair<Iter, Iter> sorted_vector_branch_free_bounds(
+    Iter first, Iter last, const K& key, Compare comp, Proj proj) {
+  auto lower = first;
+  auto upper = first;
+  auto len = last - first;
+  while (len > 0) {
+    auto const half = len / 2;
+    auto const step = len - half;
+    lower += FOLLY_BUILTIN_UNPREDICTABLE(comp(proj(lower[half]), key))
+        ? step
+        : decltype(len){0};
+    upper += FOLLY_BUILTIN_UNPREDICTABLE(!comp(key, proj(upper[half])))
+        ? step
+        : decltype(len){0};
+    len = half;
+  }
+  return {lower, upper};
+}
+
+template <typename Iter, typename K, typename Compare, typename Proj>
+Iter sorted_vector_lower_bound(
+    Iter first, Iter last, const K& key, Compare comp, Proj proj) {
+  if constexpr (sorted_vector_branch_free_search_v<Iter, K, Compare, Proj>) {
+    return sorted_vector_branch_free_bounds(first, last, key, comp, proj).first;
+  } else {
+    return std::lower_bound(
+        first, last, key, [&](const auto& element, const K& k) {
+          return comp(proj(element), k);
+        });
+  }
+}
+
+template <typename Iter, typename K, typename Compare, typename Proj>
+Iter sorted_vector_upper_bound(
+    Iter first, Iter last, const K& key, Compare comp, Proj proj) {
+  if constexpr (sorted_vector_branch_free_search_v<Iter, K, Compare, Proj>) {
+    return sorted_vector_branch_free_bounds(first, last, key, comp, proj)
+        .second;
+  } else {
+    return std::upper_bound(
+        first, last, key, [&](const K& k, const auto& element) {
+          return comp(k, proj(element));
+        });
+  }
+}
+
+template <typename Iter, typename K, typename Compare, typename Proj>
+std::pair<Iter, Iter> sorted_vector_equal_range(
+    Iter first, Iter last, const K& key, Compare comp, Proj proj) {
+  if constexpr (sorted_vector_branch_free_search_v<Iter, K, Compare, Proj>) {
+    return sorted_vector_branch_free_bounds(first, last, key, comp, proj);
+  } else if constexpr (std::is_same_v<Proj, sorted_vector_set_key>) {
+    return std::equal_range(first, last, key, comp);
+  } else {
+    // std::equal_range needs a comparator that accepts both argument orders
+    // of element and key, which the projected comparator does not provide.
+    return {
+        sorted_vector_lower_bound(first, last, key, comp, proj),
+        sorted_vector_upper_bound(first, last, key, comp, proj),
+    };
+  }
 }
 
 } // namespace detail
@@ -722,68 +825,80 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
   }
 
   iterator lower_bound(const key_type& key) [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return std::lower_bound(begin(), end(), key, key_comp());
+    return detail::sorted_vector_lower_bound(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
   }
 
   const_iterator lower_bound(const key_type& key) const
       [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return std::lower_bound(begin(), end(), key, key_comp());
+    return detail::sorted_vector_lower_bound(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
   }
 
   template <typename K>
     requires is_transparent_v<Compare>
   iterator lower_bound(const K& key) [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return std::lower_bound(begin(), end(), key, key_comp());
+    return detail::sorted_vector_lower_bound(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
   }
 
   template <typename K>
     requires is_transparent_v<Compare>
   const_iterator lower_bound(const K& key) const
       [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return std::lower_bound(begin(), end(), key, key_comp());
+    return detail::sorted_vector_lower_bound(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
   }
 
   iterator upper_bound(const key_type& key) [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return std::upper_bound(begin(), end(), key, key_comp());
+    return detail::sorted_vector_upper_bound(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
   }
 
   const_iterator upper_bound(const key_type& key) const
       [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return std::upper_bound(begin(), end(), key, key_comp());
+    return detail::sorted_vector_upper_bound(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
   }
 
   template <typename K>
     requires is_transparent_v<Compare>
   iterator upper_bound(const K& key) [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return std::upper_bound(begin(), end(), key, key_comp());
+    return detail::sorted_vector_upper_bound(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
   }
 
   template <typename K>
     requires is_transparent_v<Compare>
   const_iterator upper_bound(const K& key) const
       [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return std::upper_bound(begin(), end(), key, key_comp());
+    return detail::sorted_vector_upper_bound(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
   }
 
   std::pair<iterator, iterator> equal_range(const key_type& key) {
-    return std::equal_range(begin(), end(), key, key_comp());
+    return detail::sorted_vector_equal_range(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
   }
 
   std::pair<const_iterator, const_iterator> equal_range(
       const key_type& key) const {
-    return std::equal_range(begin(), end(), key, key_comp());
+    return detail::sorted_vector_equal_range(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
   }
 
   template <typename K>
     requires is_transparent_v<Compare>
   std::pair<iterator, iterator> equal_range(const K& key) {
-    return std::equal_range(begin(), end(), key, key_comp());
+    return detail::sorted_vector_equal_range(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
   }
 
   template <typename K>
     requires is_transparent_v<Compare>
   std::pair<const_iterator, const_iterator> equal_range(const K& key) const {
-    return std::equal_range(begin(), end(), key, key_comp());
+    return detail::sorted_vector_equal_range(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
   }
 
   void swap(sorted_vector_set& o) noexcept(
@@ -1678,27 +1793,33 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
 
   template <typename Self, typename K>
   static self_iterator_t<Self> lower_bound(Self& self, K const& key) {
-    auto f = [c = self.key_comp()](auto const& a, K const& b) {
-      return c(a.first, b);
-    };
-    return std::lower_bound(self.begin(), self.end(), key, f);
+    return detail::sorted_vector_lower_bound(
+        self.begin(),
+        self.end(),
+        key,
+        self.key_comp(),
+        detail::sorted_vector_map_key{});
   }
 
   template <typename Self, typename K>
   static self_iterator_t<Self> upper_bound(Self& self, K const& key) {
-    auto f = [c = self.key_comp()](K const& a, auto const& b) {
-      return c(a, b.first);
-    };
-    return std::upper_bound(self.begin(), self.end(), key, f);
+    return detail::sorted_vector_upper_bound(
+        self.begin(),
+        self.end(),
+        key,
+        self.key_comp(),
+        detail::sorted_vector_map_key{});
   }
 
   template <typename Self, typename K>
   static std::pair<self_iterator_t<Self>, self_iterator_t<Self>> equal_range(
       Self& self, K const& key) {
-    // Note: std::equal_range can't be passed a functor that takes
-    // argument types different from the iterator value_type, so we
-    // have to do this.
-    return {lower_bound(self, key), upper_bound(self, key)};
+    return detail::sorted_vector_equal_range(
+        self.begin(),
+        self.end(),
+        key,
+        self.key_comp(),
+        detail::sorted_vector_map_key{});
   }
 
   template <typename Self, typename K>

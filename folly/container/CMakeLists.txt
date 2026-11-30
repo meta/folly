@@ -325,6 +325,7 @@ folly_add_library(
     folly_container_range_traits
     folly_cpp_attributes
     folly_lang_access
+    folly_lang_builtin
     folly_lang_exception
     folly_memory_memory_resource
     folly_scope_guard

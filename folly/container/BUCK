@@ -385,6 +385,7 @@ fb_dirsync_cpp_library(
         "//folly:traits",
         "//folly:utility",
         "//folly/lang:access",
+        "//folly/lang:builtin",
         "//folly/lang:exception",
         "//folly/memory:memory_resource",
     ],

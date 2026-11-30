@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <deque>
 #include <functional>
 #include <iterator>
 #include <list>
@@ -1728,4 +1729,87 @@ TEST(SortedVectorTypes, AsSpan) {
   // Custom contiguous containers expose as_span too.
   folly::small_sorted_vector_map<int, int> sm{{1, 1}};
   EXPECT_EQ(sm.as_span().size(), 1);
+}
+
+TEST(SortedVectorTypes, BoundsMatchStdAlgorithmsForEverySize) {
+  for (int size = 0; size <= 33; ++size) {
+    std::vector<int> keys;
+    sorted_vector_set<int> set;
+    sorted_vector_map<int, int> map;
+    for (int i = 0; i < size; ++i) {
+      keys.push_back(2 * i);
+      set.insert(2 * i);
+      map.emplace(2 * i, i);
+    }
+    const auto& cset = set;
+    const auto& cmap = map;
+    for (int probe = -1; probe <= 2 * size; ++probe) {
+      auto const lower =
+          std::lower_bound(keys.begin(), keys.end(), probe) - keys.begin();
+      auto const upper =
+          std::upper_bound(keys.begin(), keys.end(), probe) - keys.begin();
+      SCOPED_TRACE(testing::Message() << "size " << size << " probe " << probe);
+      EXPECT_EQ(set.lower_bound(probe) - set.begin(), lower);
+      EXPECT_EQ(set.upper_bound(probe) - set.begin(), upper);
+      EXPECT_EQ(cset.lower_bound(probe) - cset.begin(), lower);
+      EXPECT_EQ(cset.upper_bound(probe) - cset.begin(), upper);
+      EXPECT_EQ(set.equal_range(probe).first - set.begin(), lower);
+      EXPECT_EQ(set.equal_range(probe).second - set.begin(), upper);
+      EXPECT_EQ(map.lower_bound(probe) - map.begin(), lower);
+      EXPECT_EQ(map.upper_bound(probe) - map.begin(), upper);
+      EXPECT_EQ(cmap.lower_bound(probe) - cmap.begin(), lower);
+      EXPECT_EQ(cmap.upper_bound(probe) - cmap.begin(), upper);
+      EXPECT_EQ(map.equal_range(probe).first - map.begin(), lower);
+      EXPECT_EQ(map.equal_range(probe).second - map.begin(), upper);
+      EXPECT_EQ(cmap.equal_range(probe).first - cmap.begin(), lower);
+      EXPECT_EQ(cmap.equal_range(probe).second - cmap.begin(), upper);
+      EXPECT_EQ(set.contains(probe), lower != upper);
+      EXPECT_EQ(map.contains(probe), lower != upper);
+    }
+  }
+}
+
+TEST(SortedVectorTypes, BranchFreeSearchOnlyForCheapContiguousComparisons) {
+  using folly::detail::sorted_vector_branch_free_search_v;
+  using folly::detail::sorted_vector_map_key;
+  using folly::detail::sorted_vector_set_key;
+  using IntIt = std::vector<int>::const_iterator;
+  using PairIt = std::vector<std::pair<int, int>>::const_iterator;
+
+  static_assert(
+      sorted_vector_branch_free_search_v<
+          IntIt,
+          int,
+          std::less<int>,
+          sorted_vector_set_key>);
+  static_assert(
+      sorted_vector_branch_free_search_v<
+          IntIt,
+          long,
+          std::less<>,
+          sorted_vector_set_key>);
+  static_assert(
+      sorted_vector_branch_free_search_v<
+          PairIt,
+          int,
+          std::less<int>,
+          sorted_vector_map_key>);
+  static_assert(
+      !sorted_vector_branch_free_search_v<
+          IntIt,
+          int,
+          std::greater<int>,
+          sorted_vector_set_key>);
+  static_assert(
+      !sorted_vector_branch_free_search_v<
+          std::deque<int>::const_iterator,
+          int,
+          std::less<int>,
+          sorted_vector_set_key>);
+  static_assert(
+      !sorted_vector_branch_free_search_v<
+          std::vector<std::string>::const_iterator,
+          std::string,
+          std::less<std::string>,
+          sorted_vector_set_key>);
 }
