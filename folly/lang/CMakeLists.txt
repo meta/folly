@@ -315,11 +315,6 @@ folly_add_library(
 )
 
 folly_add_library(
-  NAME uncaught_exceptions
-  EXPORTED_DEPS folly_lang_exception
-)
-
-folly_add_library(
   NAME vector_traits
   HEADERS VectorTraits.h
 )
