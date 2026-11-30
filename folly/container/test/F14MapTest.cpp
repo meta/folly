@@ -1122,8 +1122,13 @@ void runCopyFindsKeyOverflowedFromEmptyChunk() {
       // guaranteed there.
       break;
     }
-    if (stats.chunkOccupancyHisto.at(0) >= 1 &&
-        stats.chunkOutboundOverflowHisto.size() >= std::size_t{2}) {
+    bool const hasEmptyChunkWithOverflow = std::any_of(
+        stats.chunkStats.begin(),
+        stats.chunkStats.end(),
+        [](F14ChunkStats const& chunk) {
+          return chunk.occupancy == 0 && chunk.outboundOverflow > 0;
+        });
+    if (hasEmptyChunkWithOverflow) {
       break;
     }
     ASSERT_LT(attempt, kMaxSetupAttempts)

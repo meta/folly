@@ -37,6 +37,7 @@
 #include <folly/Portability.h>
 #include <folly/ScopeGuard.h>
 #include <folly/Traits.h>
+#include <folly/Utility.h>
 #include <folly/functional/Invoke.h>
 #include <folly/lang/Align.h>
 #include <folly/lang/Assume.h>
@@ -121,6 +122,19 @@
 
 namespace folly {
 
+/// F14ChunkStats
+///
+/// Per-chunk occupancy and overflow counters backing F14TableStats, packed
+/// into 2 bytes: occupancy and hosted overflow share a byte (neither exceeds
+/// 15) and outbound overflow occupies its own byte (it saturates at 254).
+///
+struct F14ChunkStats {
+  std::uint8_t occupancy : 4;
+  std::uint8_t hostedOverflow : 4;
+  std::uint8_t outboundOverflow;
+};
+static_assert(sizeof(F14ChunkStats) == 2);
+
 struct F14TableStats {
   char const* policy;
   std::size_t size{0};
@@ -130,6 +144,7 @@ struct F14TableStats {
   std::vector<std::size_t> chunkOccupancyHisto;
   std::vector<std::size_t> chunkOutboundOverflowHisto;
   std::vector<std::size_t> chunkHostedOverflowHisto;
+  std::vector<F14ChunkStats> chunkStats;
   std::vector<std::size_t> keyProbeLengthHisto;
   std::vector<std::size_t> missProbeLengthHisto;
   std::size_t totalBytes{0};
@@ -3095,6 +3110,7 @@ class F14Table : public Policy {
     std::size_t n1 = 0;
     std::size_t n2 = 0;
     auto cc = bucket_count() == 0 ? 0 : chunkCount();
+    stats.chunkStats.reserve(cc);
     for (std::size_t ci = 0; ci < cc; ++ci) {
       ChunkPtr chunk = chunkAt(ci);
       FOLLY_SAFE_DCHECK(chunk->eof() == (ci == 0), "");
@@ -3111,6 +3127,11 @@ class F14Table : public Policy {
       histoAt(
           stats.chunkOutboundOverflowHisto, chunk->outboundOverflowCount())++;
       histoAt(stats.chunkHostedOverflowHisto, chunk->hostedOverflowCount())++;
+      stats.chunkStats.push_back(
+          F14ChunkStats{
+              to_narrow(chunkOccupied),
+              to_narrow(chunk->hostedOverflowCount()),
+              to_narrow(chunk->outboundOverflowCount())});
 
       while (iter.hasNext()) {
         auto ii = iter.next();

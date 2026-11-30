@@ -25,6 +25,7 @@ FOLLY_GNU_DISABLE_WARNING("-Wdeprecated-declarations")
 #include <folly/container/F14Set.h>
 // clang-format on
 
+#include <algorithm>
 #include <list>
 #include <numeric>
 #include <random>
@@ -1071,8 +1072,13 @@ void runCopyFindsKeyOverflowedFromEmptyChunk() {
       // guaranteed there.
       break;
     }
-    if (stats.chunkOccupancyHisto.at(0) >= 1 &&
-        stats.chunkOutboundOverflowHisto.size() >= std::size_t{2}) {
+    bool const hasEmptyChunkWithOverflow = std::any_of(
+        stats.chunkStats.begin(),
+        stats.chunkStats.end(),
+        [](F14ChunkStats const& chunk) {
+          return chunk.occupancy == 0 && chunk.outboundOverflow > 0;
+        });
+    if (hasEmptyChunkWithOverflow) {
       break;
     }
     ASSERT_LT(attempt, kMaxSetupAttempts)
