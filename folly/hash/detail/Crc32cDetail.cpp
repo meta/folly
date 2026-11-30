@@ -32,7 +32,13 @@
 #include <stdexcept>
 
 #include <folly/CppAttributes.h>
+#include <folly/Portability.h>
 #include <folly/hash/detail/ChecksumDetail.h>
+
+#if FOLLY_AARCH64 && !FOLLY_ARM_FEATURE_CRC32
+#include <folly/system/AuxVector.h>
+#include <cstring>
+#endif
 
 namespace folly {
 namespace detail {
@@ -328,6 +334,57 @@ uint32_t crc32c_hw(const uint8_t* buf, size_t len, uint32_t crc) {
 #elif FOLLY_ARM_FEATURE_CRC32
 
 // crc32c_hw is defined in external/nvidia/hash/detail/Crc32cDetail.cpp
+
+#elif FOLLY_AARCH64
+// Runtime-detected CRC32C hardware acceleration for aarch64 when the compiler
+// was not invoked with -march=native (or +crc).Uses target("+crc") to emit
+// the crc32c* instructions,gated on a runtime HWCAP check.
+
+FOLLY_TARGET_ATTRIBUTE("+crc")
+static uint32_t crc32c_hw_rt_impl(
+    const uint8_t* buf, size_t len, uint32_t crc) {
+  while(len >= 8) {
+    uint64_t val = 0;
+    std::memcpy(&val, buf, 8);
+    asm volatile("crc32cx %w0, %w0, %x1" : "+r"(crc) : "r"(val));
+    len -= 8;
+    buf += 8;
+  }
+  while(len >= 4) {
+    uint32_t val = 0;
+    std::memcpy(&val, buf, 4);
+    asm volatile("crc32cw %w0, %w0, %w1" : "+r"(crc) : "r"(val));
+    len -= 4;
+    buf += 4;
+  }
+  while(len >= 2) {
+    uint16_t val = 0;
+    std::memcpy(&val, buf, 2);
+    asm volatile("crc32ch %w0, %w0, %w1" : "+r"(crc) : "r"(val));
+    len -= 2;
+    buf += 2;
+  }
+  if (len >= 1) {
+    asm volatile("crc32cb %w0, %w0, %w1" : "+r"(crc) : "r"(*buf));
+  }
+  return crc;
+}
+
+static bool aarch64_crc32_supported() {
+  static bool supported = [] {
+    ElfHwCaps caps;
+    return caps.aarch64_crc32();
+  }();
+  return supported;
+}
+
+uint32_t crc32c_hw(
+    const uint8_t* buf, size_t len, uint32_t crc) {
+  if (aarch64_crc32_supported()) {
+    return crc32c_hw_rt_impl(buf, len, crc);
+  }
+  return crc32_sw(buf, len, crc);
+}
 
 #else
 
