@@ -1968,6 +1968,34 @@ TEST(DwarfUtil, ReadAttributeRejectsMissingAddressBase) {
   EXPECT_EQ(DwarfParseErrorCode::invalid_value, result.error().code);
 }
 
+TEST(DwarfUtil, ReadAttributeRejectsMissingRangeListBase) {
+  struct ListForm {
+    uint64_t name;
+    uint64_t form;
+  };
+  constexpr ListForm kListForms[] = {
+      {DW_AT_ranges, DW_FORM_rnglistx},
+      {DW_AT_location, DW_FORM_loclistx},
+  };
+  for (const auto& listForm : kListForms) {
+    SCOPED_TRACE(listForm.form);
+    const std::vector<uint8_t> info{0};
+    DwarfCursor cursor(info);
+    CompilationUnit cu{};
+    cu.addrSize = sizeof(uint64_t);
+    Die die{};
+
+    auto result = readAttribute(
+        cu,
+        die,
+        AttributeSpec{.name = listForm.name, .form = listForm.form},
+        cursor);
+
+    ASSERT_TRUE(result.hasError());
+    EXPECT_EQ(DwarfParseErrorCode::invalid_value, result.error().code);
+  }
+}
+
 TEST(DwarfUtil, FindsAddressInLegacyRangeList) {
   std::vector<uint8_t> ranges;
   append<uint64_t>(ranges, std::numeric_limits<uint64_t>::max());
