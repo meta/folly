@@ -135,9 +135,23 @@ class fbvector {
 
     // allocation
     // note that 'allocate' and 'deallocate' are inherited from Allocator
+    static size_t bytes_for(size_t count) noexcept { return count * sizeof(T); }
+
+    static size_t good_allocation_size(size_t bytes) noexcept {
+      return folly::goodMallocSize(bytes);
+    }
+
+    static size_t good_allocation_count(size_t count) noexcept {
+      return good_allocation_size(bytes_for(count)) / sizeof(T);
+    }
+
+    static size_t resize_in_place(void* p, size_t size, size_t extra) noexcept {
+      return xallocx(p, size, extra, 0);
+    }
+
     T* D_allocate(size_type n) {
       if constexpr (usingMalloc()) {
-        return static_cast<T*>(checkedMalloc(n * sizeof(T)));
+        return static_cast<T*>(checkedMalloc(bytes_for(n)));
       } else {
         return std::allocator_traits<Allocator>::allocate(*this, n);
       }
@@ -178,7 +192,7 @@ class fbvector {
       if (n == 0) [[unlikely]] {
         b_ = e_ = z_ = nullptr;
       } else {
-        size_type sz = folly::goodMallocSize(n * sizeof(T)) / sizeof(T);
+        size_type sz = Impl::good_allocation_count(n);
         b_ = D_allocate(sz);
         e_ = b_;
         z_ = b_ + sz;
@@ -969,7 +983,7 @@ class fbvector {
       return;
     }
 
-    auto newCap = folly::goodMallocSize(n * sizeof(T)) / sizeof(T);
+    auto newCap = Impl::good_allocation_count(n);
     auto newB = M_allocate(newCap);
     {
       auto rollback = makeGuard([&] { M_deallocate(newB, newCap); });
@@ -990,7 +1004,8 @@ class fbvector {
       return;
     }
 
-    auto const newCapacityBytes = folly::goodMallocSize(size() * sizeof(T));
+    auto const newCapacityBytes =
+        Impl::good_allocation_size(size() * sizeof(T));
     auto const newCap = newCapacityBytes / sizeof(T);
     auto const oldCap = capacity();
 
@@ -1003,7 +1018,7 @@ class fbvector {
     // by goodMallocSize()) if it successfully shrinks in place.
     if ((usingJEMalloc() && usingMalloc()) &&
         newCapacityBytes >= folly::jemallocMinInPlaceExpandable &&
-        xallocx(p, newCapacityBytes, 0, 0) == newCapacityBytes) {
+        Impl::resize_in_place(p, newCapacityBytes, 0) == newCapacityBytes) {
       impl_.z_ += newCap - oldCap;
     } else {
       T* newB = static_cast<T*>(catch_exception(
@@ -1038,9 +1053,10 @@ class fbvector {
       return false;
     }
 
-    auto const newCapacityBytes = folly::goodMallocSize(n * sizeof(T));
+    const auto requested_bytes = Impl::bytes_for(n);
+    auto const newCapacityBytes = Impl::good_allocation_size(requested_bytes);
     void* p = impl_.b_;
-    if (xallocx(p, newCapacityBytes, 0, 0) == newCapacityBytes) {
+    if (Impl::resize_in_place(p, newCapacityBytes, 0) == newCapacityBytes) {
       impl_.z_ = impl_.b_ + newCapacityBytes / sizeof(T);
       return true;
     }
@@ -1183,7 +1199,7 @@ class fbvector {
       size_type push_back_capacity,
       pointer& z,
       pointer b) {
-    byte_sz = folly::goodMallocSize(push_back_capacity * sizeof(T));
+    byte_sz = Impl::good_allocation_size(Impl::bytes_for(push_back_capacity));
     if (usingMalloc() && usingJEMalloc() &&
         ((z - b) * sizeof(T) >= folly::jemallocMinInPlaceExpandable)) {
       // Try to reserve in place.
@@ -1198,14 +1214,14 @@ class fbvector {
       //  amount unless we cannot expand further. Hence we will not reallocate
       //  sub-optimally twice in a row (modulo the blocking memory being freed).
       size_type lower =
-          folly::goodMallocSize(sizeof(T) + current_size * sizeof(T));
+          Impl::good_allocation_size(sizeof(T) + current_size * sizeof(T));
       size_type upper = byte_sz;
       size_type extra = upper - lower;
 
       void* p = b;
       size_t actual;
 
-      if ((actual = xallocx(p, lower, extra, 0)) >= lower) {
+      if ((actual = Impl::resize_in_place(p, lower, extra)) >= lower) {
         z = b + actual / sizeof(T);
         return true;
       }
@@ -1302,7 +1318,7 @@ class fbvector {
 
   size_type computeInsertCapacity(size_type n) {
     size_type nc = std::max(computePushBackCapacity(), size() + n);
-    size_type ac = folly::goodMallocSize(nc * sizeof(T)) / sizeof(T);
+    size_type ac = Impl::good_allocation_count(nc);
     return ac;
   }
 
