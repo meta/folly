@@ -2216,6 +2216,13 @@ void AsyncSocket::writeImpl(
     return invalidState(callback);
   }
 
+  // Queued writes require at least one iovec, even for an empty write.
+  iovec emptyOp{nullptr, 0};
+  if (count == 0) {
+    vec = &emptyOp;
+    count = 1;
+  }
+
   uint32_t countWritten = 0;
   uint32_t partialWritten = 0;
   ssize_t bytesWritten = 0;

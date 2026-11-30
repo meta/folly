@@ -212,7 +212,7 @@ class IoUringSendHandle::SendRequest : public IoSqeBase {
   void consumeBytes(size_t bytes) {
     bytesWritten_ += bytes;
 
-    while (bytes > 0 && iovRemaining_ > 0) {
+    while (iovRemaining_ > 0) {
       if (msg_.msg_iov->iov_len > bytes) {
         msg_.msg_iov->iov_base =
             static_cast<char*>(msg_.msg_iov->iov_base) + bytes;

@@ -1192,6 +1192,110 @@ TEST_P(AsyncSocketConnectTFOTest, ConnectAndWrite) {
   EXPECT_EQ(socket->getConnectTimeout(), std::chrono::milliseconds(30));
 }
 
+TEST_P(AsyncSocketTest, EmptyWritesWhileConnecting) {
+  TestServer server;
+  EventBase& evb = getEventBase();
+  ConnCallback ccb;
+  auto socket = AsyncSocket::newSocket(&evb);
+  socket->connect(&ccb, server.getAddress(), 1000);
+  ASSERT_TRUE(socket->connecting());
+
+  WriteCallback emptyCb(true), beforeCb, chainCb(true), vecCb, afterCb;
+  std::vector<WriteCallback*> callbacks{
+      &emptyCb, &beforeCb, &chainCb, &vecCb, &afterCb};
+  std::vector<size_t> completed;
+  for (size_t i = 0; i < callbacks.size(); ++i) {
+    callbacks[i]->successCallback = [&, i] { completed.push_back(i); };
+  }
+
+  // Do not drive the EventBase until all writes have been queued.
+  socket->writeChain(&emptyCb, IOBuf::create(0));
+  socket->writeChain(&beforeCb, IOBuf::copyBuffer("before"));
+  auto emptyChain = IOBuf::create(0);
+  emptyChain->appendToChain(IOBuf::create(0));
+  emptyChain->appendToChain(IOBuf::create(0));
+  socket->writeChain(&chainCb, std::move(emptyChain));
+  socket->writev(&vecCb, nullptr, 0);
+  socket->writeChain(&afterCb, IOBuf::copyBuffer("after"));
+  for (auto* cb : callbacks) {
+    EXPECT_EQ(STATE_WAITING, cb->state);
+  }
+  EXPECT_TRUE(completed.empty());
+
+  evb.loop();
+
+  EXPECT_EQ(STATE_SUCCEEDED, ccb.state);
+  EXPECT_EQ((std::vector<size_t>{0, 1, 2, 3, 4}), completed);
+  for (auto* cb : callbacks) {
+    EXPECT_EQ(STATE_SUCCEEDED, cb->state);
+    EXPECT_EQ(1, cb->writeStartingInvocations);
+  }
+  EXPECT_EQ(1, emptyCb.numIoBufCount);
+  EXPECT_EQ(3, chainCb.numIoBufCount);
+  EXPECT_EQ(0, emptyCb.numIoBufBytes);
+  EXPECT_EQ(0, chainCb.numIoBufBytes);
+  EXPECT_EQ(0, socket->getAllocatedBytesBuffered());
+  socket->close();
+  server.verifyConnection("beforeafter", 11);
+}
+
+TEST_P(AsyncSocketTest, EmptyWritesFailWhenConnectIsCancelled) {
+  TestServer server;
+  EventBase& evb = getEventBase();
+  ConnCallback ccb;
+  auto socket = AsyncSocket::newSocket(&evb);
+  socket->connect(&ccb, server.getAddress(), 1000);
+  ASSERT_TRUE(socket->connecting());
+
+  WriteCallback chainCb(true), vecCb;
+  auto emptyChain = IOBuf::create(0);
+  emptyChain->appendToChain(IOBuf::create(0));
+  socket->writeChain(&chainCb, std::move(emptyChain));
+  socket->writev(&vecCb, nullptr, 0);
+  EXPECT_EQ(STATE_WAITING, chainCb.state);
+  EXPECT_EQ(STATE_WAITING, vecCb.state);
+
+  socket->closeNow();
+  evb.loop();
+
+  EXPECT_EQ(STATE_FAILED, ccb.state);
+  EXPECT_EQ(STATE_FAILED, chainCb.state);
+  EXPECT_EQ(STATE_FAILED, vecCb.state);
+  EXPECT_EQ(0, chainCb.bytesWritten);
+  EXPECT_EQ(0, vecCb.bytesWritten);
+  EXPECT_EQ(2, chainCb.numIoBufCount);
+  EXPECT_EQ(0, chainCb.numIoBufBytes);
+  EXPECT_EQ(0, socket->getAllocatedBytesBuffered());
+  EXPECT_EQ(0, socket->getAppBytesWritten());
+}
+
+TEST_P(AsyncSocketTest, EmptyWritesOnEstablishedSocket) {
+  TestServer server;
+  EventBase& evb = getEventBase();
+  ConnCallback ccb;
+  auto socket = AsyncSocket::newSocket(&evb);
+  socket->connect(&ccb, server.getAddress(), 1000);
+  evb.loop();
+  ASSERT_EQ(STATE_SUCCEEDED, ccb.state);
+
+  WriteCallback chainCb(true), vecCb, dataCb;
+  socket->writeChain(&chainCb, IOBuf::create(0));
+  socket->writev(&vecCb, nullptr, 0);
+  socket->writeChain(&dataCb, IOBuf::copyBuffer("hello"));
+  evb.loop();
+
+  EXPECT_EQ(STATE_SUCCEEDED, chainCb.state);
+  EXPECT_EQ(STATE_SUCCEEDED, vecCb.state);
+  EXPECT_EQ(STATE_SUCCEEDED, dataCb.state);
+  EXPECT_EQ(1, chainCb.numIoBufCount);
+  EXPECT_EQ(0, chainCb.numIoBufBytes);
+  EXPECT_EQ(0, socket->getAllocatedBytesBuffered());
+  EXPECT_EQ(5, socket->getAppBytesWritten());
+  EXPECT_EQ(5, socket->getRawBytesWritten());
+  socket->close();
+  server.verifyConnection("hello", 5);
+}
+
 /**
  * Test connecting using a nullptr connect callback.
  */
