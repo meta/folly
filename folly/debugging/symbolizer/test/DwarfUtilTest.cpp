@@ -1066,6 +1066,54 @@ TEST(DwarfImpl, TreatsGnuAddrIndexHighPcAsAddress) {
   EXPECT_EQ(nullptr, frame.name);
 }
 
+TEST(DwarfUtil, FailedMetadataClearsCollectedBases) {
+  std::vector<uint8_t> abbrev;
+  appendULEB(abbrev, 1);
+  appendULEB(abbrev, DW_TAG_compile_unit);
+  abbrev.push_back(DW_CHILDREN_no);
+  appendULEB(abbrev, DW_AT_GNU_ranges_base);
+  appendULEB(abbrev, DW_FORM_sec_offset);
+  appendULEB(abbrev, DW_AT_GNU_addr_base);
+  appendULEB(abbrev, DW_FORM_sec_offset);
+  appendULEB(abbrev, DW_AT_loclists_base);
+  appendULEB(abbrev, DW_FORM_sec_offset);
+  appendULEB(abbrev, DW_AT_rnglists_base);
+  appendULEB(abbrev, DW_FORM_sec_offset);
+  appendULEB(abbrev, DW_AT_str_offsets_base);
+  appendULEB(abbrev, DW_FORM_sec_offset);
+  appendULEB(abbrev, DW_AT_GNU_ranges_base);
+  appendULEB(abbrev, DW_FORM_string);
+  appendULEB(abbrev, 0);
+  appendULEB(abbrev, 0);
+
+  std::vector<uint8_t> info;
+  append<uint32_t>(info, 0); // length is filled in below
+  append<uint16_t>(info, 4);
+  append<uint32_t>(info, 0); // abbreviation offset
+  append<uint8_t>(info, sizeof(uintptr_t));
+  appendULEB(info, 1);
+  append<uint32_t>(info, 0x30); // DW_AT_GNU_ranges_base
+  append<uint32_t>(info, 0x40); // DW_AT_GNU_addr_base
+  append<uint32_t>(info, 0x50); // DW_AT_loclists_base
+  append<uint32_t>(info, 0x60); // DW_AT_rnglists_base
+  append<uint32_t>(info, 0x70); // DW_AT_str_offsets_base
+  appendCString(info, "build"); // mistyped repeat: fails metadata collection
+  overwrite<uint32_t>(
+      info, 0, folly::to_narrow(info.size() - sizeof(uint32_t)));
+
+  DebugSections sections{};
+  sections.debugInfo = info;
+  sections.debugAbbrev = abbrev;
+  const auto result = getCompilationUnits(nullptr, sections, 0);
+
+  const auto& mainCU = result.mainCompilationUnit;
+  EXPECT_FALSE(mainCU.rangesBase.has_value());
+  EXPECT_FALSE(mainCU.addrBase.has_value());
+  EXPECT_FALSE(mainCU.loclistsBase.has_value());
+  EXPECT_FALSE(mainCU.rnglistsBase.has_value());
+  EXPECT_FALSE(mainCU.strOffsetsBase.has_value());
+}
+
 TEST(DwarfUtil, ParsesDwarf4CompilationUnitHeader) {
   const auto bytes = dwarf4Header();
 

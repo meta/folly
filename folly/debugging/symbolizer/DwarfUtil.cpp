@@ -695,6 +695,14 @@ CompilationUnits getCompilationUnits(
   auto mainResult = parseCompilationUnitMetadata(
       cu.mainCompilationUnit, static_cast<size_t>(offset));
   if (mainResult.hasError() || !*mainResult) {
+    // A unit whose metadata failed to parse must not contribute
+    // half-collected bases to indexed-attribute interpretation.
+    auto& mainCU = cu.mainCompilationUnit;
+    mainCU.rangesBase.reset();
+    mainCU.addrBase.reset();
+    mainCU.loclistsBase.reset();
+    mainCU.rnglistsBase.reset();
+    mainCU.strOffsetsBase.reset();
     return cu;
   }
 
