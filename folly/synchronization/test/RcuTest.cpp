@@ -16,7 +16,9 @@
 
 #include <atomic>
 #include <future>
+#include <memory>
 #include <mutex>
+#include <system_error>
 #include <thread>
 #include <type_traits>
 #include <vector>
@@ -79,6 +81,22 @@ void expectReadRegionBlocksReclamation(rcu_domain& domain, Guard& guard) {
   expectReadRegionBlocksReclamationImpl(domain, [&] { guard.unlock(); });
 }
 
+template <typename Guard>
+void expectGuardBlocksReclamation(
+    rcu_domain& domain, std::unique_ptr<Guard> guard) {
+  expectReadRegionBlocksReclamationImpl(domain, [&] { guard.reset(); });
+}
+
+template <typename Action>
+void expectSystemError(std::errc expected, Action action) {
+  try {
+    action();
+    FAIL() << "expected std::system_error";
+  } catch (const std::system_error& error) {
+    EXPECT_EQ(std::make_error_code(expected), error.code());
+  }
+}
+
 TEST(RcuTest, Guard) {
   bool del = false;
   auto foo = new des(&del);
@@ -88,6 +106,52 @@ TEST(RcuTest, Guard) {
   rcu_retire(foo);
   rcu_synchronize();
   EXPECT_TRUE(del);
+}
+
+TEST(RcuTest, StandardGuardSpecializations) {
+  rcu_domain domain;
+
+  static_assert(
+      std::is_same_v<
+          decltype(std::lock_guard{domain}),
+          std::lock_guard<rcu_domain>>);
+  static_assert(
+      std::is_same_v<
+          decltype(std::unique_lock{domain}),
+          std::unique_lock<rcu_domain>>);
+  static_assert(
+      std::is_same_v<
+          decltype(std::scoped_lock{domain}),
+          std::scoped_lock<rcu_domain>>);
+  static_assert(
+      sizeof(std::unique_lock<rcu_domain>) == 2 * sizeof(void*),
+      "unique_lock stores only the domain and cached reader token");
+
+  expectGuardBlocksReclamation(
+      domain, std::make_unique<std::lock_guard<rcu_domain>>(domain));
+  expectGuardBlocksReclamation(
+      domain, std::make_unique<std::unique_lock<rcu_domain>>(domain));
+  expectGuardBlocksReclamation(
+      domain, std::make_unique<std::scoped_lock<rcu_domain>>(domain));
+}
+
+TEST(RcuTest, AdoptedStandardGuardSpecializations) {
+  rcu_domain domain;
+
+  domain.lock();
+  expectGuardBlocksReclamation(
+      domain,
+      std::make_unique<std::lock_guard<rcu_domain>>(domain, std::adopt_lock));
+
+  domain.lock();
+  expectGuardBlocksReclamation(
+      domain,
+      std::make_unique<std::unique_lock<rcu_domain>>(domain, std::adopt_lock));
+
+  domain.lock();
+  expectGuardBlocksReclamation(
+      domain,
+      std::make_unique<std::scoped_lock<rcu_domain>>(std::adopt_lock, domain));
 }
 
 TEST(RcuTest, LocalRef) {
@@ -155,6 +219,30 @@ TEST(RcuTest, LocalRefChecksThreadAffinity) {
         locker.join();
       },
       "RCU local_ref used on a different thread");
+}
+
+template <typename Guard>
+void expectWrongThreadGuardReleaseDies(rcu_domain& domain) {
+  EXPECT_DEATH(
+      {
+        auto guard = std::make_unique<Guard>(domain);
+        std::thread destroyer([guard = std::move(guard)]() mutable {
+          guard.reset();
+        });
+        destroyer.join();
+      },
+      "RCU local_ref used on a different thread");
+}
+
+TEST(RcuTest, StandardGuardsCheckThreadAffinity) {
+  if constexpr (!(folly::kIsDebug || folly::kIsSanitize)) {
+    return;
+  }
+
+  rcu_domain domain;
+  expectWrongThreadGuardReleaseDies<std::lock_guard<rcu_domain>>(domain);
+  expectWrongThreadGuardReleaseDies<std::unique_lock<rcu_domain>>(domain);
+  expectWrongThreadGuardReleaseDies<std::scoped_lock<rcu_domain>>(domain);
 }
 
 TEST(RcuTest, SlowReader) {
@@ -293,6 +381,129 @@ TEST(RcuTest, MovableReader) {
     g = std::move(f);
   }
   rcu_synchronize();
+}
+
+TEST(RcuTest, UniqueLockTryAndTimedAcquisition) {
+  rcu_domain try_constructor_domain;
+  std::unique_lock<rcu_domain> try_constructor_guard(
+      try_constructor_domain, std::try_to_lock);
+  EXPECT_TRUE(try_constructor_guard.owns_lock());
+
+  rcu_domain duration_constructor_domain;
+  std::unique_lock<rcu_domain> duration_constructor_guard(
+      duration_constructor_domain, std::chrono::milliseconds(0));
+  EXPECT_TRUE(duration_constructor_guard.owns_lock());
+
+  rcu_domain deadline_constructor_domain;
+  std::unique_lock<rcu_domain> deadline_constructor_guard(
+      deadline_constructor_domain, std::chrono::steady_clock::now());
+  EXPECT_TRUE(deadline_constructor_guard.owns_lock());
+
+  rcu_domain method_domain;
+  std::unique_lock<rcu_domain> guard(method_domain, std::defer_lock);
+  EXPECT_FALSE(guard.owns_lock());
+  EXPECT_TRUE(guard.try_lock());
+  guard.unlock();
+  EXPECT_TRUE(guard.try_lock_for(std::chrono::milliseconds(0)));
+  guard.unlock();
+  EXPECT_TRUE(guard.try_lock_until(std::chrono::steady_clock::now()));
+}
+
+TEST(RcuTest, UniqueLockOperations) {
+  rcu_domain domain;
+  std::unique_lock<rcu_domain> guard(domain);
+
+  auto* released_domain = guard.release();
+  EXPECT_EQ(&domain, released_domain);
+  EXPECT_FALSE(guard.owns_lock());
+
+  released_domain->unlock();
+  rcu_synchronize(domain);
+
+  std::unique_lock<rcu_domain> unlocked(domain, std::defer_lock);
+  std::unique_lock<rcu_domain> locked(domain);
+  std::swap(locked, unlocked);
+  EXPECT_FALSE(locked.owns_lock());
+  EXPECT_TRUE(unlocked.owns_lock());
+  expectReadRegionBlocksReclamation(domain, unlocked);
+}
+
+TEST(RcuTest, UniqueLockMoveAssignmentReleasesTarget) {
+  rcu_domain target_domain;
+  rcu_domain source_domain;
+  std::unique_lock<rcu_domain> target(target_domain);
+  std::unique_lock<rcu_domain> source(source_domain);
+
+  target = std::move(source);
+
+  EXPECT_EQ(&source_domain, target.mutex());
+  bool target_domain_deleted = false;
+  rcu_retire(new des(&target_domain_deleted), {}, target_domain);
+  rcu_synchronize(target_domain);
+  EXPECT_TRUE(target_domain_deleted);
+  expectReadRegionBlocksReclamation(source_domain, target);
+}
+
+TEST(RcuTest, UniqueLockReleaseCanDetachOnAnotherThread) {
+  rcu_domain domain;
+  std::unique_lock<rcu_domain> guard(domain);
+  rcu_domain* released_domain{};
+
+  std::thread releaser([guard = std::move(guard), &released_domain]() mutable {
+    released_domain = guard.release();
+  });
+  releaser.join();
+
+  ASSERT_EQ(&domain, released_domain);
+  released_domain->unlock();
+}
+
+TEST(RcuTest, UnlockedUniqueLockCanMoveAcrossThreads) {
+  rcu_domain domain;
+  auto lock_on_another_thread = [&domain](std::unique_lock<rcu_domain> guard) {
+    std::thread locker([&domain, guard = std::move(guard)]() mutable {
+      guard.lock();
+      expectReadRegionBlocksReclamation(domain, guard);
+    });
+    locker.join();
+  };
+
+  lock_on_another_thread(std::unique_lock<rcu_domain>(domain, std::defer_lock));
+
+  std::unique_lock<rcu_domain> guard(domain);
+  guard.unlock();
+  lock_on_another_thread(std::move(guard));
+
+  rcu_synchronize(domain);
+}
+
+TEST(RcuTest, UnlockedUniqueLockCanRelockAcrossThreads) {
+  rcu_domain domain;
+  std::unique_lock<rcu_domain> guard(domain, std::defer_lock);
+
+  std::thread worker([&] {
+    guard.lock();
+    expectReadRegionBlocksReclamation(domain, guard);
+  });
+  worker.join();
+
+  guard.lock();
+  expectReadRegionBlocksReclamation(domain, guard);
+}
+
+TEST(RcuTest, UniqueLockErrors) {
+  rcu_domain domain;
+  std::unique_lock<rcu_domain> empty;
+  expectSystemError(std::errc::operation_not_permitted, [&] { empty.lock(); });
+
+  std::unique_lock<rcu_domain> guard(domain);
+  expectSystemError(std::errc::resource_deadlock_would_occur, [&] {
+    guard.lock();
+  });
+  guard.unlock();
+  expectSystemError(std::errc::operation_not_permitted, [&] {
+    guard.unlock();
+  });
 }
 
 TEST(RcuTest, SynchronizeInCall) {

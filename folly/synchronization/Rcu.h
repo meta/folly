@@ -17,14 +17,21 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <limits>
+#include <mutex>
+#include <system_error>
+#include <utility>
 
 #include <folly/CppAttributes.h>
 #include <folly/Function.h>
 #include <folly/Indestructible.h>
+#include <folly/Portability.h>
 #include <folly/detail/TurnSequencer.h>
 #include <folly/executors/QueuedImmediateExecutor.h>
+#include <folly/lang/Assume.h>
+#include <folly/lang/Exception.h>
 #include <folly/lang/SafeAssert.h>
 #include <folly/synchronization/detail/ThreadCachedLists.h>
 #include <folly/synchronization/detail/ThreadCachedReaders.h>
@@ -442,6 +449,8 @@ class rcu_domain {
   }
 
  private:
+  friend class std::unique_lock<rcu_domain>;
+
   class read_token {
    public:
     read_token() noexcept = default;
@@ -631,3 +640,198 @@ class rcu_obj_base : detail::ThreadCachedListsBase::Node {
 };
 
 } // namespace folly
+
+namespace std {
+
+template <>
+class lock_guard<folly::rcu_domain> {
+ public:
+  using mutex_type = folly::rcu_domain;
+  using proxy_type = mutex_type::local_ref;
+
+  FOLLY_ALWAYS_INLINE explicit lock_guard(mutex_type& mutex) : proxy_(mutex) {
+    proxy_.lock();
+  }
+
+  // As required by adopt_lock, this thread must already own mutex.
+  FOLLY_ALWAYS_INLINE lock_guard(mutex_type& mutex, adopt_lock_t) noexcept
+      : proxy_(mutex) {}
+
+  FOLLY_ALWAYS_INLINE ~lock_guard() { proxy_.unlock(); }
+
+  lock_guard(const lock_guard&) = delete;
+  lock_guard& operator=(const lock_guard&) = delete;
+  lock_guard(lock_guard&&) = delete;
+  lock_guard& operator=(lock_guard&&) = delete;
+
+ private:
+  proxy_type proxy_;
+};
+
+template <>
+class unique_lock<folly::rcu_domain> {
+ public:
+  using mutex_type = folly::rcu_domain;
+
+ private:
+  using token_type = mutex_type::read_token;
+
+ public:
+  unique_lock() noexcept = default;
+
+  FOLLY_ALWAYS_INLINE explicit unique_lock(mutex_type& mutex)
+      : mutex_(&mutex), token_(mutex.get_read_token()) {
+    mutex.lock_with_token(token_);
+  }
+
+  unique_lock(mutex_type& mutex, defer_lock_t) noexcept : mutex_(&mutex) {}
+
+  // Reader acquisition does not wait for another read region or acquisition
+  // on this domain to finish. However, resolving this thread's cached reader
+  // counter may allocate or wait for internal bookkeeping.
+  unique_lock(mutex_type& mutex, try_to_lock_t)
+      : mutex_(&mutex), token_(mutex.get_read_token()) {
+    mutex.lock_with_token(token_);
+  }
+
+  // As required by adopt_lock, this thread must already own mutex.
+  unique_lock(mutex_type& mutex, adopt_lock_t) noexcept
+      : mutex_(&mutex), token_(mutex.get_read_token()) {}
+
+  // Timeouts govern logical lock availability, not internal bookkeeping.
+  template <typename Clock, typename Duration>
+  unique_lock(
+      mutex_type& mutex,
+      const chrono::time_point<Clock, Duration>& /* timeout */)
+      : mutex_(&mutex), token_(mutex.get_read_token()) {
+    mutex.lock_with_token(token_);
+  }
+
+  template <typename Rep, typename Period>
+  unique_lock(
+      mutex_type& mutex, const chrono::duration<Rep, Period>& /* timeout */)
+      : mutex_(&mutex), token_(mutex.get_read_token()) {
+    mutex.lock_with_token(token_);
+  }
+
+  FOLLY_ALWAYS_INLINE ~unique_lock() {
+    if (token_) {
+      unlock_impl();
+    }
+  }
+
+  unique_lock(const unique_lock&) = delete;
+  unique_lock& operator=(const unique_lock&) = delete;
+
+  unique_lock(unique_lock&& other) noexcept
+      : mutex_(std::exchange(other.mutex_, nullptr)),
+        token_(std::exchange(other.token_, token_type{})) {}
+
+  unique_lock& operator=(unique_lock&& other) noexcept {
+    if (this != &other) {
+      if (token_) {
+        unlock_impl();
+      }
+      mutex_ = std::exchange(other.mutex_, nullptr);
+      token_ = std::exchange(other.token_, token_type{});
+    }
+    return *this;
+  }
+
+  void lock() {
+    if (mutex_ == nullptr) {
+      throw_system_error(errc::operation_not_permitted);
+    }
+    if (token_) {
+      throw_system_error(errc::resource_deadlock_would_occur);
+    }
+    token_ = mutex_->get_read_token();
+    mutex_->lock_with_token(token_);
+  }
+
+  // A valid attempt always acquires the logical reader lock immediately. Cold
+  // per-thread bookkeeping may still allocate or contend internally.
+  bool try_lock() {
+    lock();
+    return true;
+  }
+
+  // The timeout governs waiting for logical lock availability, which is
+  // immediate for RCU. Internal bookkeeping may complete after the timeout.
+  template <typename Rep, typename Period>
+  bool try_lock_for(const chrono::duration<Rep, Period>& /* timeout */) {
+    return try_lock();
+  }
+
+  template <typename Clock, typename Duration>
+  bool try_lock_until(
+      const chrono::time_point<Clock, Duration>& /* timeout */) {
+    return try_lock();
+  }
+
+  void unlock() {
+    if (!token_) {
+      throw_system_error(errc::operation_not_permitted);
+    }
+    unlock_impl();
+  }
+
+  void swap(unique_lock& other) noexcept {
+    std::swap(mutex_, other.mutex_);
+    std::swap(token_, other.token_);
+  }
+
+  mutex_type* release() noexcept {
+    token_ = token_type{};
+    return std::exchange(mutex_, nullptr);
+  }
+
+  bool owns_lock() const noexcept { return static_cast<bool>(token_); }
+
+  explicit operator bool() const noexcept { return owns_lock(); }
+
+  mutex_type* mutex() const noexcept { return mutex_; }
+
+ private:
+  [[noreturn]] static void throw_system_error(errc code) {
+    folly::throw_exception<system_error>(make_error_code(code));
+  }
+
+  FOLLY_ALWAYS_INLINE void unlock_impl() noexcept {
+    FOLLY_SAFE_DCHECK(mutex_ != nullptr, "owned RCU lock has no domain");
+    folly::assume(mutex_ != nullptr);
+    mutex_->unlock_with_token(token_);
+    token_ = token_type{};
+  }
+
+  mutex_type* mutex_{nullptr};
+  // A non-null token represents ownership of a read region.
+  token_type token_;
+};
+
+template <>
+class scoped_lock<folly::rcu_domain> {
+ public:
+  using mutex_type = folly::rcu_domain;
+  using proxy_type = mutex_type::local_ref;
+
+  FOLLY_ALWAYS_INLINE explicit scoped_lock(mutex_type& mutex) : proxy_(mutex) {
+    proxy_.lock();
+  }
+
+  // As required by adopt_lock, this thread must already own mutex.
+  FOLLY_ALWAYS_INLINE scoped_lock(adopt_lock_t, mutex_type& mutex) noexcept
+      : proxy_(mutex) {}
+
+  FOLLY_ALWAYS_INLINE ~scoped_lock() { proxy_.unlock(); }
+
+  scoped_lock(const scoped_lock&) = delete;
+  scoped_lock& operator=(const scoped_lock&) = delete;
+  scoped_lock(scoped_lock&&) = delete;
+  scoped_lock& operator=(scoped_lock&&) = delete;
+
+ private:
+  proxy_type proxy_;
+};
+
+} // namespace std

@@ -37,6 +37,53 @@ BENCHMARK(RcuReader, iters) {
   }
 }
 
+BENCHMARK(rcu_reader_lock_guard, iters) {
+  BenchmarkSuspender susp;
+  auto& domain = rcu_default_domain();
+
+  {
+    std::lock_guard<rcu_domain> g(domain);
+  }
+  susp.dismiss();
+
+  while (iters--) {
+    std::lock_guard<rcu_domain> g(domain);
+  }
+}
+
+BENCHMARK(rcu_reader_unique_lock, iters) {
+  BenchmarkSuspender susp;
+  auto& domain = rcu_default_domain();
+
+  {
+    std::unique_lock<rcu_domain> g(domain);
+  }
+  susp.dismiss();
+
+  while (iters--) {
+    std::unique_lock<rcu_domain> g(domain);
+  }
+}
+
+BENCHMARK(rcu_reader_with_load, iters) {
+  BenchmarkSuspender susp;
+  auto& domain = rcu_default_domain();
+  int value = 42;
+  std::atomic<int*> ptr{&value};
+  folly::compiler_must_not_predict(ptr);
+  std::uint64_t sum = 0;
+
+  susp.dismiss();
+
+  while (iters--) {
+    std::scoped_lock<rcu_domain> g(domain);
+    auto* current = ptr.load(std::memory_order_acquire);
+    folly::compiler_must_not_predict(current);
+    sum += *current;
+  }
+  folly::compiler_must_not_elide(sum);
+}
+
 BENCHMARK(RcuReaderRawLock, iters) {
   BenchmarkSuspender susp;
   auto& domain = rcu_default_domain();
