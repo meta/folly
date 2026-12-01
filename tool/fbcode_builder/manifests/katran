@@ -39,7 +39,6 @@ bpftool
 CLI11
 fb303
 fbthrift
-fizz
 folly
 fmt
 googletest
