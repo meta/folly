@@ -2016,7 +2016,9 @@ TEST(DwarfUtil, ReadAttributeRejectsMissingAddressBase) {
   EXPECT_EQ(DwarfParseErrorCode::invalid_value, result.error().code);
 }
 
-TEST(DwarfUtil, ReadAttributeRejectsMissingRangeListBase) {
+TEST(DwarfUtil, MissingRangeListBaseResolvesToZero) {
+  // A missing base means the contribution starts at offset zero, so indexed
+  // range lists without one resolve against the start of the section.
   struct ListForm {
     uint64_t name;
     uint64_t form;
@@ -2039,8 +2041,10 @@ TEST(DwarfUtil, ReadAttributeRejectsMissingRangeListBase) {
         AttributeSpec{.name = listForm.name, .form = listForm.form},
         cursor);
 
-    ASSERT_TRUE(result.hasError());
-    EXPECT_EQ(DwarfParseErrorCode::invalid_value, result.error().code);
+    ASSERT_TRUE(result.hasValue());
+    const auto* value = std::get_if<uint64_t>(&result->attrValue);
+    ASSERT_NE(nullptr, value);
+    EXPECT_EQ(uint64_t{0}, *value);
   }
 }
 

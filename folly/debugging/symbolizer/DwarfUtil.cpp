@@ -1552,12 +1552,8 @@ DwarfParseResult<Attribute> readAttributeImpl(
       if (index.hasError()) {
         return makeUnexpected(index.error());
       }
-      if (mode == AttributeReadMode::defer_indexed_addresses) {
-        return makeValue(uint64_t{0});
-      }
       if (!cu.rnglistsBase.has_value()) {
-        return parseError<Attribute>(
-            DwarfParseErrorCode::invalid_value, info.offset());
+        return makeValue(uint64_t{0});
       }
       auto offset = getIndexedOffset(
           cu.debugSections.debugRnglists,
@@ -1577,12 +1573,8 @@ DwarfParseResult<Attribute> readAttributeImpl(
       if (index.hasError()) {
         return makeUnexpected(index.error());
       }
-      if (mode == AttributeReadMode::defer_indexed_addresses) {
-        return makeValue(uint64_t{0});
-      }
       if (!cu.loclistsBase.has_value()) {
-        return parseError<Attribute>(
-            DwarfParseErrorCode::invalid_value, info.offset());
+        return makeValue(uint64_t{0});
       }
       auto offset = getIndexedOffset(
           cu.debugSections.debugLoclists,
