@@ -508,6 +508,16 @@ void setDwpStrOffsetsBase(CompilationUnit& cu) {
   cu.strOffsetsBase = base;
 }
 
+void setDwpRnglistsBase(CompilationUnit& cu) {
+  const uint64_t contribution = cu.rnglistsBase.value_or(0);
+  const uint64_t headerSize = cu.is64Bit ? 20 : 12;
+  uint64_t base;
+  if (!folly::checked_add(&base, contribution, headerSize)) {
+    base = std::numeric_limits<uint64_t>::max();
+  }
+  cu.rnglistsBase = base;
+}
+
 namespace {
 
 DwarfParseResult<bool> parseCompilationUnitMetadata(
@@ -843,8 +853,7 @@ CompilationUnits getCompilationUnits(
       //    selector on the target system.
       // 5. offset_entry_count (uword)
       //    A 4-byte count of the number of offsets that follow the header.
-      splitCU.rnglistsBase =
-          splitCU.rnglistsBase.value_or(0) + (splitCU.is64Bit ? 20 : 12);
+      setDwpRnglistsBase(splitCU);
     }
   } else {
     // Skip CUs like DW_TAG_type_unit

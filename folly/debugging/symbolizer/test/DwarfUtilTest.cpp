@@ -1400,6 +1400,36 @@ TEST(DwarfUtil, DwpStrOffsetsBaseSaturatesInsteadOfWrapping) {
   EXPECT_EQ(uint64_t{8}, *cu.strOffsetsBase);
 }
 
+TEST(DwarfUtil, DwpRnglistsBaseSaturatesInsteadOfWrapping) {
+  for (const auto is64Bit : {false, true}) {
+    SCOPED_TRACE(is64Bit);
+    CompilationUnit cu{};
+    cu.is64Bit = is64Bit;
+    cu.rnglistsBase =
+        std::numeric_limits<uint64_t>::max() - (is64Bit ? 19 : 11);
+
+    setDwpRnglistsBase(cu);
+
+    ASSERT_TRUE(cu.rnglistsBase.hasValue());
+    EXPECT_EQ(std::numeric_limits<uint64_t>::max(), *cu.rnglistsBase);
+  }
+
+  CompilationUnit cu{};
+  cu.is64Bit = false;
+
+  setDwpRnglistsBase(cu);
+
+  ASSERT_TRUE(cu.rnglistsBase.hasValue());
+  EXPECT_EQ(uint64_t{12}, *cu.rnglistsBase);
+
+  cu.rnglistsBase = 0x40;
+
+  setDwpRnglistsBase(cu);
+
+  ASSERT_TRUE(cu.rnglistsBase.hasValue());
+  EXPECT_EQ(uint64_t{0x4c}, *cu.rnglistsBase);
+}
+
 TEST(DwarfUtil, ParsesAbbreviationDeclaration) {
   const auto bytes = abbreviation();
   DwarfCursor cursor(bytes, 0x20);

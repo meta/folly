@@ -196,6 +196,10 @@ bool parseDwpCompilationUnit(CompilationUnit& cu, uint64_t dwoId);
 // first entry, taking the offset size from the contribution's own header.
 void setDwpStrOffsetsBase(CompilationUnit& cu);
 
+// Advance cu.rnglistsBase from the start of its .dwp contribution to the
+// first entry, saturating instead of wrapping on overflow.
+void setDwpRnglistsBase(CompilationUnit& cu);
+
 CompilationUnits getCompilationUnits(
     ElfCacheBase* elfCache,
     const DebugSections& debugSections,
