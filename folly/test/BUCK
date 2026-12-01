@@ -984,8 +984,10 @@ fb_dirsync_cpp_unittest(
     deps = [
         "//folly:memcpy",
         "//folly:portability",
+        "//folly:scope_guard",
         "//folly/portability:gtest",
         "//folly/portability:sys_types",
+        "//folly/system/arch:x86",
     ],
 )
 
