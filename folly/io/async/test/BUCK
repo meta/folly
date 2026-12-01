@@ -357,6 +357,8 @@ fb_dirsync_cpp_unittest(
         "//folly/io/async:async_base",
         "//folly/io/async/testing:event_base_test_lib",  # @manual
         "//folly/portability:gtest",
+        "//xplat/folly:function",
+        "//xplat/folly:scope_guard",
     ],
 )
 

@@ -409,6 +409,24 @@ EventBase::~EventBase() {
 
   localStorage_.clear();
 
+  // Cancel callbacks run with the backend, the loop-callback lists and the
+  // notification queue still alive; work they post is discarded with the
+  // queue. A cancel callback can recreate the timer, so repeat, but at most
+  // twice the deepest chain seen in practice: a callback that reschedules
+  // itself on every cancel would recreate it forever, so its last timer is
+  // left to member destruction.
+  constexpr int kMaxTimerTeardowns = 4;
+  for (int i = 0; wheelTimer_ && i < kMaxTimerTeardowns; ++i) {
+    auto timer = std::move(wheelTimer_);
+    timer.reset();
+  }
+  if (wheelTimer_) {
+    LOG_FIRST_N(ERROR, 1)
+        << "EventBase " << this << ": " << wheelTimer_->count()
+        << " timeouts rescheduled themselves on every cancel and are still "
+        << "scheduled";
+  }
+
   evb_.reset();
 
   VLOG(5) << "EventBase(): Destroyed.";
