@@ -564,10 +564,7 @@ fb_dirsync_cpp_library(
 
 fb_dirsync_cpp_library(
     name = "util",
-    srcs = [
-        "SocketPair.cpp",
-        "TimeUtil.cpp",
-    ],
+    srcs = ["TimeUtil.cpp"],
     headers = [
         "SocketPair.h",
         "TimeUtil.h",
@@ -580,14 +577,11 @@ fb_dirsync_cpp_library(
         "//folly:portability",
         "//folly:scope_guard",
         "//folly:string",
-        "//folly/net:net_ops",
-        "//folly/portability:fcntl",
-        "//folly/portability:sockets",
         "//folly/portability:unistd",
         "//folly/system:thread_id",
     ],
     exported_deps = [
-        "//folly/net:network_socket",
+        "//folly/io/async/testing:socket_pair",  # @shim
         "//folly/portability:gtest",
         "//folly/portability:sys_types",
         "//folly/test:test_utils",

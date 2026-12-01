@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include <folly/io/async/test/SocketPair.h>
+#include <folly/io/async/testing/SocketPair.h>
 
 #include <cerrno>
 #include <stdexcept>

@@ -536,8 +536,6 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     ${FOLLY_DIR}/io/async/testing/MockTimeoutManager.h
     ${FOLLY_DIR}/io/async/testing/ScopedBoundPort.cpp
     ${FOLLY_DIR}/io/async/testing/ScopedBoundPort.h
-    ${FOLLY_DIR}/io/async/test/SocketPair.cpp
-    ${FOLLY_DIR}/io/async/test/SocketPair.h
     ${FOLLY_DIR}/io/async/test/TFOUtil.cpp
     ${FOLLY_DIR}/io/async/test/TFOUtil.h
     ${FOLLY_DIR}/io/async/test/TimeUtil.cpp

@@ -104,6 +104,23 @@ fb_dirsync_cpp_library(
 )
 
 fb_dirsync_cpp_library(
+    name = "socket_pair",
+    srcs = ["SocketPair.cpp"],
+    headers = ["SocketPair.h"],
+    use_raw_headers = True,
+    deps = [
+        "//folly:conv",
+        "//folly/net:net_ops",
+        "//folly/portability:fcntl",
+        "//folly/portability:sockets",
+        "//folly/portability:unistd",
+    ],
+    exported_deps = [
+        "//folly/net:network_socket",
+    ],
+)
+
+fb_dirsync_cpp_library(
     name = "event_base_test_lib",
     headers = [
         "EventBaseTestLib.h",

@@ -128,6 +128,19 @@ folly_add_library(
   EXPORTED_DEPS folly_network_address
 )
 
+folly_add_library(
+  NAME socket_pair
+  SRCS SocketPair.cpp
+  HEADERS SocketPair.h
+  DEPS
+    folly_conv
+    folly_net_net_ops
+    folly_portability_fcntl
+    folly_portability_sockets
+    folly_portability_unistd
+  EXPORTED_DEPS folly_net_network_socket
+)
+
 if (FOLLY_HAVE_OPENSSL)
   folly_add_library(
     NAME test_ssl_server
