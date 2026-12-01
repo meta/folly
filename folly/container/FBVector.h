@@ -525,7 +525,10 @@ class fbvector {
   template <typename It>
   void D_uninitialized_copy_a(T* dest, It first, It last) {
     if constexpr (kUsingStdAllocator) {
-      if constexpr (std::is_trivially_copyable<T>::value) {
+      // bytewise only where the constructor it stands in for is usable
+      if constexpr (
+          std::is_trivially_copyable_v<T> &&
+          std::is_constructible_v<T, std::iter_reference_t<It>>) {
         S_uninitialized_copy_bits(dest, first, last);
       } else {
         S_uninitialized_copy(dest, first, last);
