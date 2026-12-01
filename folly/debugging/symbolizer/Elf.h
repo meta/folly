@@ -380,6 +380,24 @@ class ElfFile {
   }
 
   /**
+   * Get the value of a symbol from a known symbol table section, resolving
+   * SHN_XINDEX through that table's linked SHT_SYMTAB_SHNDX section.
+   */
+  template <class T>
+  const T* getSymbolValue(
+      const ElfShdr* symtab, const ElfSym* symbol) const noexcept {
+    if (symtab == nullptr || symbol == nullptr) {
+      return nullptr;
+    }
+    const ElfShdr* section = getSymbolSection(*symtab, *symbol);
+    if (section == nullptr) {
+      return nullptr;
+    }
+
+    return valueAt<T>(*section, symbol->st_value);
+  }
+
+  /**
    * Get the value of the object stored at the given address.
    *
    * This is the function that you want to use in conjunction with
@@ -387,7 +405,7 @@ class ElfFile {
    * a char* symbol, you'd do something like this:
    *
    *  auto sym = getSymbolByName("someGlobalValue");
-   *  auto addrPtr = getSymbolValue<ElfAddr>(sym.second);
+   *  auto addrPtr = getSymbolValue<ElfAddr>(sym.first, sym.second);
    *  const char* str = getAddressValue<const char>(*addrPtr);
    */
   template <class T>
@@ -645,6 +663,12 @@ class ElfFile {
   // When e_shstrndx == SHN_XINDEX (0xFFFF), the real index is in sh_link
   // of section header 0.
   size_t getSectionHeaderStrIndex() const noexcept;
+
+  // Resolve the section containing @symbol, which lives in the @symtab
+  // symbol table section. Handles SHN_XINDEX via the SHT_SYMTAB_SHNDX
+  // section linked from @symtab; every failure returns null.
+  const ElfShdr* getSymbolSection(
+      const ElfShdr& symtab, const ElfSym& symbol) const noexcept;
 
   bool validateStringTable(const ElfShdr& stringTable) const noexcept;
 

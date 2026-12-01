@@ -125,7 +125,7 @@ TEST_F(ElfTest, UnalignedAddressValue) {
 TEST_F(ElfTest, PointerValue) {
   auto sym = elfFile_.getSymbolByName("kStringValue");
   EXPECT_NE(nullptr, sym.first) << "Failed to look up symbol kStringValue";
-  ElfW(Addr) addr = *elfFile_.getSymbolValue<ElfW(Addr)>(sym.second);
+  ElfW(Addr) addr = *elfFile_.getSymbolValue<ElfW(Addr)>(sym.first, sym.second);
   // Let's check the address for the symbol against our own copy of
   // kStringValue.
   // For PIE binaries we need to adjust the address due to relocation.
@@ -173,6 +173,161 @@ TEST_F(ElfTest, NullNamesReturnNoResults) {
 
 TEST_F(ElfTest, NullSymbolValueReturnsNull) {
   EXPECT_EQ(nullptr, elfFile_.getSymbolValue<uint64_t>(nullptr));
+}
+
+struct XindexElfOptions {
+  // Section type for the index table; resolution needs SHT_SYMTAB_SHNDX.
+  uint32_t symndxType = SHT_SYMTAB_SHNDX;
+  // Bytes in the index table; both entries must fit to resolve.
+  size_t symndxSize = 2 * sizeof(uint32_t);
+  // Real section index recorded for the test symbol.
+  uint32_t symndxEntry = 3;
+};
+
+// Minimal relocatable-style ELF whose single object symbol uses an extended
+// section index. No large section count is needed: the SHN_XINDEX path keys
+// off st_shndx alone.
+std::vector<uint8_t> xindexElf(const XindexElfOptions& options = {}) {
+  ElfFile source(kDefaultElf);
+  auto header = source.elfHeader();
+  constexpr size_t kSymtab = 1;
+  constexpr size_t kSymndx = 2;
+  constexpr size_t kData = 3;
+  constexpr size_t kStrtab = 4;
+  constexpr size_t kSectionCount = 5;
+  header.e_phoff = sizeof(ElfEhdr);
+  header.e_phnum = 1;
+  header.e_phentsize = sizeof(ElfPhdr);
+  header.e_shoff = sizeof(ElfEhdr) + sizeof(ElfPhdr);
+  header.e_shentsize = sizeof(ElfShdr);
+  header.e_shnum = kSectionCount;
+  header.e_shstrndx = SHN_UNDEF;
+
+  std::vector<uint8_t> bytes;
+  auto appendBytes = [&](const void* data, size_t size) {
+    const size_t offset = bytes.size();
+    bytes.resize(offset + size);
+    std::memcpy(bytes.data() + offset, data, size);
+  };
+
+  bytes.resize(
+      sizeof(ElfEhdr) + sizeof(ElfPhdr) + kSectionCount * sizeof(ElfShdr));
+
+  ElfSym syms[2]{};
+  syms[1].st_name = 1;
+  syms[1].st_info = ELF32_ST_INFO(STB_GLOBAL, STT_OBJECT);
+  syms[1].st_shndx = SHN_XINDEX;
+  syms[1].st_value = 0x4004;
+  syms[1].st_size = sizeof(uint64_t);
+  const size_t symtabOffset = bytes.size();
+  appendBytes(syms, sizeof(syms));
+
+  const size_t symndxOffset = bytes.size();
+  const uint32_t indices[2] = {0, options.symndxEntry};
+  appendBytes(indices, std::min(options.symndxSize, sizeof(indices)));
+  bytes.resize(symndxOffset + options.symndxSize);
+
+  const size_t dataOffset = bytes.size();
+  uint8_t data[16]{};
+  const uint64_t expected = 0x1122334455667788ULL;
+  std::memcpy(data + 4, &expected, sizeof(expected));
+  appendBytes(data, sizeof(data));
+
+  const char strings[] = "\0xindex";
+  const size_t strtabOffset = bytes.size();
+  appendBytes(strings, sizeof(strings));
+
+  ElfShdr shdrs[kSectionCount]{};
+  shdrs[kSymtab].sh_type = SHT_SYMTAB;
+  shdrs[kSymtab].sh_offset = symtabOffset;
+  shdrs[kSymtab].sh_size = sizeof(syms);
+  shdrs[kSymtab].sh_link = kStrtab;
+  shdrs[kSymtab].sh_info = 1;
+  shdrs[kSymtab].sh_entsize = sizeof(ElfSym);
+  shdrs[kSymtab].sh_addralign = alignof(ElfSym);
+  shdrs[kSymndx].sh_type = options.symndxType;
+  shdrs[kSymndx].sh_offset = symndxOffset;
+  shdrs[kSymndx].sh_size = options.symndxSize;
+  shdrs[kSymndx].sh_link = kSymtab;
+  shdrs[kSymndx].sh_addralign = alignof(uint32_t);
+  shdrs[kData].sh_type = SHT_PROGBITS;
+  shdrs[kData].sh_offset = dataOffset;
+  shdrs[kData].sh_size = sizeof(data);
+  shdrs[kData].sh_addr = 0x4000;
+  shdrs[kData].sh_addralign = alignof(uint64_t);
+  shdrs[kStrtab].sh_type = SHT_STRTAB;
+  shdrs[kStrtab].sh_offset = strtabOffset;
+  shdrs[kStrtab].sh_size = sizeof(strings);
+  std::memcpy(bytes.data() + sizeof(ElfEhdr), shdrs, sizeof(shdrs));
+  ElfPhdr phdr{};
+  phdr.p_type = PT_LOAD;
+  phdr.p_flags = PF_R;
+  phdr.p_offset = 0;
+  phdr.p_filesz = bytes.size();
+  phdr.p_memsz = bytes.size();
+  phdr.p_align = 0x1000;
+  std::memcpy(bytes.data() + sizeof(ElfEhdr), &phdr, sizeof(phdr));
+  std::memcpy(
+      bytes.data() + sizeof(ElfEhdr) + sizeof(ElfPhdr), shdrs, sizeof(shdrs));
+  std::memcpy(bytes.data(), &header, sizeof(header));
+  return bytes;
+}
+
+TEST_F(ElfTest, ExtendedSectionIndexResolvesThroughSymndx) {
+  folly::test::TemporaryFile tmpFile;
+  const auto bytes = xindexElf();
+  folly::writeFull(tmpFile.fd(), bytes.data(), bytes.size());
+  ElfFile elfFile;
+  ASSERT_EQ(ElfFile::kSuccess, elfFile.openNoThrow(tmpFile.path().c_str()));
+
+  auto sym = elfFile.getSymbolByName("xindex", {STT_OBJECT});
+  ASSERT_NE(nullptr, sym.first);
+  ASSERT_NE(nullptr, sym.second);
+  EXPECT_EQ(SHN_XINDEX, sym.second->st_shndx);
+  const auto* value = elfFile.getSymbolValue<uint64_t>(sym.first, sym.second);
+  ASSERT_NE(nullptr, value);
+  EXPECT_EQ(0x1122334455667788ULL, *value);
+  // Without the table hint the extended index still misses.
+  EXPECT_EQ(nullptr, elfFile.getSymbolValue<uint64_t>(sym.second));
+}
+
+TEST_F(ElfTest, ExtendedSectionIndexRejectsMismatchedSymndx) {
+  folly::test::TemporaryFile tmpFile;
+  const auto bytes = xindexElf({.symndxType = SHT_PROGBITS});
+  folly::writeFull(tmpFile.fd(), bytes.data(), bytes.size());
+  ElfFile elfFile;
+  ASSERT_EQ(ElfFile::kSuccess, elfFile.openNoThrow(tmpFile.path().c_str()));
+
+  auto sym = elfFile.getSymbolByName("xindex", {STT_OBJECT});
+  ASSERT_NE(nullptr, sym.first);
+  ASSERT_NE(nullptr, sym.second);
+  EXPECT_EQ(nullptr, elfFile.getSymbolValue<uint64_t>(sym.first, sym.second));
+}
+
+TEST_F(ElfTest, ExtendedSectionIndexRejectsTruncatedSymndx) {
+  folly::test::TemporaryFile tmpFile;
+  const auto bytes = xindexElf({.symndxSize = sizeof(uint32_t)});
+  folly::writeFull(tmpFile.fd(), bytes.data(), bytes.size());
+  ElfFile elfFile;
+  ASSERT_EQ(ElfFile::kSuccess, elfFile.openNoThrow(tmpFile.path().c_str()));
+
+  auto sym = elfFile.getSymbolByName("xindex", {STT_OBJECT});
+  ASSERT_NE(nullptr, sym.first);
+  ASSERT_NE(nullptr, sym.second);
+  EXPECT_EQ(nullptr, elfFile.getSymbolValue<uint64_t>(sym.first, sym.second));
+}
+
+TEST_F(ElfTest, ExtendedSectionIndexRejectsOutOfRangeIndex) {
+  folly::test::TemporaryFile tmpFile;
+  const auto bytes = xindexElf({.symndxEntry = 99});
+  folly::writeFull(tmpFile.fd(), bytes.data(), bytes.size());
+  ElfFile elfFile;
+  ASSERT_EQ(ElfFile::kSuccess, elfFile.openNoThrow(tmpFile.path().c_str()));
+
+  auto sym = elfFile.getSymbolByName("xindex", {STT_OBJECT});
+  ASSERT_NE(nullptr, sym.first);
+  ASSERT_NE(nullptr, sym.second);
+  EXPECT_EQ(nullptr, elfFile.getSymbolValue<uint64_t>(sym.first, sym.second));
 }
 
 TEST_F(ElfTest, UnopenedFileDegradesGracefully) {

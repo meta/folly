@@ -600,6 +600,65 @@ const ElfShdr* ElfFile::getSectionContainingAddress(
   });
 }
 
+const ElfShdr* ElfFile::getSymbolSection(
+    const ElfShdr& symtab, const ElfSym& symbol) const noexcept {
+  if (symbol.st_shndx != SHN_XINDEX) {
+    return getSectionByIndex(symbol.st_shndx);
+  }
+  if (symtab.sh_type != SHT_SYMTAB && symtab.sh_type != SHT_DYNSYM) {
+    return nullptr;
+  }
+  if (symtab.sh_entsize != sizeof(ElfSym)) {
+    return nullptr;
+  }
+  // Find @symtab's index by identity: section headers form one validated
+  // array, so address comparison is exact.
+  const size_t numSections = getNumSections();
+  size_t symtabIndex = 0;
+  bool foundSymtab = false;
+  for (size_t i = 0; i < numSections; ++i) {
+    if (getSectionByIndex(i) == &symtab) {
+      symtabIndex = i;
+      foundSymtab = true;
+      break;
+    }
+  }
+  if (!foundSymtab) {
+    return nullptr;
+  }
+  // The index table links back to its symbol table and holds one 32-bit
+  // entry per symbol, even on 64-bit platforms.
+  const ElfShdr* symndx = iterateSections([&](const ElfShdr& sh) {
+    return sh.sh_type == SHT_SYMTAB_SHNDX && sh.sh_link == symtabIndex;
+  });
+  if (symndx == nullptr) {
+    return nullptr;
+  }
+  // Find @symbol's index by address. Integer arithmetic only: the table may
+  // be under-aligned for ElfSym, so no symbol pointers are formed here.
+  const auto body = getSectionBody(symtab);
+  const uintptr_t base = reinterpret_cast<uintptr_t>(body.data());
+  const uintptr_t symAddr = reinterpret_cast<uintptr_t>(&symbol);
+  if (body.size() < sizeof(ElfSym) || symAddr < base) {
+    return nullptr;
+  }
+  const size_t offset = symAddr - base;
+  if (offset % sizeof(ElfSym) != 0 || offset > body.size() - sizeof(ElfSym)) {
+    return nullptr;
+  }
+  const size_t symIndex = offset / sizeof(ElfSym);
+  const auto table = getSectionBody(*symndx);
+  size_t entryOffset;
+  if (!folly::checked_mul(&entryOffset, symIndex, sizeof(uint32_t)) ||
+      entryOffset > table.size() ||
+      table.size() - entryOffset < sizeof(uint32_t)) {
+    return nullptr;
+  }
+  uint32_t realIndex;
+  std::memcpy(&realIndex, table.data() + entryOffset, sizeof(realIndex));
+  return getSectionByIndex(realIndex);
+}
+
 const char* ElfFile::getSymbolName(const Symbol& symbol) const noexcept {
   if (!symbol.first || !symbol.second) {
     return nullptr;
