@@ -149,7 +149,8 @@ class SignalSafeElfCache : public ElfCacheBase {
 /**
  * General-purpose ELF file cache.
  *
- * LRU of given capacity. MT-safe (uses locking). Not async-signal-safe.
+ * Unbounded map of opened files; entries are never evicted. MT-safe (uses
+ * locking). Not async-signal-safe.
  */
 class ElfCache : public ElfCacheBase {
  public:
