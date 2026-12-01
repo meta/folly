@@ -110,6 +110,9 @@ jobs:
     - name: Fetch highs-optimizer
       if: ${{ steps.paths.outputs.highs-optimizer_SOURCE }}
       run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests highs-optimizer
+    - name: Fetch sqlite3
+      if: ${{ steps.paths.outputs.sqlite3_SOURCE }}
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests sqlite3
     - name: Fetch autoconf
       if: ${{ steps.paths.outputs.autoconf_SOURCE }}
       run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests autoconf

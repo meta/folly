@@ -45,6 +45,7 @@ fmt = shared_libs
 folly = shared_libs
 googletest
 highs-optimizer
+sqlite3
 xxhash
 
 [dependencies.os=linux]
