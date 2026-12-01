@@ -17,6 +17,7 @@
 #include <folly/synchronization/Hazptr.h>
 
 #include <atomic>
+#include <cstdint>
 #include <new>
 #include <numeric>
 #include <random>
@@ -278,20 +279,21 @@ BENCHMARK(sptr_copy_folly_atomic_core_cached_shared_ptr, iters) {
 
 BENCHMARK_DRAW_LINE();
 
+template <typename Lockable>
 static void do_rcu_lock_unlock(
-    BenchmarkSuspender& braces, rcu_domain& domain, size_t iters) {
+    BenchmarkSuspender& braces, Lockable& lockable, size_t iters) {
   auto own = std::make_unique<TestObj>(42);
   std::atomic<TestObj*> ptr{own.get()};
   folly::compiler_must_not_predict(ptr);
 
-  int sum = 0;
+  std::uint64_t sum = 0;
   braces.dismissing([&] {
     while (iters--) {
-      domain.lock();
+      lockable.lock();
       auto* obj = ptr.load(std::memory_order_acquire);
       folly::compiler_must_not_predict(obj->value);
       sum += obj->value;
-      domain.unlock();
+      lockable.unlock();
     }
   });
   folly::compiler_must_not_elide(sum);
@@ -307,6 +309,20 @@ BENCHMARK(rcu_lock_unlock_default, iters) {
   BenchmarkSuspender braces;
   auto&& domain = rcu_default_domain();
   do_rcu_lock_unlock(braces, domain, iters);
+}
+
+BENCHMARK(rcu_lock_unlock_local_ref, iters) {
+  BenchmarkSuspender braces;
+  auto&& domain = rcu_domain();
+  rcu_domain::local_ref local(domain);
+  do_rcu_lock_unlock(braces, local, iters);
+}
+
+BENCHMARK(rcu_lock_unlock_local_ref_default, iters) {
+  BenchmarkSuspender braces;
+  auto&& domain = rcu_default_domain();
+  rcu_domain::local_ref local(domain);
+  do_rcu_lock_unlock(braces, local, iters);
 }
 
 BENCHMARK_DRAW_LINE();

@@ -335,6 +335,7 @@ fb_dirsync_cpp_unittest(
         "fbsource//xplat/folly/synchronization/detail:rcu-detail",
         ":barrier",
         "//folly:benchmark",
+        "//folly:portability",
         "//folly:random",
         "//folly/portability:gflags",
         "//folly/portability:gtest",

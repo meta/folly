@@ -47,7 +47,10 @@ folly_add_library(
     ThreadCachedTag.h
   EXPORTED_DEPS
     ${GLOG_LIBRARIES}
+    folly_cpp_attributes
     folly_function
+    folly_lang_assume
+    folly_lang_hint
     folly_synchronization_asymmetric_thread_fence
     folly_synchronization_atomic_traits
     folly_synchronization_relaxed_atomic

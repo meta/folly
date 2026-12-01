@@ -50,3 +50,17 @@ TEST(ThreadCachedReaders, ThreadLocalCreateOnThreadExit) {
     w->set(&readers);
   }).join();
 }
+
+TEST(ThreadCachedReaders, ReadTokensTrackNestedReaders) {
+  detail::ThreadCachedReaders readers;
+  auto token = readers.get_read_token();
+
+  readers.increment(0, token);
+  readers.increment(0, token);
+
+  readers.decrement(token);
+  EXPECT_FALSE(readers.epochIsClear(0));
+
+  readers.decrement(token);
+  EXPECT_TRUE(readers.epochIsClear(0));
+}

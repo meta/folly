@@ -15,13 +15,16 @@
  */
 
 #include <atomic>
+#include <future>
 #include <mutex>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #include <glog/logging.h>
 
 #include <folly/Benchmark.h>
+#include <folly/Portability.h>
 #include <folly/Random.h>
 #include <folly/portability/GFlags.h>
 #include <folly/portability/GTest.h>
@@ -49,6 +52,33 @@ class des {
   ~des() { *d_ = true; }
 };
 
+template <typename Release>
+void expectReadRegionBlocksReclamationImpl(
+    rcu_domain& domain, Release release) {
+  bool deleted = false;
+  rcu_retire(new des(&deleted), {}, domain);
+  folly::test::Barrier started{2};
+  auto synchronizer = std::async(std::launch::async, [&] {
+    started.wait();
+    rcu_synchronize(domain);
+  });
+  started.wait();
+
+  EXPECT_EQ(
+      std::future_status::timeout,
+      synchronizer.wait_for(std::chrono::milliseconds(10)));
+  EXPECT_FALSE(deleted);
+
+  release();
+  synchronizer.get();
+  EXPECT_TRUE(deleted);
+}
+
+template <typename Guard>
+void expectReadRegionBlocksReclamation(rcu_domain& domain, Guard& guard) {
+  expectReadRegionBlocksReclamationImpl(domain, [&] { guard.unlock(); });
+}
+
 TEST(RcuTest, Guard) {
   bool del = false;
   auto foo = new des(&del);
@@ -58,6 +88,73 @@ TEST(RcuTest, Guard) {
   rcu_retire(foo);
   rcu_synchronize();
   EXPECT_TRUE(del);
+}
+
+TEST(RcuTest, LocalRef) {
+  using LocalRef = rcu_domain::local_ref;
+  static_assert(!std::is_default_constructible_v<LocalRef>);
+  static_assert(std::is_trivially_copyable_v<LocalRef>);
+  static_assert(std::is_nothrow_copy_constructible_v<LocalRef>);
+  static_assert(std::is_nothrow_constructible_v<LocalRef, LocalRef&&>);
+  static_assert(!std::is_copy_assignable_v<LocalRef>);
+  static_assert(!std::is_move_assignable_v<LocalRef>);
+
+  rcu_domain domain;
+  LocalRef original(domain);
+  LocalRef copied(original);
+  LocalRef another_copy(copied);
+
+  // Copies independently contribute to the nested reader count.
+  original.lock();
+  copied.lock();
+  bool deleted = false;
+  rcu_retire(new des(&deleted), {}, domain);
+  folly::test::Barrier started{2};
+  auto synchronizer = std::async(std::launch::async, [&] {
+    started.wait();
+    rcu_synchronize(domain);
+  });
+  started.wait();
+
+  EXPECT_EQ(
+      std::future_status::timeout,
+      synchronizer.wait_for(std::chrono::milliseconds(10)));
+  copied.unlock();
+  EXPECT_EQ(
+      std::future_status::timeout,
+      synchronizer.wait_for(std::chrono::milliseconds(10)));
+  EXPECT_FALSE(deleted);
+  original.unlock();
+  synchronizer.get();
+  EXPECT_TRUE(deleted);
+
+  {
+    std::lock_guard guard(copied);
+    static_assert(std::is_same_v<decltype(guard), std::lock_guard<LocalRef>>);
+  }
+  {
+    std::unique_lock guard(another_copy);
+    expectReadRegionBlocksReclamation(domain, guard);
+    guard.lock();
+    expectReadRegionBlocksReclamation(domain, guard);
+  }
+
+  rcu_synchronize(domain);
+}
+
+TEST(RcuTest, LocalRefChecksThreadAffinity) {
+  if constexpr (!(folly::kIsDebug || folly::kIsSanitize)) {
+    return;
+  }
+
+  EXPECT_DEATH(
+      {
+        rcu_domain domain;
+        rcu_domain::local_ref local(domain);
+        std::thread locker([local]() mutable { local.lock(); });
+        locker.join();
+      },
+      "RCU local_ref used on a different thread");
 }
 
 TEST(RcuTest, SlowReader) {

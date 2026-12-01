@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+#include <atomic>
+#include <cstdint>
+
 #include <folly/Benchmark.h>
 #include <folly/synchronization/Rcu.h>
 
@@ -32,6 +35,76 @@ BENCHMARK(RcuReader, iters) {
   while (iters--) {
     std::scoped_lock<rcu_domain> g(rcu_default_domain());
   }
+}
+
+BENCHMARK(RcuReaderRawLock, iters) {
+  BenchmarkSuspender susp;
+  auto& domain = rcu_default_domain();
+
+  domain.lock();
+  domain.unlock();
+  susp.dismiss();
+
+  while (iters--) {
+    domain.lock();
+    domain.unlock();
+  }
+}
+
+BENCHMARK(RcuReaderLocalRef, iters) {
+  BenchmarkSuspender susp;
+  auto& domain = rcu_default_domain();
+  rcu_domain::local_ref local(domain);
+
+  local.lock();
+  local.unlock();
+  susp.dismiss();
+
+  while (iters--) {
+    local.lock();
+    local.unlock();
+  }
+}
+
+BENCHMARK(RcuReaderRawLockWithLoad, iters) {
+  BenchmarkSuspender susp;
+  auto& domain = rcu_default_domain();
+  int value = 42;
+  std::atomic<int*> ptr{&value};
+  folly::compiler_must_not_predict(ptr);
+  std::uint64_t sum = 0;
+
+  susp.dismiss();
+
+  while (iters--) {
+    domain.lock();
+    auto* current = ptr.load(std::memory_order_acquire);
+    folly::compiler_must_not_predict(current);
+    sum += *current;
+    domain.unlock();
+  }
+  folly::compiler_must_not_elide(sum);
+}
+
+BENCHMARK(RcuReaderLocalRefWithLoad, iters) {
+  BenchmarkSuspender susp;
+  auto& domain = rcu_default_domain();
+  rcu_domain::local_ref local(domain);
+  int value = 42;
+  std::atomic<int*> ptr{&value};
+  folly::compiler_must_not_predict(ptr);
+  std::uint64_t sum = 0;
+
+  susp.dismiss();
+
+  while (iters--) {
+    local.lock();
+    auto* current = ptr.load(std::memory_order_acquire);
+    folly::compiler_must_not_predict(current);
+    sum += *current;
+    local.unlock();
+  }
+  folly::compiler_must_not_elide(sum);
 }
 
 BENCHMARK(RcuReaderNested, iters) {

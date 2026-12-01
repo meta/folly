@@ -51,9 +51,12 @@ fb_dirsync_cpp_library(
     use_raw_headers = True,
     exported_deps = [
         "fbsource//third-party/glog:glog",
+        "//folly:cpp_attributes",
         "//folly:function",
         "//folly:synchronized",
         "//folly:thread_local",
+        "//folly/lang:assume",
+        "//folly/lang:hint",
         "//folly/synchronization:asymmetric_thread_fence",
         "//folly/synchronization:atomic_traits",
         "//folly/synchronization:relaxed_atomic",

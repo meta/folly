@@ -20,14 +20,19 @@
 #include <cstdint>
 #include <limits>
 #include <utility>
+#include <folly/CppAttributes.h>
 #include <folly/Function.h>
 #include <folly/ThreadLocal.h>
 #include <folly/Utility.h>
+#include <folly/lang/Assume.h>
+#include <folly/lang/Hint.h>
 #include <folly/synchronization/AsymmetricThreadFence.h>
 #include <folly/synchronization/AtomicTraits.h>
 #include <folly/synchronization/detail/ThreadCachedTag.h>
 
 namespace folly {
+
+class rcu_domain;
 
 namespace detail {
 
@@ -90,12 +95,43 @@ class ThreadCachedReaders {
       detail::futexWake(&readers_->waiting_);
     }
   };
+
+ public:
+  class ReadToken : private folly::unsafe_for_async_usage {
+   public:
+    ReadToken(const ReadToken&) noexcept = default;
+    ReadToken& operator=(const ReadToken&) noexcept = default;
+    ReadToken(ReadToken&&) noexcept = default;
+    ReadToken& operator=(ReadToken&&) noexcept = default;
+    ~ReadToken() = default;
+
+    explicit operator bool() const noexcept { return tls_cache_ != nullptr; }
+
+   private:
+    friend class ThreadCachedReaders;
+    friend class folly::rcu_domain;
+
+    ReadToken() noexcept = default;
+
+    FOLLY_ALWAYS_INLINE EpochCount* FOLLY_NONNULL get() const noexcept {
+      folly::assume(tls_cache_ != nullptr);
+      return tls_cache_;
+    }
+
+    explicit constexpr ReadToken(EpochCount* FOLLY_NULLABLE tls_cache) noexcept
+        : tls_cache_(tls_cache) {}
+
+    EpochCount* tls_cache_{nullptr};
+  };
+
+ private:
   folly::ThreadLocalPtr<EpochCount, ThreadCachedTag> cs_;
 
   // may abort if internal allocations fail
-  void init() {
-    auto ret = new EpochCount(this);
+  FOLLY_NOINLINE ReadToken init() {
+    auto* ret = new EpochCount(this);
     cs_.reset(ret);
+    return ReadToken{ret};
   }
 
   static uint32_t readers_from_epoch_reader(uint64_t epoch_reader) {
@@ -112,11 +148,13 @@ class ThreadCachedReaders {
 
  public:
   FOLLY_ALWAYS_INLINE void increment(uint64_t epoch) {
-    auto tls_cache = cs_.get();
-    if (tls_cache == nullptr) {
-      init();
-      tls_cache = cs_.get();
-    }
+    increment(epoch, get_read_token());
+  }
+
+  FOLLY_ALWAYS_INLINE void increment(
+      uint64_t epoch, const ReadToken& token) noexcept {
+    auto* tls_cache = token.get();
+    DCHECK(tls_cache->readers_ == this);
     uint64_t epoch_reader =
         tls_cache->epoch_readers_.load(std::memory_order_relaxed); // own thread
     if (readers_from_epoch_reader(epoch_reader) != 0) {
@@ -132,11 +170,12 @@ class ThreadCachedReaders {
     folly::asymmetric_thread_fence_light(std::memory_order_seq_cst); // A
   }
 
-  FOLLY_ALWAYS_INLINE void decrement() {
-    folly::asymmetric_thread_fence_light(std::memory_order_seq_cst); // B
+  FOLLY_ALWAYS_INLINE void decrement() { decrement(ReadToken{cs_.get()}); }
 
-    auto tls_cache = cs_.get();
-    DCHECK(tls_cache != nullptr);
+  FOLLY_ALWAYS_INLINE void decrement(const ReadToken& token) noexcept {
+    folly::asymmetric_thread_fence_light(std::memory_order_seq_cst); // B
+    auto* tls_cache = token.get();
+    DCHECK(tls_cache->readers_ == this);
     uint64_t epoch_reader =
         tls_cache->epoch_readers_.load(std::memory_order_relaxed); // own thread
     DCHECK(readers_from_epoch_reader(epoch_reader) > 0);
@@ -148,6 +187,19 @@ class ThreadCachedReaders {
       waiting_.store(0, std::memory_order_release);
       detail::futexWake(&waiting_);
     }
+  }
+
+  FOLLY_ALWAYS_INLINE ReadToken get_read_token() noexcept {
+    if (auto* ec = cs_.get(); ec != nullptr) [[likely]] {
+      return ReadToken{ec};
+    }
+    return init();
+  }
+
+  FOLLY_ALWAYS_INLINE bool debug_is_current_read_token(
+      const ReadToken& token) const noexcept {
+    auto* counter = token.tls_cache_;
+    return counter != nullptr && counter == cs_.get();
   }
 
   static bool epochHasReaders(uint8_t epoch, uint64_t epoch_readers) {

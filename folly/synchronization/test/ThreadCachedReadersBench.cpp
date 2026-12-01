@@ -28,6 +28,22 @@ BENCHMARK(IncrementDecrementSameLoop, iters) {
   bm_increment_decrement_same_loop<TCR>(iters);
 }
 
+BENCHMARK(IncrementCachedTokenDecrementSameLoop, iters) {
+  folly::BenchmarkSuspender susp;
+
+  TCR readers;
+  auto token = readers.get_read_token();
+  readers.increment(0, token);
+  readers.decrement(token);
+
+  susp.dismiss();
+
+  while (iters--) {
+    readers.increment(0, token);
+    readers.decrement(token);
+  }
+}
+
 BENCHMARK(IncrementDecrementSeparateLoop, iters) {
   bm_increment_decrement_separate_loop<TCR>(iters);
 }

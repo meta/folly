@@ -312,11 +312,13 @@ fb_dirsync_cpp_library(
         "//folly/detail:static_singleton_manager",
     ],
     exported_deps = [
+        "//folly:cpp_attributes",
         "//folly:function",
         "//folly:indestructible",
         "//folly:optional",
         "//folly/detail:turn_sequencer",
         "//folly/executors:queued_immediate_executor",
+        "//folly/lang:safe_assert",
         "//folly/synchronization/detail:rcu-detail",
     ],
 )

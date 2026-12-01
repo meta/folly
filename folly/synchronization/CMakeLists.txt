@@ -302,10 +302,12 @@ folly_add_library(
   HEADERS Rcu.h
   DEPS folly_detail_static_singleton_manager
   EXPORTED_DEPS
+    folly_cpp_attributes
     folly_detail_turn_sequencer
     folly_executors_queued_immediate_executor
     folly_function
     folly_indestructible
+    folly_lang_safe_assert
     folly_optional
     folly_synchronization_detail_rcu-detail
 )

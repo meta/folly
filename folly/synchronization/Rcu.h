@@ -20,11 +20,12 @@
 #include <functional>
 #include <limits>
 
+#include <folly/CppAttributes.h>
 #include <folly/Function.h>
 #include <folly/Indestructible.h>
-#include <folly/Optional.h>
 #include <folly/detail/TurnSequencer.h>
 #include <folly/executors/QueuedImmediateExecutor.h>
+#include <folly/lang/SafeAssert.h>
 #include <folly/synchronization/detail/ThreadCachedLists.h>
 #include <folly/synchronization/detail/ThreadCachedReaders.h>
 
@@ -321,6 +322,12 @@ class rcu_domain {
   using list_node = typename detail::ThreadCachedLists::Node;
 
  public:
+  // Caches reader state for repeated read regions on one thread. A local_ref,
+  // its copies, and any lock holder referring to them must not outlive the
+  // cached per-thread reader counter. Copies preserve the original thread
+  // binding, and every read region must be entered and exited on that thread.
+  class local_ref;
+
   /*
    * If an executor is passed, it is used to run calls and delete
    * retired objects.
@@ -346,6 +353,8 @@ class rcu_domain {
    * N4895 standard proposal:
    *
    * https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2021/n4895.pdf
+   *
+   * A read region must be exited on the same thread where it was entered.
    */
   FOLLY_ALWAYS_INLINE void lock() noexcept {
     counters_.increment(version_.load(std::memory_order_acquire));
@@ -433,6 +442,46 @@ class rcu_domain {
   }
 
  private:
+  class read_token {
+   public:
+    read_token() noexcept = default;
+    explicit read_token(detail::ThreadCachedReaders::ReadToken token) noexcept
+        : token_(token) {}
+
+    read_token(const read_token&) noexcept = default;
+    read_token& operator=(const read_token&) noexcept = default;
+    read_token(read_token&&) noexcept = default;
+    read_token& operator=(read_token&&) noexcept = default;
+    ~read_token() = default;
+
+    explicit operator bool() const noexcept {
+      return static_cast<bool>(token_);
+    }
+
+   private:
+    friend class rcu_domain;
+
+    detail::ThreadCachedReaders::ReadToken token_;
+  };
+
+  FOLLY_ALWAYS_INLINE void lock_with_token(const read_token& token) noexcept {
+    FOLLY_SAFE_DCHECK(
+        counters_.debug_is_current_read_token(token.token_),
+        "RCU local_ref used on a different thread");
+    counters_.increment(version_.load(std::memory_order_acquire), token.token_);
+  }
+
+  FOLLY_ALWAYS_INLINE void unlock_with_token(const read_token& token) noexcept {
+    FOLLY_SAFE_DCHECK(
+        counters_.debug_is_current_read_token(token.token_),
+        "RCU local_ref used on a different thread");
+    counters_.decrement(token.token_);
+  }
+
+  FOLLY_ALWAYS_INLINE read_token get_read_token() noexcept {
+    return read_token{counters_.get_read_token()};
+  }
+
   detail::ThreadCachedReaders counters_;
   // Global epoch.
   std::atomic<uint64_t> version_{0};
@@ -492,6 +541,33 @@ class rcu_domain {
     // Notify synchronous waiters in synchronize().
     turn_.completeTurn(to_narrow(curr));
   }
+};
+
+class rcu_domain::local_ref {
+ public:
+  FOLLY_ALWAYS_INLINE explicit local_ref(rcu_domain& domain) noexcept
+      : domain_(&domain), token_(domain.get_read_token()) {}
+
+  local_ref(const local_ref&) noexcept = default;
+  local_ref(local_ref&&) noexcept = default;
+  local_ref& operator=(const local_ref&) = delete;
+  local_ref& operator=(local_ref&&) = delete;
+  ~local_ref() = default;
+
+  FOLLY_ALWAYS_INLINE void lock() noexcept { domain_->lock_with_token(token_); }
+
+  FOLLY_ALWAYS_INLINE bool try_lock() noexcept {
+    lock();
+    return true;
+  }
+
+  FOLLY_ALWAYS_INLINE void unlock() noexcept {
+    domain_->unlock_with_token(token_);
+  }
+
+ private:
+  rcu_domain* FOLLY_NONNULL domain_;
+  read_token token_;
 };
 
 extern folly::Indestructible<rcu_domain*> rcu_default_domain_;
