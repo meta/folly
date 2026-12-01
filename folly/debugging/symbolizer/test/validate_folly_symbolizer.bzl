@@ -174,7 +174,9 @@ def validate_symbolizer_dwp(name, binary, mode = "fbcode//mode/opt", modifiers =
             "$(location {}[dwp])".format(binary),
         ],
         type = "simple",
-        labels = fbcode_ci_default_labels(*ci_labels),
+        # Mobile CI configs run sh_tests without an fbcode mode file, which
+        # resolves to fbcode dev, so they skip targets with this label.
+        labels = fbcode_ci_default_labels(*ci_labels) + ["fbcode_opt_only"],
         modifiers = modifiers,
         # Only test in opt mode.
         # In dev mode, the test still depends on the shared libraries except
