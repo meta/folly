@@ -84,6 +84,14 @@ else()
   MARK_AS_ADVANCED(LIBGFLAGS_LIBRARY LIBGFLAGS_INCLUDE_DIR)
 endif()
 
+# A package config that defines only namespaced targets, as vcpkg's first
+# lookup does, makes gflags_LIBRARIES a target such as gflags::gflags_static,
+# which can't be an IMPORTED_LOCATION.
+if (LIBGFLAGS_FOUND AND TARGET "${LIBGFLAGS_LIBRARY}" AND NOT TARGET gflags)
+  add_library(gflags INTERFACE IMPORTED)
+  target_link_libraries(gflags INTERFACE "${LIBGFLAGS_LIBRARY}")
+endif()
+
 # Compat with the gflags CONFIG based detection
 if (LIBGFLAGS_FOUND AND NOT TARGET gflags)
   add_library(gflags UNKNOWN IMPORTED)
