@@ -663,6 +663,7 @@ folly_add_library(
     folly_conv
     folly_glog
     folly_lang_align
+    folly_portability_gflags
     folly_portability_sys_mman
     folly_string
     folly_synchronization_distributed_mutex

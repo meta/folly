@@ -988,6 +988,7 @@ fb_dirsync_cpp_library(
         "//folly:string",
         "//folly/container:dynamic_ring_queue",
         "//folly/lang:align",
+        "//folly/portability:gflags",
         "//folly/portability:sys_mman",
         "//folly/synchronization:distributed_mutex",
     ],

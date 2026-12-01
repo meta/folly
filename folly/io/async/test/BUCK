@@ -1237,6 +1237,7 @@ fb_dirsync_cpp_unittest(
     deps = [
         "//folly:file",
         "//folly/io/async:io_uring_zero_copy_buffer_pool",
+        "//folly/portability:gflags",
         "//folly/portability:sys_mman",
         "//folly/portability:unistd",
     ],

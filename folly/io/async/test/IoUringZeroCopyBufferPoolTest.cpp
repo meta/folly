@@ -25,8 +25,12 @@
 
 #include <folly/File.h>
 #include <folly/io/async/IoUringZeroCopyBufferPool.h>
+#include <folly/portability/GFlags.h>
 #include <folly/portability/SysMman.h>
 #include <folly/portability/Unistd.h>
+
+FOLLY_GFLAGS_DECLARE_uint32(
+    folly_iouring_zcrx_refill_flush_free_entries_percent);
 
 using namespace ::testing;
 using namespace ::std;
@@ -309,7 +313,7 @@ TEST(IoUringZeroCopyBufferPoolTest, RefillTest) {
   EXPECT_EQ(helper.getPendingBuffersSize(), 0);
 }
 
-TEST(IoUringZeroCopyBufferPoolTest, RefillFlushesBeforeRingExhaustion) {
+TEST(IoUringZeroCopyBufferPoolTest, RefillFlushesAtHalfCapacity) {
   IoUringZeroCopyBufferPool::Params params = {
       .ring = nullptr,
       .numBuffers = 16,
@@ -325,7 +329,7 @@ TEST(IoUringZeroCopyBufferPoolTest, RefillFlushesBeforeRingExhaustion) {
   cqe.res = 2048;
   io_uring_zcrx_cqe zcqe{};
   vector<unique_ptr<IOBuf>> buffers;
-  for (uint32_t i = 0; i < 6; ++i) {
+  for (uint32_t i = 0; i < 4; ++i) {
     zcqe.off = i * 4096;
     auto result = pool->getIoBuf(&cqe, &zcqe);
     buffers.push_back(std::move(result.buffer));
@@ -337,8 +341,8 @@ TEST(IoUringZeroCopyBufferPoolTest, RefillFlushesBeforeRingExhaustion) {
   returnThread.join();
 
   EXPECT_TRUE(helper.isRefillFlushPending());
-  EXPECT_EQ(helper.getRingUsedCount(), 6);
-  EXPECT_EQ(helper.getRingFreeCount(), 2);
+  EXPECT_EQ(helper.getRingUsedCount(), 4);
+  EXPECT_EQ(helper.getRingFreeCount(), 4);
 
   helper.flushRefillQueueIfNeeded();
 
@@ -346,6 +350,42 @@ TEST(IoUringZeroCopyBufferPoolTest, RefillFlushesBeforeRingExhaustion) {
   EXPECT_EQ(helper.getRingUsedCount(), 0);
   EXPECT_EQ(helper.getRingFreeCount(), 8);
   EXPECT_EQ(helper.getPendingBuffersSize(), 0);
+}
+
+TEST(IoUringZeroCopyBufferPoolTest, RefillFlushThresholdIsConfigurable) {
+  folly::gflags::FlagSaver flagSaver;
+  FLAGS_folly_iouring_zcrx_refill_flush_free_entries_percent = 25;
+
+  IoUringZeroCopyBufferPool::Params params = {
+      .ring = nullptr,
+      .numBuffers = 16,
+      .bufferSizeHint = 4096,
+      .rqEntries = 8,
+      .ifindex = 0,
+      .queueId = 0,
+  };
+  auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params, true);
+  IoUringZeroCopyBufferPoolTestHelper helper(*pool);
+
+  io_uring_cqe cqe{};
+  cqe.res = 2048;
+  io_uring_zcrx_cqe zcqe{};
+  vector<unique_ptr<IOBuf>> buffers;
+  for (uint32_t i = 0; i < 5; ++i) {
+    zcqe.off = i * 4096;
+    buffers.push_back(pool->getIoBuf(&cqe, &zcqe).buffer);
+  }
+  buffers.clear();
+
+  EXPECT_FALSE(helper.isRefillFlushPending());
+  EXPECT_EQ(helper.getRingFreeCount(), 3);
+
+  zcqe.off = 5 * 4096;
+  auto buffer = pool->getIoBuf(&cqe, &zcqe).buffer;
+  buffer.reset();
+
+  EXPECT_TRUE(helper.isRefillFlushPending());
+  EXPECT_EQ(helper.getRingFreeCount(), 2);
 }
 
 TEST(IoUringZeroCopyBufferPoolTest, RequestedFlushDrainsRingBelowThreshold) {
@@ -363,14 +403,14 @@ TEST(IoUringZeroCopyBufferPoolTest, RequestedFlushDrainsRingBelowThreshold) {
   io_uring_cqe cqe{};
   cqe.res = 2048;
   io_uring_zcrx_cqe zcqe{};
-  for (uint32_t i = 0; i < 5; ++i) {
+  for (uint32_t i = 0; i < 3; ++i) {
     zcqe.off = i * helper.getBufferSize();
     pool->getIoBuf(&cqe, &zcqe).buffer.reset();
   }
 
   EXPECT_FALSE(helper.isRefillFlushPending());
-  EXPECT_EQ(helper.getRingUsedCount(), 5);
-  EXPECT_EQ(helper.getRingFreeCount(), 3);
+  EXPECT_EQ(helper.getRingUsedCount(), 3);
+  EXPECT_EQ(helper.getRingFreeCount(), 5);
   EXPECT_EQ(helper.getPendingBuffersSize(), 0);
 
   pool->requestRefillQueueFlush();

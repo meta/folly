@@ -24,8 +24,15 @@
 #include <folly/String.h>
 #include <folly/container/DynamicRingQueue.h>
 #include <folly/lang/Align.h>
+#include <folly/portability/GFlags.h>
 #include <folly/portability/SysMman.h>
 #include <folly/synchronization/DistributedMutex.h>
+
+FOLLY_GFLAGS_DEFINE_uint32(
+    folly_iouring_zcrx_refill_flush_free_entries_percent,
+    50,
+    "Flush a ZCRX refill ring when its percentage of free entries falls to "
+    "this value. Must be between 1 and 100; invalid values use 50.");
 
 #if FOLLY_HAS_LIBURING_ZCRX
 
@@ -81,7 +88,19 @@ namespace folly {
 namespace {
 
 constexpr size_t kScarcityReserveDivisor = 8;
-constexpr uint32_t kRefillFlushFreeEntriesDivisor = 4;
+constexpr uint32_t kDefaultRefillFlushFreeEntriesPercent = 50;
+
+uint32_t getRefillFlushFreeEntriesPercent() {
+  const auto percent =
+      FLAGS_folly_iouring_zcrx_refill_flush_free_entries_percent;
+  if (percent >= 1 && percent <= 100) {
+    return percent;
+  }
+  LOG_FIRST_N(WARNING, 1)
+      << "Invalid folly_iouring_zcrx_refill_flush_free_entries_percent="
+      << percent << "; using " << kDefaultRefillFlushFreeEntriesPercent;
+  return kDefaultRefillFlushFreeEntriesPercent;
+}
 
 } // namespace
 
@@ -194,6 +213,7 @@ class IoUringZeroCopyBufferPoolImpl {
   struct io_uring* ring_{nullptr};
   uint32_t bufferSize_{0};
   uint32_t rqEntries_{0};
+  uint32_t refillFlushFreeEntriesPercent_{0};
   bool noDev_{false};
 
   void* bufArea_{nullptr};
@@ -294,6 +314,7 @@ IoUringZeroCopyBufferPoolImpl::IoUringZeroCopyBufferPoolImpl(
     : ring_(params.ring),
       bufferSize_(params.bufferSizeHint),
       rqEntries_(params.rqEntries),
+      refillFlushFreeEntriesPercent_(getRefillFlushFreeEntriesPercent()),
       noDev_(params.noDev),
       buffers_(params.numBuffers) {
   uint32_t pageSize = static_cast<uint32_t>(sysconf(_SC_PAGESIZE));
@@ -585,8 +606,11 @@ void IoUringZeroCopyBufferPoolImpl::returnBuffer(Buffer* buffer) noexcept {
 
   if (rqTail_ != startTail) {
     io_uring_smp_store_release(rqRing_.ktail, rqTail_);
-    const bool shouldFlush = supportedFeatures_.flushRq &&
-        (noDev_ || freeEntries <= rqEntries_ / kRefillFlushFreeEntriesDivisor);
+    const bool reachedFlushThreshold =
+        static_cast<uint64_t>(freeEntries) * 100 <=
+        static_cast<uint64_t>(rqEntries_) * refillFlushFreeEntriesPercent_;
+    const bool shouldFlush =
+        supportedFeatures_.flushRq && (noDev_ || reachedFlushThreshold);
     if (shouldFlush) [[unlikely]] {
       requestRefillQueueFlush();
     }
