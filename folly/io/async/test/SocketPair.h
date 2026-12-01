@@ -47,6 +47,9 @@ class SocketPair {
   int extractFD(int index) { return extractNetworkSocket(index).toFd(); }
 
  private:
+  struct Unconfigured {};
+  explicit SocketPair(Unconfigured);
+
   NetworkSocket fds_[2];
 };
 

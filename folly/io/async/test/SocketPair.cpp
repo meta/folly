@@ -27,13 +27,15 @@
 
 namespace folly {
 
-SocketPair::SocketPair(Mode mode) {
+SocketPair::SocketPair(Unconfigured) {
   if (netops::socketpair(PF_UNIX, SOCK_STREAM, 0, fds_) != 0) {
     throw std::runtime_error(
         folly::to<std::string>(
             "test::SocketPair: failed create socket pair", errno));
   }
+}
 
+SocketPair::SocketPair(Mode mode) : SocketPair(Unconfigured{}) {
   if (mode == NONBLOCKING) {
     if (netops::set_socket_non_blocking(fds_[0]) != 0) {
       throw std::runtime_error(
