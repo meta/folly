@@ -20,6 +20,7 @@
 #include <folly/io/async/EventBase.h>
 #include <folly/io/async/IoUringBackend.h>
 #include <folly/io/async/IoUringBufferPoolSharing.h>
+#include <folly/io/async/test/IoUringTestFixture.h>
 #include <folly/portability/GTest.h>
 
 namespace folly::test {
@@ -64,14 +65,7 @@ class IoUringEventBaseThread {
 
 } // namespace
 
-class IoUringBufferPoolSharingTest : public ::testing::Test {
- protected:
-  void SetUp() override {
-    if (!IoUringBackend::isAvailable()) {
-      GTEST_SKIP() << "io_uring not available";
-    }
-  }
-};
+class IoUringBufferPoolSharingTest : public IoUringTest {};
 
 // These backends have no zero-copy RX options, so registering the pool fails.
 // IoUringZeroCopyBufferPool reports that by throwing on the EventBase thread;
@@ -150,14 +144,7 @@ TEST(
   EXPECT_FALSE(setupIoUringBufferPoolSharing(eventBases, 1));
 }
 
-class IoUringBackendSetupTest : public ::testing::Test {
- protected:
-  void SetUp() override {
-    if (!IoUringBackend::isAvailable()) {
-      GTEST_SKIP() << "io_uring not available";
-    }
-  }
-};
+class IoUringBackendSetupTest : public IoUringTest {};
 
 TEST_F(IoUringBackendSetupTest, SetupPollNoGroup) {
   IoUringBackend::Options options;

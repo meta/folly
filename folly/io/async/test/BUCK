@@ -1118,6 +1118,7 @@ fb_dirsync_cpp_unittest(
     owner = "kvigor@xmail.facebook.com",
     target_compatible_with = ["ovr_config//runtime:fbcode"],
     deps = [
+        ":io_uring_test_fixture",
         "//folly/io/async:async_base",
         "//folly/io/async:io_uring_backend",
         "//folly/io/async:io_uring_buffer_pool_sharing",
