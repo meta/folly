@@ -256,6 +256,31 @@ class RequestContextTest(IsolatedAsyncioTestCase):
             self.assertEqual(request_context.get_from_contextvar(), set_ctx)
             self.assertEqual(request_context.save(), set_ctx)
 
+    # A context set from another native module is invisible on Windows, so
+    # this test only exists on other platforms instead of skipping there.
+    if not platform.startswith("win"):
+
+        def test_setContext_without_gil_after_subinterpreter(self) -> None:
+            # Once any subinterpreter has existed, `PyGILState_Check()` reports
+            # that every thread holds the GIL.
+            frc_helper.createAndEndSubinterpreter()
+            expected = request_context.get_from_contextvar()
+
+            frc_helper.setContextWithoutGIL()
+
+            self.assertNotEqual(request_context.save(), expected)
+            # Without the GIL the watcher must leave the contextvar alone.
+            self.assertEqual(request_context.get_from_contextvar(), expected)
+
+        def test_setContext_in_other_interpreter(self) -> None:
+            expected = request_context.get_from_contextvar()
+
+            # Attached to an interpreter that does not own the contextvar.
+            left_set = frc_helper.setContextInSubinterpreter()
+
+            self.assertEqual(left_set, 0)
+            self.assertEqual(request_context.get_from_contextvar(), expected)
+
     async def test_on_thread(self) -> None:
         # This is simulating some code setting the context in C++ land
         frc_helper.setContext()

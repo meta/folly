@@ -269,10 +269,46 @@ fb_dirsync_rule(
     ],
 )
 
+# The interpreter that first imports folly.request_context owns it. This test
+# makes a subinterpreter the owner, so it needs a process whose main
+# interpreter never imports the module.
+fb_dirsync_rule(
+    name = "request_context_owner_address",
+    srcs = ["request_context_owner_address.py"],
+    fbcode_rule = python_unittest,
+    typing = True,
+    deps = [
+        ":request_context_helper",
+        "//folly/python:request_context",
+    ],
+)
+
+fb_dirsync_cpp_library(
+    name = "request_context_test_helpers",
+    srcs = ["RequestContextTestHelpers.cpp"],
+    headers = ["RequestContextTestHelpers.h"],
+    apple_sdks = CYTHON_DEFAULT_APPLE_SDKS,
+    compatible_with = [
+        "ovr_config//os:linux",
+        "ovr_config//os:macos",
+        "ovr_config//os:windows",
+    ],
+    platforms = CYTHON_DEFAULT_PLATFORMS,
+    use_raw_headers = True,
+    xplat_impl = folly_xplat_cxx_library,
+    deps = [
+        "//folly/io/async:request_context",
+    ],
+    exported_deps = [
+        "fbsource//third-party/python:python",
+    ],
+)
+
 fb_dirsync_rule(
     name = "request_context_helper",
     srcs = ["request_context_helper.pyx"],
     cpp_deps = [
+        ":request_context_test_helpers",
         "//folly/io/async:request_context",
     ],
     fbcode_rule = cython_library,

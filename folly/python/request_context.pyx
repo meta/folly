@@ -19,8 +19,9 @@ from contextlib import contextmanager
 from libcpp.memory cimport make_shared
 from cpython.object cimport PyObject
 from cpython.contextvars cimport get_value_no_default as get_value, PyContextVar_Set, PyContextVar_Reset, PyContextVar_New, PyContext_CheckExact
-from cpython.pystate cimport PyThreadState
+from cpython.pystate cimport PyInterpreterState, PyThreadState
 from libcpp.utility cimport move
+from libc.stdint cimport int64_t
 
 # There is at least 1 platform that doesn't have a recent enough build of meta python, this is the escape hatch for segfaults.
 DISABLE_MODULE = os.environ.get("DISABLE_FOLLY_PYTHON_REQUEST_CONTEXT", False)
@@ -183,9 +184,21 @@ if sys.version_info >= (3, 14) or "+meta" in sys.version or "+fb" in sys.version
 
 cdef extern from "folly/python/Weak.h":
     PyThreadState* PyGILState_GetThisThreadState() nogil
-    int PyGILState_Check() nogil
     int Py_IsFinalizing() nogil
     int Py_IsInitialized() nogil
+
+
+cdef extern from "folly/python/Weak.h" namespace "folly::python":
+    bint isAttachedToInterpreter(int64_t interpreterId) nogil
+
+
+cdef extern from "Python.h":
+    PyInterpreterState* PyInterpreterState_Get()
+    int64_t PyInterpreterState_GetID(PyInterpreterState*) nogil
+
+
+# The interpreter that imported this module, which owns `_RequestContext`.
+cdef int64_t _owner_interpreter_id = PyInterpreterState_GetID(PyInterpreterState_Get())
 
 
 # Setup a Watcher to set our contextvar any time the folly RequestContext changes
@@ -199,8 +212,13 @@ cdef void _setContextWatcher(const shared_ptr[RequestContext]& prev_ctx, const s
         # We already set the contextvar, so we don't need to do anything
         return
 
-    if not Py_IsInitialized() or Py_IsFinalizing() or not PyGILState_Check():
+    if not Py_IsInitialized() or Py_IsFinalizing():
         # The python runtime is either not initialized after a finalize, or its currently finalizing
+        return
+
+    if not isAttachedToInterpreter(_owner_interpreter_id):
+        # This thread does not hold the GIL of the interpreter that owns `_RequestContext`:
+        # a thread attached to another interpreter holds that interpreter's GIL instead
         return
 
     set_last_set_context(<unsigned long>curr_ctx.get())
