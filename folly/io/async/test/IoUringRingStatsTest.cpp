@@ -20,6 +20,7 @@
 
 #include <folly/io/async/IoUringBackend.h>
 #include <folly/io/async/IoUringOptions.h>
+#include <folly/io/async/test/IoUringTestFixture.h>
 #include <folly/portability/GTest.h>
 #include <folly/test/TestUtils.h>
 
@@ -39,12 +40,8 @@ class RingStatsBackend : public folly::IoUringBackend {
   } cancelTarget_;
 };
 
-class IoUringRingStatsTest : public ::testing::Test {
+class IoUringRingStatsTest : public folly::test::IoUringTest {
  protected:
-  void SetUp() override {
-    SKIP_IF(!folly::IoUringBackend::isAvailable()) << "Backend not available";
-  }
-
   static folly::IoUringOptions options(uint32_t capacity = 32) {
     folly::IoUringOptions opts;
     opts.setCapacity(capacity)

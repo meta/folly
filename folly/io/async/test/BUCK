@@ -988,6 +988,7 @@ fb_dirsync_cpp_unittest(
     deps = [
         ":async_io_uring_socket_test_helper",
         ":async_socket_test_lib",
+        ":io_uring_test_fixture",
         "//folly:file_util",
         "//folly:subprocess",
         "//folly/executors:global_executor",
@@ -1194,6 +1195,7 @@ fb_dirsync_cpp_unittest(
     owner = "dmm@xmail.facebook.com",
     target_compatible_with = ["ovr_config//runtime:fbcode"],
     deps = [
+        ":io_uring_test_fixture",
         "//folly/io/async:io_uring_backend",
         "//folly/portability:gtest",
         "//folly/test:test_utils",

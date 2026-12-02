@@ -35,6 +35,7 @@
 #include <folly/io/async/test/AsyncIoUringSocketTestHelper.h>
 #include <folly/io/async/test/AsyncSocketTest.h>
 #include <folly/io/async/test/AsyncSocketTest2.h>
+#include <folly/io/async/test/IoUringTestFixture.h>
 #include <folly/portability/GTest.h>
 #include <folly/portability/Sockets.h>
 #include <folly/portability/Unistd.h>
@@ -870,12 +871,9 @@ INSTANTIATE_TEST_SUITE_P(
       return info.param.testName();
     });
 
-class AsyncIoUringSocketZeroCopyFallbackTest : public ::testing::Test {
+class AsyncIoUringSocketZeroCopyFallbackTest : public test::IoUringTest {
  protected:
-  void SetUp() override {
-    if (!IoUringBackend::isAvailable()) {
-      GTEST_SKIP() << "io_uring not available";
-    }
+  void SetUpImpl() override {
     evb = std::make_unique<EventBase>(EventBase::Options{}.setBackendFactory(
         []() -> std::unique_ptr<EventBaseBackendBase> {
           IoUringBackend::Options options;
