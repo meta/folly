@@ -1250,18 +1250,13 @@ class fbvector {
     auto newE = newB + size();
     {
       auto rollback1 = makeGuard([&] { M_deallocate(newB, sz); });
+      // construct first: the arguments may refer to an element relocated below
+      M_construct(newE, std::forward<Args>(args)...);
+      ++newE;
       if constexpr (folly::IsRelocatable<T>::value && kUsingStdAllocator) {
-        // For linear memory access, relocate before construction.
         // By the test condition, relocate is noexcept.
-        // Note that there is no cleanup to do if M_construct throws - that's
-        //  one of the beauties of relocation.
-        // Benchmarks for this code have high variance, and seem to be close.
         relocate_move(newB, impl_.b_, impl_.e_);
-        M_construct(newE, std::forward<Args>(args)...);
-        ++newE;
       } else {
-        M_construct(newE, std::forward<Args>(args)...);
-        ++newE;
         auto rollback2 = makeGuard([&] { M_destroy(newE - 1); });
         M_relocate(newB);
         rollback2.dismiss();

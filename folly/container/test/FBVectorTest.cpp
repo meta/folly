@@ -443,6 +443,27 @@ TYPED_TEST(FBVectorAlignment, PreservesAlignmentAcrossCapacityChanges) {
 }
 } // namespace
 
+namespace {
+struct RelocatableOwner {
+  using IsRelocatable = std::true_type;
+  std::unique_ptr<int> p;
+};
+} // namespace
+
+TEST(FBVector, pushBackOwnElementByMoveWhileGrowing) {
+  folly::fbvector<RelocatableOwner> v;
+  v.push_back({std::make_unique<int>(1)});
+  while (v.size() < v.capacity()) {
+    v.push_back({std::make_unique<int>(2)});
+  }
+  const auto size = v.size();
+  v.push_back(std::move(v[0]));
+  ASSERT_EQ(size + 1, v.size());
+  EXPECT_EQ(nullptr, v[0].p);
+  ASSERT_NE(nullptr, v.back().p);
+  EXPECT_EQ(1, *v.back().p);
+}
+
 #ifndef _MSC_VER
 TEST(FBVector, zeroInit) {
   // This is a higher-level version of TEST(Traits, zeroInit).
