@@ -26,6 +26,7 @@
 #include <folly/Portability.h>
 #include <folly/Unit.h>
 #include <folly/lang/SafeAssert.h>
+#include <folly/synchronization/RelaxedAtomic.h>
 
 namespace folly {
 
@@ -82,7 +83,9 @@ struct Bucket {
   std::mutex mutex_;
   WaitNodeBase* head_;
   WaitNodeBase* tail_;
-  std::atomic<uint64_t> count_;
+  /// The seq_cst fences prevent the predicate and count checks from each
+  /// missing the other side's update, which could cause a lost wakeup.
+  relaxed_atomic<uint64_t> count_;
 
   static Bucket& bucketFor(uint64_t key);
 
@@ -99,7 +102,7 @@ struct Bucket {
   }
 
   void erase(WaitNodeBase* node) {
-    FOLLY_SAFE_DCHECK(count_.load(std::memory_order_relaxed) >= 1, "");
+    FOLLY_SAFE_DCHECK(count_.load() >= 1, "");
     if (head_ == node && tail_ == node) {
       FOLLY_SAFE_DCHECK(node->prev_ == nullptr, "");
       FOLLY_SAFE_DCHECK(node->next_ == nullptr, "");
@@ -121,7 +124,7 @@ struct Bucket {
       node->next_->prev_ = node->prev_;
       node->prev_->next_ = node->next_;
     }
-    count_.fetch_sub(1, std::memory_order_relaxed);
+    count_.fetch_sub(1);
   }
 };
 
@@ -266,20 +269,16 @@ ParkResult ParkingLot<Data>::park_until(
   WaitNode node(key, lotid_, std::forward<D>(data));
 
   {
-    // A: Must be seq_cst.  Matches B.  toPark() below may read caller state
-    // at any memory order the caller chooses (e.g. relaxed or acquire), so
-    // this fence -- not just the seq_cst tag on the fetch_add -- is what
-    // guarantees the increment is globally visible before that read, the
-    // same way B's fence guarantees the caller's state update is visible
-    // before the count_ check on the unpark side.
-    bucket.count_.fetch_add(1, std::memory_order_seq_cst);
+    bucket.count_.fetch_add(1);
+    // A: Pairs with B. If toPark() reads a value from before the caller's
+    // state update, unpark() cannot read count_ from before this increment.
     std::atomic_thread_fence(std::memory_order_seq_cst);
 
     std::unique_lock bucketLock(bucket.mutex_);
 
     if (!std::forward<ToPark>(toPark)()) {
       bucketLock.unlock();
-      bucket.count_.fetch_sub(1, std::memory_order_relaxed);
+      bucket.count_.fetch_sub(1);
       return ParkResult::Skip;
     }
 
@@ -307,11 +306,9 @@ template <typename Key, typename Func>
 void ParkingLot<Data>::unpark(const Key bits, Func&& func) {
   auto key = hash::twang_mix64(uint64_t(bits));
   auto& bucket = parking_lot_detail::Bucket::bucketFor(key);
-  // B: Must be seq_cst.  Matches A.  If true, A *must* see in seq_cst
-  // order any atomic updates in toPark() (and matching updates that
-  // happen before unpark is called)
+  // B: Pairs with A.
   std::atomic_thread_fence(std::memory_order_seq_cst);
-  if (bucket.count_.load(std::memory_order_seq_cst) == 0) {
+  if (bucket.count_.load() == 0) {
     return;
   }
 

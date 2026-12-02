@@ -292,6 +292,7 @@ fb_dirsync_cpp_library(
     headers = ["ParkingLot.h"],
     apple_sdks = (IOS, APPLETVOS, MACOSX, WATCHOS),
     exported_deps = [
+        ":relaxed_atomic",
         "//folly:hash",
         "//folly:indestructible",
         "//folly:portability",

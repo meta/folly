@@ -281,6 +281,7 @@ folly_add_library(
     folly_indestructible
     folly_lang_safe_assert
     folly_portability
+    folly_synchronization_relaxed_atomic
     folly_unit
 )
 
