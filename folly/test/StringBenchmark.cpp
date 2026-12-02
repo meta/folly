@@ -67,48 +67,10 @@ BENCHMARK(folly_toUpperAscii, iters) {
   }
 }
 
-// A simple benchmark that tests various output sizes for a simple
-// input; the goal is to measure the output buffer resize code cost.
 const size_t kAppendBufSize = 300000;
-void stringPrintfOutputSize(int iters, int param) {
-  string buffer;
-  BENCHMARK_SUSPEND {
-    buffer.resize(param, 'x');
-  }
-
-  for (int64_t i = 0; i < iters; ++i) {
-    string s = stringPrintf("msg: %d, %d, %s", 10, 20, buffer.c_str());
-  }
-}
-
-// The first few of these tend to fit in the inline buffer, while the
-// subsequent ones cross that limit, trigger a second vsnprintf, and
-// exercise a different codepath.
-BENCHMARK_PARAM(stringPrintfOutputSize, 1)
-BENCHMARK_PARAM(stringPrintfOutputSize, 4)
-BENCHMARK_PARAM(stringPrintfOutputSize, 16)
-BENCHMARK_PARAM(stringPrintfOutputSize, 64)
-BENCHMARK_PARAM(stringPrintfOutputSize, 256)
-BENCHMARK_PARAM(stringPrintfOutputSize, 1024)
-
-// Benchmark simple stringAppendf behavior to show a pathology Lovro
-// reported (t5735468).
-BENCHMARK(stringPrintfAppendfBenchmark, iters) {
-  for (size_t i = 0; i < iters; ++i) {
-    string s;
-    BENCHMARK_SUSPEND {
-      s.reserve(kAppendBufSize);
-    }
-    for (size_t j = 0; j < kAppendBufSize; ++j) {
-      stringAppendf(&s, "%d", 1);
-    }
-    DCHECK_EQ(s.size(), kAppendBufSize);
-  }
-}
 
 // A simple benchmark that tests various output sizes for a simple
 // input; the goal is to measure the output buffer resize code cost.
-// Intended for comparison with stringPrintf.
 void fmtOutputSize(int iters, int param) {
   string buffer;
   BENCHMARK_SUSPEND {
@@ -130,8 +92,7 @@ BENCHMARK_PARAM(fmtOutputSize, 64)
 BENCHMARK_PARAM(fmtOutputSize, 256)
 BENCHMARK_PARAM(fmtOutputSize, 1024)
 
-// Benchmark simple fmt append behavior; intended as a comparison
-// against stringAppendf.
+// Benchmark simple fmt append behavior.
 BENCHMARK(fmtAppendfBenchmark, iters) {
   for (size_t i = 0; i < iters; ++i) {
     fmt::memory_buffer buf;
@@ -145,7 +106,7 @@ BENCHMARK(fmtAppendfBenchmark, iters) {
 
 // A simple benchmark that tests various output sizes for a simple
 // input; the goal is to measure the output buffer resize code cost.
-// Intended for comparison with stringPrintf and fmt.
+// Intended for comparison with fmt.
 void follyFmtOutputSize(int iters, int param) {
   string buffer;
   BENCHMARK_SUSPEND {
@@ -375,13 +336,6 @@ folly/test/StringBenchmark.cpp                  relative  time/iter  iters/s
 ============================================================================
 libc_tolower                                               773.30ns    1.29M
 folly_toLowerAscii                                          65.04ns   15.38M
-stringPrintfOutputSize(1)                                  224.67ns    4.45M
-stringPrintfOutputSize(4)                                  231.53ns    4.32M
-stringPrintfOutputSize(16)                                 286.54ns    3.49M
-stringPrintfOutputSize(64)                                 305.47ns    3.27M
-stringPrintfOutputSize(256)                                  1.48us  674.45K
-stringPrintfOutputSize(1024)                                 5.89us  169.72K
-stringPrintfAppendfBenchmark                                34.43ms    29.04
 BM_cEscape                                                 461.51us    2.17K
 BM_cUnescape                                               328.19us    3.05K
 BM_uriEscape                                                 4.36us  229.25K

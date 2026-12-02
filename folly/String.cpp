@@ -225,45 +225,16 @@ void stringAppendfImpl(std::string& output, const char* format, va_list args) {
 
 } // namespace
 
-std::string stringPrintf(const char* format, ...) {
-  va_list ap;
-  va_start(ap, format);
-  SCOPE_EXIT {
-    va_end(ap);
-  };
-  return stringVPrintf(format, ap);
-}
-
 std::string stringVPrintf(const char* format, va_list ap) {
   std::string ret;
   stringAppendfImpl(ret, format, ap);
   return ret;
 }
 
-// Basic declarations; allow for parameters of strings and string
-// pieces to be specified.
-std::string& stringAppendf(std::string* output, const char* format, ...) {
-  va_list ap;
-  va_start(ap, format);
-  SCOPE_EXIT {
-    va_end(ap);
-  };
-  return stringVAppendf(output, format, ap);
-}
-
 std::string& stringVAppendf(
     std::string* output, const char* format, va_list ap) {
   stringAppendfImpl(*output, format, ap);
   return *output;
-}
-
-void stringPrintf(std::string* output, const char* format, ...) {
-  va_list ap;
-  va_start(ap, format);
-  SCOPE_EXIT {
-    va_end(ap);
-  };
-  return stringVPrintf(output, format, ap);
 }
 
 void stringVPrintf(std::string* output, const char* format, va_list ap) {

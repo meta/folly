@@ -309,29 +309,9 @@ String uriUnescape(StringPiece str, UriEscapeMode mode = UriEscapeMode::ALL) {
 }
 
 /**
- * @overloadbrief printf into a string.
+ * @overloadbrief printf into a string, from a va_list.
  *
- * stringPrintf is much like printf but deposits its result into a
- * string. Two signatures are supported: the first simply returns the
- * resulting string, and the second appends the produced characters to
- * the specified string and returns a reference to it.
- */
-std::string stringPrintf(FOLLY_PRINTF_FORMAT const char* format, ...)
-    FOLLY_PRINTF_FORMAT_ATTR(1, 2);
-
-/* Similar to stringPrintf, with different signature. */
-void stringPrintf(std::string* out, FOLLY_PRINTF_FORMAT const char* format, ...)
-    FOLLY_PRINTF_FORMAT_ATTR(2, 3);
-
-/**
- * Append printf-style output to string.
- */
-std::string& stringAppendf(
-    std::string* output, FOLLY_PRINTF_FORMAT const char* format, ...)
-    FOLLY_PRINTF_FORMAT_ATTR(2, 3);
-
-/**
- * @overloadbrief stringPrintf with va_list argument
+ * For new code, use fmt::format instead.
  *
  * As with vsnprintf() itself, the value of ap is undefined after the call.
  * These functions do not call va_end() on ap.

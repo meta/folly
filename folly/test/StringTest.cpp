@@ -206,43 +206,66 @@ TEST(StringView, SplitStepCallbackThrowKeepsConsumption) {
   EXPECT_EQ("second", input);
 }
 
-TEST(StringPrintf, BasicTest) {
-  EXPECT_EQ("abc", stringPrintf("%s", "abc"));
-  EXPECT_EQ("abc", stringPrintf("%sbc", "a"));
-  EXPECT_EQ("abc", stringPrintf("a%sc", "b"));
-  EXPECT_EQ("abc", stringPrintf("ab%s", "c"));
+namespace {
 
-  EXPECT_EQ("abc", stringPrintf("abc"));
+// stringPrintf/stringAppendf equivalents built on the va_list API, to keep
+// testing the shared printf implementation.
+std::string FOLLY_PRINTF_FORMAT_ATTR(1, 2)
+    testPrintf(FOLLY_PRINTF_FORMAT const char* format, ...) {
+  va_list ap;
+  va_start(ap, format);
+  auto ret = stringVPrintf(format, ap);
+  va_end(ap);
+  return ret;
+}
+
+std::string& FOLLY_PRINTF_FORMAT_ATTR(2, 3)
+    testAppendf(std::string* out, FOLLY_PRINTF_FORMAT const char* format, ...) {
+  va_list ap;
+  va_start(ap, format);
+  stringVAppendf(out, format, ap);
+  va_end(ap);
+  return *out;
+}
+
+} // namespace
+
+TEST(StringPrintf, BasicTest) {
+  EXPECT_EQ("abc", testPrintf("%s", "abc"));
+  EXPECT_EQ("abc", testPrintf("%sbc", "a"));
+  EXPECT_EQ("abc", testPrintf("a%sc", "b"));
+  EXPECT_EQ("abc", testPrintf("ab%s", "c"));
+
+  EXPECT_EQ("abc", testPrintf("abc"));
 }
 
 TEST(StringPrintf, NumericFormats) {
-  EXPECT_EQ("12", stringPrintf("%d", 12));
-  EXPECT_EQ("2000000000", stringPrintf("%ld", 2000000000UL));
-  EXPECT_EQ("2000000000", stringPrintf("%ld", 2000000000L));
-  EXPECT_EQ("-2000000000", stringPrintf("%ld", -2000000000L));
-  EXPECT_EQ("5000000000", stringPrintf("%lld", 5000000000ULL));
-  EXPECT_EQ("5000000000", stringPrintf("%lld", 5000000000LL));
-  EXPECT_EQ("-5000000000", stringPrintf("%lld", -5000000000LL));
-  EXPECT_EQ("-1", stringPrintf("%d", 0xffffffff));
+  EXPECT_EQ("12", testPrintf("%d", 12));
+  EXPECT_EQ("2000000000", testPrintf("%ld", 2000000000UL));
+  EXPECT_EQ("2000000000", testPrintf("%ld", 2000000000L));
+  EXPECT_EQ("-2000000000", testPrintf("%ld", -2000000000L));
+  EXPECT_EQ("5000000000", testPrintf("%lld", 5000000000ULL));
+  EXPECT_EQ("5000000000", testPrintf("%lld", 5000000000LL));
+  EXPECT_EQ("-5000000000", testPrintf("%lld", -5000000000LL));
+  EXPECT_EQ("-1", testPrintf("%d", 0xffffffff));
+  EXPECT_EQ(
+      "-1", testPrintf("%" PRId64, static_cast<int64_t>(0xffffffffffffffffLL)));
   EXPECT_EQ(
       "-1",
-      stringPrintf("%" PRId64, static_cast<int64_t>(0xffffffffffffffffLL)));
-  EXPECT_EQ(
-      "-1",
-      stringPrintf("%" PRId64, static_cast<uint64_t>(0xffffffffffffffffULL)));
+      testPrintf("%" PRId64, static_cast<uint64_t>(0xffffffffffffffffULL)));
 
-  EXPECT_EQ("7.7", stringPrintf("%1.1f", 7.7));
-  EXPECT_EQ("7.7", stringPrintf("%1.1lf", 7.7));
-  EXPECT_EQ("7.70000000000000018", stringPrintf("%.17f", 7.7));
-  EXPECT_EQ("7.70000000000000018", stringPrintf("%.17lf", 7.7));
+  EXPECT_EQ("7.7", testPrintf("%1.1f", 7.7));
+  EXPECT_EQ("7.7", testPrintf("%1.1lf", 7.7));
+  EXPECT_EQ("7.70000000000000018", testPrintf("%.17f", 7.7));
+  EXPECT_EQ("7.70000000000000018", testPrintf("%.17lf", 7.7));
 }
 
 TEST(StringPrintf, Appending) {
   string s;
-  stringAppendf(&s, "a%s", "b");
-  stringAppendf(&s, "%c", 'c');
+  testAppendf(&s, "a%s", "b");
+  testAppendf(&s, "%c", 'c');
   EXPECT_EQ(s, "abc");
-  stringAppendf(&s, " %d", 123);
+  testAppendf(&s, " %d", 123);
   EXPECT_EQ(s, "abc 123");
 }
 
@@ -312,14 +335,14 @@ TEST(StringPrintf, VariousSizes) {
   for (int i = 0; i < 4096; ++i) {
     string expected(i + 1, 'a');
     expected = "X" + expected + "X";
-    string result = stringPrintf("%s", expected.c_str());
+    string result = testPrintf("%s", expected.c_str());
     EXPECT_EQ(expected.size(), result.size());
     EXPECT_EQ(expected, result);
   }
 
   // clang-format off
   EXPECT_EQ("abc12345678910111213141516171819202122232425xyz",
-            stringPrintf("abc%d%d%d%d%d%d%d%d%d%d%d%d%d%d"
+            testPrintf("abc%d%d%d%d%d%d%d%d%d%d%d%d%d%d"
                          "%d%d%d%d%d%d%d%d%d%d%dxyz",
                          1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
                          17, 18, 19, 20, 21, 22, 23, 24, 25));
@@ -327,21 +350,21 @@ TEST(StringPrintf, VariousSizes) {
 }
 
 TEST(StringPrintf, oldStringPrintfTests) {
-  EXPECT_EQ(string("a/b/c/d"), stringPrintf("%s/%s/%s/%s", "a", "b", "c", "d"));
+  EXPECT_EQ(string("a/b/c/d"), testPrintf("%s/%s/%s/%s", "a", "b", "c", "d"));
 
-  EXPECT_EQ(string("    5    10"), stringPrintf("%5d %5d", 5, 10));
+  EXPECT_EQ(string("    5    10"), testPrintf("%5d %5d", 5, 10));
 
   // check printing w/ a big buffer
   for (int size = (1 << 8); size <= (1 << 15); size <<= 1) {
     string a(size, 'z');
-    string b = stringPrintf("%s", a.c_str());
+    string b = testPrintf("%s", a.c_str());
     EXPECT_EQ(a.size(), b.size());
   }
 }
 
 TEST(StringPrintf, oldStringAppendf) {
   string s = "hello";
-  stringAppendf(&s, "%s/%s/%s/%s", "a", "b", "c", "d");
+  testAppendf(&s, "%s/%s/%s/%s", "a", "b", "c", "d");
   EXPECT_EQ(string("helloa/b/c/d"), s);
 }
 
