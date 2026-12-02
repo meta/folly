@@ -33,6 +33,7 @@
 #include <folly/io/async/IoUringEvent.h>
 #include <folly/io/async/test/AsyncSocketTest.h>
 #include <folly/io/async/test/AsyncSocketTest2.h>
+#include <folly/io/async/test/IoUringTestFixture.h>
 #include <folly/portability/GTest.h>
 #include <folly/portability/Sockets.h>
 
@@ -255,7 +256,8 @@ struct ConnectedOptions {
 };
 
 class AsyncIoUringSocketTest
-    : public ::testing::TestWithParam<TestParams>,
+    : public test::IoUringTest,
+      public ::testing::WithParamInterface<TestParams>,
       public AsyncServerSocket::AcceptCallback,
       public AsyncSocket::ConnectCallback {
  public:
@@ -285,18 +287,11 @@ class AsyncIoUringSocketTest
 
   EventBase::Options ebOptions() { return ioUringEbOptions(); }
 
-  void maybeSkip() {
-    if (unableToRun) {
-      GTEST_SKIP();
-    }
-  }
-
-  AsyncIoUringSocketTest() {
+  void SetUpImpl() override {
     try {
       base = std::make_unique<EventBase>(ebOptions());
-    } catch (IoUringBackend::NotAvailable const&) {
-      unableToRun = true;
-      return;
+    } catch (const IoUringBackend::NotAvailable& ex) {
+      GTEST_SKIP() << "IoUringBackend configuration unavailable: " << ex.what();
     }
 
     backend = dynamic_cast<IoUringBackend*>(base->getBackend());
@@ -387,7 +382,6 @@ class AsyncIoUringSocketTest
         std::move(c), std::move(server), std::move(serverReadCallback)};
   }
 
-  bool unableToRun = false;
   std::unique_ptr<EventBase> base;
   std::unique_ptr<IoUringEvent> ioUringEvent;
   std::shared_ptr<AsyncServerSocket> serverSocket;
@@ -398,12 +392,6 @@ class AsyncIoUringSocketTest
 };
 
 class AsyncIoUringSocketTestAll : public AsyncIoUringSocketTest {};
-
-#define MAYBE_SKIP()                   \
-  if (unableToRun) {                   \
-    LOG(INFO) << "Unsupported kernel"; \
-    return;                            \
-  }
 
 auto mkAllTestParams() {
   std::vector<TestParams> t;

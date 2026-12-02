@@ -96,7 +96,6 @@ class ScarcityReadCallback : public AsyncReader::ReadCallback {
 };
 
 TEST_P(AsyncIoUringSocketTest, ConnectTimeout) {
-  MAYBE_SKIP();
   struct CB : AsyncSocket::ConnectCallback {
     void connectSuccess() noexcept override {
       prom.setValue(makeExpected<AsyncSocketException>(Unit{}));
@@ -140,7 +139,6 @@ TEST_P(AsyncIoUringSocketTest, ConnectTimeout) {
 }
 
 TEST_P(AsyncIoUringSocketTest, ZeroCopyReadNotifiesScarcityBeforeBuffer) {
-  MAYBE_SKIP();
   AsyncIoUringSocket::UniquePtr socket(new AsyncIoUringSocket(base.get()));
   ScarcityReadCallback callback;
   socket->readSqe_->setReadCallback(&callback, false);
@@ -168,7 +166,6 @@ TEST_P(AsyncIoUringSocketTest, ZeroCopyReadNotifiesScarcityBeforeBuffer) {
 }
 
 TEST_P(AsyncIoUringSocketTest, EoF) {
-  MAYBE_SKIP();
   struct CB : AsyncReader::ReadCallback {
     void readDataAvailable(size_t) noexcept override {
       // will terminate...
@@ -237,7 +234,6 @@ struct DetachCB : folly::AsyncDetachFdCallback {
 };
 
 TEST_P(AsyncIoUringSocketTest, Detach) {
-  MAYBE_SKIP();
   auto c = makeConnected();
   auto* was = c.server->getUnderlyingTransport<folly::AsyncIoUringSocket>();
   ASSERT_NE(was, nullptr);
@@ -279,7 +275,6 @@ TEST_P(AsyncIoUringSocketTest, Detach) {
 }
 
 TEST_P(AsyncIoUringSocketTest, DetachEventBase) {
-  MAYBE_SKIP();
   auto c = makeConnected();
 
   // write something
@@ -322,7 +317,6 @@ TEST_P(AsyncIoUringSocketTest, DetachEventBase) {
 }
 
 TEST_P(AsyncIoUringSocketTest, DetachEventBaseClear) {
-  MAYBE_SKIP();
   auto c = makeConnected();
 
   // write something
@@ -337,7 +331,6 @@ TEST_P(AsyncIoUringSocketTest, DetachEventBaseClear) {
 }
 
 TEST_P(AsyncIoUringSocketTest, FastOpen) {
-  MAYBE_SKIP();
   bool had_fastopen = false;
   bool can_fastopen = false;
   std::string fo;
@@ -391,7 +384,6 @@ TEST_P(AsyncIoUringSocketTest, FastOpen) {
 // use site is FastOpenSqe::callback / processFastOpenResult /
 // WriteSqe::callback.
 TEST_P(AsyncIoUringSocketTest, DestroyDuringFastOpen) {
-  MAYBE_SKIP();
   if (!GetParam().ioUringClient) {
     return;
   }
@@ -457,8 +449,6 @@ TEST_P(AsyncIoUringSocketTest, BindAddressNoPort) {
 }
 
 TEST_P(AsyncIoUringSocketTest, ConnectSuccessStateEstablished) {
-  MAYBE_SKIP();
-
   struct ConnectCB : AsyncSocket::ConnectCallback {
     explicit ConnectCB(AsyncIoUringSocket* s) : socket(s) {}
     void connectSuccess() noexcept override { prom.setValue(socket->good()); }
@@ -489,8 +479,6 @@ TEST_P(AsyncIoUringSocketTest, ConnectSuccessStateEstablished) {
 }
 
 TEST_P(AsyncIoUringSocketTest, ConnectWithBoundFd) {
-  MAYBE_SKIP();
-
   struct ConnectCB : AsyncSocket::ConnectCallback {
     explicit ConnectCB(AsyncIoUringSocket* s) : socket(s) {}
     void connectSuccess() noexcept override { prom.setValue(socket->good()); }
@@ -561,8 +549,6 @@ TEST_P(AsyncIoUringSocketTest, ConnectWithBoundFd) {
 }
 
 TEST_P(AsyncIoUringSocketTest, ConnectWithUnboundFd) {
-  MAYBE_SKIP();
-
   struct ConnectCB : AsyncSocket::ConnectCallback {
     explicit ConnectCB(AsyncIoUringSocket* s) : socket(s) {}
     void connectSuccess() noexcept override { prom.setValue(socket->good()); }
@@ -605,8 +591,6 @@ TEST_P(AsyncIoUringSocketTest, ConnectWithUnboundFd) {
 }
 
 TEST_P(AsyncIoUringSocketTest, ConnectWithAlreadyConnectedFd) {
-  MAYBE_SKIP();
-
   struct ConnectCB : AsyncSocket::ConnectCallback {
     void connectSuccess() noexcept override {
       prom.setValue(makeExpected<AsyncSocketException>(Unit{}));
@@ -653,8 +637,6 @@ TEST_P(AsyncIoUringSocketTest, ConnectWithAlreadyConnectedFd) {
 }
 
 TEST_P(AsyncIoUringSocketTest, ReadCallbackSetDuringConnect) {
-  MAYBE_SKIP();
-
   struct ReadCB : public AsyncReader::ReadCallback {
     void getReadBuffer(void** bufReturn, size_t* lenReturn) override {
       *bufReturn = buff;
@@ -696,7 +678,6 @@ TEST_P(AsyncIoUringSocketTest, ReadCallbackSetDuringConnect) {
 }
 
 TEST_P(AsyncIoUringSocketTestAll, WriteChain2) {
-  MAYBE_SKIP();
   auto [e, s, cb] = makeConnected();
   s->writeChain(&nullWriteCallback, IOBuf::copyBuffer("hello"));
   EXPECT_EQ("hello", cb->waitFor(5).via(base.get()).getVia(base.get()));
@@ -705,7 +686,6 @@ TEST_P(AsyncIoUringSocketTestAll, WriteChain2) {
 }
 
 TEST_P(AsyncIoUringSocketTestAll, WriteChainOrder) {
-  MAYBE_SKIP();
   auto [e, s, cb] = makeConnected();
   auto chain = IOBuf::copyBuffer("h");
   chain->appendToChain(IOBuf::copyBuffer("e"));
@@ -716,7 +696,6 @@ TEST_P(AsyncIoUringSocketTestAll, WriteChainOrder) {
 }
 
 TEST_P(AsyncIoUringSocketTestAll, WriteChainLong) {
-  MAYBE_SKIP();
   auto [e, s, cb] = makeConnected();
   auto chain = IOBuf::copyBuffer("?");
   std::string res = "?";
@@ -730,14 +709,12 @@ TEST_P(AsyncIoUringSocketTestAll, WriteChainLong) {
 }
 
 TEST_P(AsyncIoUringSocketTestAll, Write) {
-  MAYBE_SKIP();
   auto [e, s, cb] = makeConnected();
   s->write(&nullWriteCallback, "hello", 5);
   EXPECT_EQ("hello", cb->waitFor(5).via(base.get()).getVia(base.get()));
 }
 
 TEST_P(AsyncIoUringSocketTestAll, WriteAfterWait) {
-  MAYBE_SKIP();
   auto conn = makeConnected();
   auto& s = conn.server;
   auto& cb = conn.callback;
@@ -752,7 +729,6 @@ TEST_P(AsyncIoUringSocketTestAll, WriteAfterWait) {
 }
 
 TEST_P(AsyncIoUringSocketTestAll, WriteBigChunked) {
-  MAYBE_SKIP();
   auto [e, s, cb] = makeConnected();
   cb->setHoldData(true);
   std::string big = randomString(4000000);
@@ -768,7 +744,6 @@ TEST_P(AsyncIoUringSocketTestAll, WriteBigChunked) {
 }
 
 TEST_P(AsyncIoUringSocketTestAll, Writev) {
-  MAYBE_SKIP();
   auto [e, s, cb] = makeConnected();
   std::array<iovec, 2> iov = {{{(void*)"hel", 3}, {(void*)"lo", 2}}};
   s->writev(&nullWriteCallback, iov.data(), iov.size());
@@ -776,7 +751,6 @@ TEST_P(AsyncIoUringSocketTestAll, Writev) {
 }
 
 TEST_P(AsyncIoUringSocketTestAll, SendTimeout) {
-  MAYBE_SKIP();
   if (!GetParam().ioUringServer) {
     // folly::AsyncSocket is not totally reliable with timeouts
     return;
@@ -842,7 +816,6 @@ class AsyncSocketWithPreRead : public AsyncSocket {
 };
 
 TEST_P(AsyncIoUringSocketTakeoverTest, PreRead) {
-  MAYBE_SKIP();
   auto conn = makeConnected(ConnectedOptions{}.withNoServerShouldRead());
   AsyncSocket::UniquePtr sock(
       dynamic_cast<AsyncSocket*>(conn.server.release()));

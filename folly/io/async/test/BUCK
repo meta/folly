@@ -967,6 +967,7 @@ fb_dirsync_cpp_library(
     use_raw_headers = True,
     exported_deps = [
         ":async_socket_test_lib",
+        ":io_uring_test_fixture",
         "//folly/futures:core",
         "//folly/io/async:async_base",
         "//folly/io/async:async_io_uring_socket",
