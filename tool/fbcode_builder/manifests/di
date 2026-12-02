@@ -1,0 +1,40 @@
+[manifest]
+name = di
+fbsource_path = fbcode/common/di
+shipit_project = di
+shipit_fbcode_builder = true
+shipit_fbcode_builder_layout = tool
+
+[git]
+repo_url = https://github.com/meta/di.git
+
+[build]
+builder = cmake
+# ShipIt rewrites #include <common/di/...> to <di/...> on export.
+rewrite_includes = true
+
+[dependencies]
+folly
+
+[dependencies.test=on]
+googletest
+
+[cmake.defines.test=on]
+BUILD_TESTS=ON
+
+[cmake.defines.test=off]
+BUILD_TESTS=OFF
+
+# The library needs clang >= 21: C++26 structured-binding packs. apt.llvm.org
+# serves only its last two releases, 22 and 23.
+[github.actions]
+clang_version = 22
+# folly and its dependencies build from source on a cold cache.
+timeout_minutes = 90
+
+[shipit.pathmap]
+fbcode/common/di/public_tld = .
+fbcode/common/di = di
+
+[shipit.strip]
+^fbcode/common/di/(.*/)?(BUCK|PACKAGE)$

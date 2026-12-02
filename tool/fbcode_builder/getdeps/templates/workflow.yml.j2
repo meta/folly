@@ -82,6 +82,20 @@ jobs:
       run: brew install llvm
 <% endif %>
 
+<% if clang_version %>
+    - name: Install clang <<clang_version>>
+      run: |
+        wget -qO /tmp/llvm.asc https://apt.llvm.org/llvm-snapshot.gpg.key
+        <# The file must hold exactly one key, apt.llvm.org's: apt trusts every key in it. #>
+        keys=$(gpg --show-keys --with-colons /tmp/llvm.asc | awk -F: '$1 == "pub" { pub = 1 } $1 == "fpr" && pub { print $10; pub = 0 }')
+        test "$keys" = 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
+        sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg /tmp/llvm.asc
+        codename=$(lsb_release -cs)
+        echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/$codename/ llvm-toolchain-$codename-<<clang_version>> main" | sudo tee /etc/apt/sources.list.d/llvm.list
+        sudo apt-get update
+        sudo apt-get install -y clang-<<clang_version>>
+<% endif %>
+
 <% if free_up_disk and not is_windows %>
     <# Pre-build disk cleanup (linux/darwin only) #>
     - name: Show disk space at start

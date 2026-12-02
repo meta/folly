@@ -160,6 +160,15 @@ _SCENARIOS: list[tuple[str, str, dict[str, Any]]] = [
             "allow_system_packages": True,
         },
     ),
+    (
+        "di_linux",
+        "di",
+        {
+            "os_types": ["linux"],
+            "free_up_disk": True,
+            "allow_system_packages": True,
+        },
+    ),
 ]
 
 
@@ -216,3 +225,25 @@ class WorkflowGeneratorGoldenTest(unittest.TestCase):
 
     def test_rebalancer_linux(self) -> None:
         self._check_scenario(*_SCENARIOS[3])
+
+    def test_di_linux(self) -> None:
+        self._check_scenario(*_SCENARIOS[4])
+
+    def test_clang_version_rejects_other_oses(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            args = _make_args(
+                "di",
+                tmp,
+                os_types=["darwin"],
+                scratch_path=os.fspath(Path(tmp, "scratch")),
+            )
+            with self.assertRaisesRegex(SystemExit, "only applies to Linux"):
+                _run(args)
+
+    def test_clang_version_is_a_major_version(self) -> None:
+        self.assertEqual(
+            workflow_generator._checked_clang_version("di", "21", True), "21"
+        )
+        for version in ["21.1", "021", "0", "\uff12\uff11"]:
+            with self.assertRaisesRegex(SystemExit, "must be a major version"):
+                workflow_generator._checked_clang_version("di", version, True)

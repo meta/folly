@@ -124,6 +124,7 @@ SCHEMA: dict[str, dict[str, object]] = {
             "build_type": OPTIONAL,
             "sccache": OPTIONAL,
             "timeout_minutes": OPTIONAL,
+            "clang_version": OPTIONAL,
         },
     },
     "crate.pathmap": {"optional_section": True},

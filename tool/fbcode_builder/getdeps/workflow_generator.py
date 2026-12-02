@@ -90,6 +90,9 @@ class GenerateGitHubActionsCmd(ProjectCmdBase):
         rust_version = gh("rust_version") or "stable"
         use_sccache = gh("sccache") != "off"
         use_homebrew_llvm = build_opts.is_darwin()
+        clang_version = _checked_clang_version(
+            manifest.name, gh("clang_version"), build_opts.is_linux()
+        )
         override_build_type = args.build_type or gh("build_type")
         timeout_minutes = gh("timeout_minutes") or "60"
         if run_tests:
@@ -131,6 +134,7 @@ class GenerateGitHubActionsCmd(ProjectCmdBase):
             rust_version=rust_version,
             use_sccache=use_sccache,
             use_homebrew_llvm=use_homebrew_llvm,
+            clang_version=clang_version,
             override_build_type=override_build_type,
             timeout_minutes=timeout_minutes,
             tests_arg=tests_arg,
@@ -156,6 +160,7 @@ class GenerateGitHubActionsCmd(ProjectCmdBase):
         rust_version: str,
         use_sccache: bool,
         use_homebrew_llvm: bool,
+        clang_version: str | None,
         override_build_type,
         timeout_minutes,
         tests_arg: str,
@@ -176,6 +181,9 @@ class GenerateGitHubActionsCmd(ProjectCmdBase):
         if use_homebrew_llvm:
             env_lines.append("CC: /opt/homebrew/opt/llvm/bin/clang")
             env_lines.append("CXX: /opt/homebrew/opt/llvm/bin/clang++")
+        if clang_version:
+            env_lines.append(f"CC: clang-{clang_version}")
+            env_lines.append(f"CXX: clang++-{clang_version}")
         if use_sccache:
             env_lines.append('SCCACHE_GHA_ENABLED: "on"')
 
@@ -314,6 +322,7 @@ class GenerateGitHubActionsCmd(ProjectCmdBase):
             "is_windows": build_opts.is_windows(),
             "use_sccache": use_sccache,
             "use_homebrew_llvm": use_homebrew_llvm,
+            "clang_version": clang_version,
             "free_up_disk": build_opts.free_up_disk,
             "free_up_disk_before_build": args.free_up_disk_before_build,
             "system_deps": system_deps,
@@ -440,6 +449,26 @@ def _render_workflow(ctx: dict) -> str:
     # the macro definitions at the top of the template leave behind.
     rendered = template.render(**ctx).lstrip("\n")
     return re.sub(r"\n{3,}", "\n\n", rendered)
+
+
+def _checked_clang_version(
+    project: str, version: str | None, is_linux: bool
+) -> str | None:
+    """The apt.llvm.org major version a project that needs a newer clang than
+    the runner's compiler, e.g. for C++26 features, builds with."""
+    if version is None:
+        return None
+    if not re.fullmatch(r"[1-9][0-9]*", version):
+        raise SystemExit(
+            f"{project}: [github.actions] clang_version must be a major version "
+            f"such as 21, not {version!r}"
+        )
+    if not is_linux:
+        raise SystemExit(
+            f"{project}: [github.actions] clang_version installs clang from "
+            "apt.llvm.org, so it only applies to Linux workflows"
+        )
+    return version
 
 
 def _parse_per_package_defines(values):
