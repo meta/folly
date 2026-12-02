@@ -63,6 +63,7 @@ folly_add_library(
   EXPORTED_DEPS
     folly_futures_core
     folly_io_async_async_base
+    folly_io_async_testing_socket_pair
     folly_math
     folly_memory
     folly_portability_gmock

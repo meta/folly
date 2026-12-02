@@ -26,8 +26,8 @@
 #include <folly/io/async/AsyncTimeout.h>
 #include <folly/io/async/EventBase.h>
 #include <folly/io/async/EventHandler.h>
-#include <folly/io/async/test/SocketPair.h>
 #include <folly/io/async/test/Util.h>
+#include <folly/io/async/testing/SocketPair.h>
 #include <folly/portability/GMock.h>
 #include <folly/portability/Stdlib.h>
 #include <folly/portability/Unistd.h>
