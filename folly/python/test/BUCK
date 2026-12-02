@@ -154,6 +154,7 @@ fb_dirsync_cpp_unittest(
     deps = [
         "fbsource//third-party/python:python",
         "fbsource//third-party/python:python-for-embedding",  # @manual
+        "//folly:executor",
         "//folly/portability:gtest",
         "//folly/portability:sys_syscall",
         "//folly/portability:unistd",
@@ -173,6 +174,7 @@ fb_dirsync_cpp_unittest(
     deps = [
         "fbsource//third-party/python:python",
         "fbsource//third-party/python:python-for-embedding",  # @manual
+        "//folly:executor",
         "//folly/portability:gtest",
         "//folly/portability:sys_syscall",
         "//folly/portability:unistd",

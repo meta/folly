@@ -74,10 +74,10 @@ GILAwareManualExecutor::~GILAwareManualExecutor() {
 }
 
 void GILAwareManualExecutor::add(Func callback) {
-  {
-    std::lock_guard lock(lock_);
-    funcs_.emplace(std::move(callback));
-  }
+  std::lock_guard lock(lock_);
+  funcs_.emplace(std::move(callback));
+  // Under the lock: once it is released, the destructor may observe the final
+  // keep-alive release and destroy `cv_`.
   cv_.notify_one();
 }
 

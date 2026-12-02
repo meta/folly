@@ -19,10 +19,12 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <thread>
 
 #include <Python.h>
 
+#include <folly/Executor.h>
 #include <folly/portability/GTest.h>
 #include <folly/portability/SysSyscall.h>
 #include <folly/portability/Unistd.h>
@@ -236,6 +238,26 @@ TEST_F(
       << "driver blocked on the GIL when finalization began";
 }
 #endif
+
+TEST_F(
+    GILAwareManualExecutorTest,
+    DestroyWhileAnotherThreadReleasesLastKeepAlive) {
+  auto executor = std::make_unique<GILAwareManualExecutor>();
+  std::atomic<bool> released{false};
+  std::thread releaser(
+      [keepAlive = getKeepAliveToken(*executor), &released]() mutable {
+        keepAlive.reset();
+        released.store(true, std::memory_order_relaxed);
+        released.notify_one();
+      });
+  // Relaxed on both sides: destruction must be safe without synchronizing
+  // with the thread that released the last keep-alive. Acquire/release here
+  // would order that release before destruction and hide the race from TSAN.
+  released.wait(false, std::memory_order_relaxed);
+
+  executor.reset();
+  releaser.join();
+}
 
 } // namespace folly::python::test
 
