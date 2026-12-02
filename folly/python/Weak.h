@@ -23,6 +23,7 @@
 #if defined(__APPLE__) && (TARGET_OS_SIMULATOR || TARGET_OS_IPHONE)
 // Apple mobile OSes ship no Python interpreter; the header body below
 // requires it.
+#include <cstdint>
 // CPython's own name for its thread state, so callers' signatures still match.
 typedef struct _ts PyThreadState;
 namespace folly::python {
@@ -36,6 +37,9 @@ inline bool isFinalizing() {
 }
 inline PyThreadState* attachedThreadState() {
   return nullptr;
+}
+inline bool isAttachedToInterpreter(int64_t /* interpreterId */) {
+  return false;
 }
 } // namespace folly::python
 #else
@@ -89,6 +93,8 @@ Py_Weak(PyThreadState*) PyThreadState_GetUnchecked(void);
 Py_Weak(PyThreadState*) _PyThreadState_UncheckedGet(void);
 #endif
 Py_Weak(PyThreadState*) PyGILState_GetThisThreadState(void);
+Py_Weak(PyInterpreterState*) PyThreadState_GetInterpreter(PyThreadState*);
+Py_Weak(int64_t) PyInterpreterState_GetID(PyInterpreterState*);
 Py_Weak(int) PyGILState_Check(void);
 Py_Weak(PyGILState_STATE) PyGILState_Ensure(void);
 Py_Weak(void) PyGILState_Release(PyGILState_STATE);
@@ -184,6 +190,15 @@ inline PyThreadState* attachedThreadState() {
       ? tstate
       : nullptr;
 #endif
+}
+
+// Whether this thread's attached thread state belongs to the interpreter with
+// this ID. Unlike its address, an ended interpreter's ID is never reused.
+inline bool isAttachedToInterpreter(int64_t interpreterId) {
+  PyThreadState* const tstate = attachedThreadState();
+  return tstate != nullptr &&
+      PyInterpreterState_GetID(PyThreadState_GetInterpreter(tstate)) ==
+      interpreterId;
 }
 
 } // namespace folly::python

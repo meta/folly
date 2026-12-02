@@ -68,6 +68,28 @@ TEST_F(ScopedGILReleaseTest, NoOpOnThreadWithoutThreadState) {
   noThreadState.join();
 }
 
+TEST_F(
+    ScopedGILReleaseTest, IsAttachedToInterpreterMatchesOnlyItsOwnInterpreter) {
+  auto* mainState = PyThreadState_Get();
+  const auto mainId =
+      PyInterpreterState_GetID(PyThreadState_GetInterpreter(mainState));
+  EXPECT_TRUE(isAttachedToInterpreter(mainId));
+
+  PyThreadState_Swap(nullptr);
+  auto* subState = Py_NewInterpreter();
+  ASSERT_NE(subState, nullptr);
+  const auto subId =
+      PyInterpreterState_GetID(PyThreadState_GetInterpreter(subState));
+  EXPECT_TRUE(isAttachedToInterpreter(subId));
+  EXPECT_FALSE(isAttachedToInterpreter(mainId));
+  Py_EndInterpreter(subState);
+  PyThreadState_Swap(mainState);
+
+  auto* savedState = PyEval_SaveThread();
+  EXPECT_FALSE(isAttachedToInterpreter(mainId));
+  PyEval_RestoreThread(savedState);
+}
+
 TEST_F(ScopedGILReleaseTest, NoOpOnceSubinterpreterExistedAndGILReleased) {
   // Creating a subinterpreter makes `PyGILState_Check` report true on every
   // thread for the rest of the process.

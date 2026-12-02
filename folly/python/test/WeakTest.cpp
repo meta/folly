@@ -40,3 +40,9 @@ TEST(WeakPython, noThreadStateWithoutInterpreter) {
   EXPECT_EQ(folly::python::attachedThreadState(), nullptr);
   folly::python::ScopedGILRelease release;
 }
+
+TEST(WeakPython, notAttachedToAnyInterpreterWithoutInterpreter) {
+  // No interpreter runs here, so no thread is attached to one, and an
+  // unlinked Python's weak symbols are never called.
+  EXPECT_FALSE(folly::python::isAttachedToInterpreter(0));
+}
