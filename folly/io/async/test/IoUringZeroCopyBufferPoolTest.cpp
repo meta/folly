@@ -71,15 +71,31 @@ class IoUringZeroCopyBufferPoolTestHelper {
 
 using namespace ::folly;
 
-TEST(IoUringZeroCopyBufferPoolTest, BufferKeepsMappingAliveAfterPoolDestroy) {
-  IoUringZeroCopyBufferPool::Params params = {
+namespace {
+
+struct PoolTestOptions {
+  size_t numBuffers;
+  uint32_t bufferSizeHint{4096};
+  uint32_t rqEntries;
+  bool noDev{false};
+};
+
+IoUringZeroCopyBufferPool::Params makePoolParams(PoolTestOptions options) {
+  return {
       .ring = nullptr,
-      .numBuffers = 32,
-      .bufferSizeHint = 4096,
-      .rqEntries = 8,
+      .numBuffers = options.numBuffers,
+      .bufferSizeHint = options.bufferSizeHint,
+      .rqEntries = options.rqEntries,
       .ifindex = 0,
       .queueId = 0,
+      .noDev = options.noDev,
   };
+}
+
+} // namespace
+
+TEST(IoUringZeroCopyBufferPoolTest, BufferKeepsMappingAliveAfterPoolDestroy) {
+  auto params = makePoolParams({.numBuffers = 32, .rqEntries = 8});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params);
   io_uring_cqe cqe{};
   cqe.res = 2048;
@@ -138,14 +154,7 @@ TEST(IoUringZeroCopyBufferPoolTest, MoveAssignmentClosesReplacedExport) {
 }
 
 TEST(IoUringZeroCopyBufferPoolTest, FailedImportClosesExport) {
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 32,
-      .bufferSizeHint = 4096,
-      .rqEntries = 8,
-      .ifindex = 0,
-      .queueId = 0,
-  };
+  auto params = makePoolParams({.numBuffers = 32, .rqEntries = 8});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params);
   const int fd = File::temporary().release();
   auto handle = IoUringZeroCopyBufferPoolTestHelper::exportHandle(*pool, fd);
@@ -163,14 +172,7 @@ struct TestZcrxNotifStats {
 };
 
 TEST(IoUringZeroCopyBufferPoolTest, GetBuf) {
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 32,
-      .bufferSizeHint = 4096,
-      .rqEntries = 8,
-      .ifindex = 0,
-      .queueId = 0,
-  };
+  auto params = makePoolParams({.numBuffers = 32, .rqEntries = 8});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params);
   io_uring_cqe cqe{};
   cqe.res = 2048;
@@ -182,14 +184,7 @@ TEST(IoUringZeroCopyBufferPoolTest, GetBuf) {
 }
 
 TEST(IoUringZeroCopyBufferPoolTest, DelayedDestruction) {
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 32,
-      .bufferSizeHint = 4096,
-      .rqEntries = 8,
-      .ifindex = 0,
-      .queueId = 0,
-  };
+  auto params = makePoolParams({.numBuffers = 32, .rqEntries = 8});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params);
   io_uring_cqe cqe{};
   cqe.res = 2048;
@@ -205,14 +200,7 @@ TEST(IoUringZeroCopyBufferPoolTest, DelayedDestruction) {
 }
 
 TEST(IoUringZeroCopyBufferPoolTest, BuffersScarce) {
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 20,
-      .bufferSizeHint = 4096,
-      .rqEntries = 20,
-      .ifindex = 0,
-      .queueId = 0,
-  };
+  auto params = makePoolParams({.numBuffers = 20, .rqEntries = 20});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params);
   io_uring_cqe cqe{};
   cqe.res = 2048;
@@ -239,14 +227,7 @@ TEST(IoUringZeroCopyBufferPoolTest, BuffersScarce) {
 }
 
 TEST(IoUringZeroCopyBufferPoolTest, SmallPoolReservesOneBuffer) {
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 8,
-      .bufferSizeHint = 4096,
-      .rqEntries = 8,
-      .ifindex = 0,
-      .queueId = 0,
-  };
+  auto params = makePoolParams({.numBuffers = 8, .rqEntries = 8});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params);
   io_uring_cqe cqe{};
   cqe.res = 2048;
@@ -267,14 +248,7 @@ TEST(IoUringZeroCopyBufferPoolTest, SmallPoolReservesOneBuffer) {
 }
 
 TEST(IoUringZeroCopyBufferPoolTest, RefillTest) {
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 8,
-      .bufferSizeHint = 4096,
-      .rqEntries = 2,
-      .ifindex = 0,
-      .queueId = 0,
-  };
+  auto params = makePoolParams({.numBuffers = 8, .rqEntries = 2});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params);
   IoUringZeroCopyBufferPoolTestHelper helper(*pool);
   EXPECT_EQ(helper.getRingUsedCount(), 0);
@@ -314,14 +288,7 @@ TEST(IoUringZeroCopyBufferPoolTest, RefillTest) {
 }
 
 TEST(IoUringZeroCopyBufferPoolTest, RefillFlushesAtHalfCapacity) {
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 16,
-      .bufferSizeHint = 4096,
-      .rqEntries = 8,
-      .ifindex = 0,
-      .queueId = 0,
-  };
+  auto params = makePoolParams({.numBuffers = 16, .rqEntries = 8});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params, true);
   IoUringZeroCopyBufferPoolTestHelper helper(*pool);
 
@@ -356,14 +323,7 @@ TEST(IoUringZeroCopyBufferPoolTest, RefillFlushThresholdIsConfigurable) {
   folly::gflags::FlagSaver flagSaver;
   FLAGS_folly_iouring_zcrx_refill_flush_free_entries_percent = 25;
 
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 16,
-      .bufferSizeHint = 4096,
-      .rqEntries = 8,
-      .ifindex = 0,
-      .queueId = 0,
-  };
+  auto params = makePoolParams({.numBuffers = 16, .rqEntries = 8});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params, true);
   IoUringZeroCopyBufferPoolTestHelper helper(*pool);
 
@@ -424,14 +384,7 @@ TEST(IoUringZeroCopyBufferPoolTest, RequestedFlushDrainsRingBelowThreshold) {
 }
 
 TEST(IoUringZeroCopyBufferPoolTest, DiagnosticsSnapshot) {
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 8,
-      .bufferSizeHint = 4096,
-      .rqEntries = 2,
-      .ifindex = 0,
-      .queueId = 0,
-  };
+  auto params = makePoolParams({.numBuffers = 8, .rqEntries = 2});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params);
   IoUringZeroCopyBufferPoolTestHelper helper(*pool);
   helper.setZcrxId(7);
@@ -458,14 +411,7 @@ TEST(IoUringZeroCopyBufferPoolTest, DiagnosticsSnapshot) {
 }
 
 TEST(IoUringZeroCopyBufferPoolTest, RefillWithLargePendingQueue) {
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 200,
-      .bufferSizeHint = 4096,
-      .rqEntries = 8,
-      .ifindex = 0,
-      .queueId = 0,
-  };
+  auto params = makePoolParams({.numBuffers = 200, .rqEntries = 8});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params);
   IoUringZeroCopyBufferPoolTestHelper helper(*pool);
 
@@ -526,14 +472,7 @@ TEST(IoUringZeroCopyBufferPoolTest, RefillWithLargePendingQueue) {
 }
 
 TEST(IoUringZeroCopyBufferPoolTest, SharedBufferGetIoBuf) {
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 32,
-      .bufferSizeHint = 4096,
-      .rqEntries = 8,
-      .ifindex = 0,
-      .queueId = 0,
-  };
+  auto params = makePoolParams({.numBuffers = 32, .rqEntries = 8});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params);
   IoUringZeroCopyBufferPoolTestHelper helper(*pool);
 
@@ -575,14 +514,7 @@ TEST(IoUringZeroCopyBufferPoolTest, SharedBufferGetIoBuf) {
 }
 
 TEST(IoUringZeroCopyBufferPoolTest, SharedBufferRefillWithPending) {
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 8,
-      .bufferSizeHint = 4096,
-      .rqEntries = 2,
-      .ifindex = 0,
-      .queueId = 0,
-  };
+  auto params = makePoolParams({.numBuffers = 8, .rqEntries = 2});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params);
   IoUringZeroCopyBufferPoolTestHelper helper(*pool);
 
@@ -621,14 +553,7 @@ TEST(IoUringZeroCopyBufferPoolTest, SharedBufferRefillWithPending) {
 }
 
 TEST(IoUringZeroCopyBufferPoolTest, CqeIsNotif) {
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 8,
-      .bufferSizeHint = 4096,
-      .rqEntries = 4,
-      .ifindex = 0,
-      .queueId = 0,
-  };
+  auto params = makePoolParams({.numBuffers = 8, .rqEntries = 4});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params);
   IoUringZeroCopyBufferPoolTestHelper helper(*pool);
 
@@ -648,14 +573,7 @@ TEST(IoUringZeroCopyBufferPoolTest, CqeIsNotif) {
 }
 
 TEST(IoUringZeroCopyBufferPoolTest, SqePrepZcSetsIfqIdx) {
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 8,
-      .bufferSizeHint = 4096,
-      .rqEntries = 4,
-      .ifindex = 0,
-      .queueId = 0,
-  };
+  auto params = makePoolParams({.numBuffers = 8, .rqEntries = 4});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params);
   IoUringZeroCopyBufferPoolTestHelper helper(*pool);
   constexpr int kZcrxId = 3;
@@ -668,14 +586,7 @@ TEST(IoUringZeroCopyBufferPoolTest, SqePrepZcSetsIfqIdx) {
 }
 
 TEST(IoUringZeroCopyBufferPoolTest, NotifStats) {
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 8,
-      .bufferSizeHint = 4096,
-      .rqEntries = 4,
-      .ifindex = 0,
-      .queueId = 0,
-  };
+  auto params = makePoolParams({.numBuffers = 8, .rqEntries = 4});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params);
   IoUringZeroCopyBufferPoolTestHelper helper(*pool);
   auto* stats = static_cast<TestZcrxNotifStats*>(helper.getNotifStatsPtr());
@@ -699,14 +610,7 @@ TEST(IoUringZeroCopyBufferPoolTest, NotifStats) {
 }
 
 TEST(IoUringZeroCopyBufferPoolTest, NoBufferCount) {
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 8,
-      .bufferSizeHint = 4096,
-      .rqEntries = 4,
-      .ifindex = 0,
-      .queueId = 0,
-  };
+  auto params = makePoolParams({.numBuffers = 8, .rqEntries = 4});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params);
   IoUringZeroCopyBufferPoolTestHelper helper(*pool);
 
@@ -754,14 +658,8 @@ TEST(IoUringZeroCopyBufferPoolTest, NoBufferCount) {
 TEST(IoUringZeroCopyBufferPoolTest, BufferSizeHintFallback) {
   size_t pageSize = sysconf(_SC_PAGESIZE);
 
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 8,
-      .bufferSizeHint = 0,
-      .rqEntries = 4,
-      .ifindex = 0,
-      .queueId = 0,
-  };
+  auto params =
+      makePoolParams({.numBuffers = 8, .bufferSizeHint = 0, .rqEntries = 4});
 
   // Hint too small: falls back to page size.
   params.bufferSizeHint = 512;
@@ -783,14 +681,7 @@ TEST(IoUringZeroCopyBufferPoolTest, BufferSizeHintFallback) {
 }
 
 TEST(IoUringZeroCopyBufferPoolTest, RefillMoreThanCapacity) {
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 8,
-      .bufferSizeHint = 4096,
-      .rqEntries = 2,
-      .ifindex = 0,
-      .queueId = 0,
-  };
+  auto params = makePoolParams({.numBuffers = 8, .rqEntries = 2});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params);
   IoUringZeroCopyBufferPoolTestHelper helper(*pool);
   EXPECT_EQ(helper.getRingUsedCount(), 0);
@@ -826,15 +717,8 @@ TEST(IoUringZeroCopyBufferPoolTest, RefillMoreThanCapacity) {
 // point of view buffers must still be dispensed and recycled exactly as they
 // are for a device-backed pool.
 TEST(IoUringZeroCopyBufferPoolTest, NoDevRefillRecyclesBuffers) {
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 8,
-      .bufferSizeHint = 4096,
-      .rqEntries = 2,
-      .ifindex = 0,
-      .queueId = 0,
-      .noDev = true,
-  };
+  auto params =
+      makePoolParams({.numBuffers = 8, .rqEntries = 2, .noDev = true});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params);
   IoUringZeroCopyBufferPoolTestHelper helper(*pool);
 
@@ -875,15 +759,11 @@ TEST(IoUringZeroCopyBufferPoolTest, NoDevClampsBufferSizeToPageSize) {
   size_t pageSize = sysconf(_SC_PAGESIZE);
   uint32_t largeHint = static_cast<uint32_t>(pageSize * 4);
 
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 8,
-      .bufferSizeHint = largeHint,
-      .rqEntries = 4,
-      .ifindex = 0,
-      .queueId = 0,
-      .noDev = false,
-  };
+  auto params = makePoolParams(
+      {.numBuffers = 8,
+       .bufferSizeHint = largeHint,
+       .rqEntries = 4,
+       .noDev = false});
 
   // With a device the oversized hint is honoured.
   auto devPool = IoUringZeroCopyBufferPoolTestHelper::create(params);
@@ -900,15 +780,11 @@ TEST(IoUringZeroCopyBufferPoolTest, NoDevClampsBufferSizeToPageSize) {
 // noDev must not change how a dispensed buffer maps onto the underlying area.
 TEST(IoUringZeroCopyBufferPoolTest, NoDevGetBuf) {
   size_t pageSize = sysconf(_SC_PAGESIZE);
-  IoUringZeroCopyBufferPool::Params params = {
-      .ring = nullptr,
-      .numBuffers = 32,
-      .bufferSizeHint = static_cast<uint32_t>(pageSize),
-      .rqEntries = 8,
-      .ifindex = 0,
-      .queueId = 0,
-      .noDev = true,
-  };
+  auto params = makePoolParams(
+      {.numBuffers = 32,
+       .bufferSizeHint = static_cast<uint32_t>(pageSize),
+       .rqEntries = 8,
+       .noDev = true});
   auto pool = IoUringZeroCopyBufferPoolTestHelper::create(params);
 
   io_uring_cqe cqe{};
