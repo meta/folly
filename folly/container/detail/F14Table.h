@@ -790,6 +790,16 @@ struct alignas(constexpr_max(kRequiredVectorAlignment, alignof(ItemType)))
     setTagImpl(w, index, tag);
   }
 
+  // For a slot the caller knows is empty without having read the header.
+  // The assume() lets the optimizer drop setTag()'s emptiness check, so in
+  // optimized builds the tag is not loaded and the header line is only
+  // written; debug builds still check it.  allocateTag() places every item
+  // this way.
+  void setTagOfKnownEmptySlot(std::size_t index, std::size_t tag) {
+    assume(tags_[index] == 0);
+    setTag(index, tag);
+  }
+
   void clearTag(std::size_t index) {
     FOLLY_SAFE_CHECK(tags_[index] != 0, "");
     tags_[index] = 0;
@@ -2197,8 +2207,7 @@ class F14Table : public Policy {
       index += delta;
     }
     unsigned itemIndex = fullness[index]++;
-    FOLLY_SAFE_DCHECK(!chunk->occupied(itemIndex), "");
-    chunk->setTag(itemIndex, hp.second);
+    chunk->setTagOfKnownEmptySlot(itemIndex, hp.second);
     if (hostedOp != 0) {
       chunk->adjustHostedOverflowCount(hostedOp);
     }
@@ -2656,16 +2665,15 @@ class F14Table : public Policy {
         }
       };
 
-      auto* srcChunk =
-          Chunk::chunkRawAt(std::to_address(origChunks), origChunkCount - 1);
+      // Walk the old chunks in address order.  When the table grows, an item
+      // that sits in its home chunk i lands in chunk i + k * origChunkCount
+      // of the new array, so most reads and writes are ascending streams that
+      // the hardware prefetchers follow.  Overflowed items, and rehashes to
+      // the same or a smaller size, do not follow this pattern.
+      auto* srcChunk = std::to_address(origChunks);
       std::size_t remaining = origSize;
-      // Software pipeline: prefetch each item's destination chunk, then write
-      // the item deferred from the previous iteration, so the destination's
-      // cold miss overlaps the next item's hash computation.
       Chunk* dstChunks = chunksToAddress();
       std::size_t dstChunkMask = newChunkCount - 1;
-      Item* pendingItem = nullptr;
-      HashPair pendingHp{};
       while (remaining > 0) {
         auto iter = srcChunk->occupiedIter();
         if (prefetchBeforeRehash()) {
@@ -2680,21 +2688,10 @@ class F14Table : public Policy {
           auto hp = splitHash(
               this->computeItemHash(const_cast<Item const&>(srcItem)));
           FOLLY_SAFE_CHECK(hp.second == srcChunk->tag(srcI), "");
-          prefetchAddr(Chunk::chunkRawAt(dstChunks, hp.first & dstChunkMask));
-          if (pendingItem != nullptr) {
-            auto dstIter =
-                allocateTag(fullness, pendingHp, dstChunks, dstChunkMask);
-            this->moveItemDuringRehash(dstIter.itemAddr(), *pendingItem);
-          }
-          pendingItem = &srcItem;
-          pendingHp = hp;
+          auto dstIter = allocateTag(fullness, hp, dstChunks, dstChunkMask);
+          this->moveItemDuringRehash(dstIter.itemAddr(), srcItem);
         }
-        srcChunk = Chunk::prevChunkRaw(srcChunk);
-      }
-      if (pendingItem != nullptr) {
-        auto dstIter =
-            allocateTag(fullness, pendingHp, dstChunks, dstChunkMask);
-        this->moveItemDuringRehash(dstIter.itemAddr(), *pendingItem);
+        srcChunk = Chunk::nextChunkRaw(srcChunk);
       }
 
       if constexpr (kEnableItemIteration) {
