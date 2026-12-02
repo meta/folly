@@ -49,7 +49,23 @@ class ScopedGILRelease {
 
   ~ScopedGILRelease() {
     if (tState_) {
+#if defined(__GLIBC__)
+      try {
+        PyEval_RestoreThread(tState_);
+      } catch (...) {
+        // Before 3.14, CPython ends any thread other than the finalizing one
+        // that re-takes a GIL once finalization has begun, with `pthread_exit`,
+        // whose unwind cannot leave this destructor and so aborts the process.
+        // The only unwind that can reach here is glibc's forced unwind
+        // (`pthread_exit` or thread cancellation). Park the thread for good
+        // instead, as CPython itself does from 3.14 (gh-87135).
+        for (;;) {
+          pause();
+        }
+      }
+#else
       PyEval_RestoreThread(tState_);
+#endif
     }
   }
 
