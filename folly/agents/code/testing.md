@@ -12,6 +12,12 @@ be detected. Keep the essential setup, action, and assertions easy to follow
 together. Simplify incidental details that obscure them; explain non-obvious
 details needed for the case.
 
+Add a comment when it saves the reader from tracing the setup or guessing what a
+failed check means. Start with the situation the test creates. Use its
+assertions to name the specific wrong result they could catch and why it would
+matter. Put the comment before the setup or check it explains. Limit coverage
+claims to what the test exercises.
+
 ## Add or extend coverage
 
 Do not retest ordinary library or platform behavior merely because your code
