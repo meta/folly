@@ -515,6 +515,7 @@ fb_dirsync_cpp_unittest(
     deps = [
         "fbsource//third-party/glog:glog",
         "//folly/portability:gtest",
+        "//folly/synchronization:flat_combining",
         "//folly/synchronization/test:flat_combining_test_helpers",
     ],
 )

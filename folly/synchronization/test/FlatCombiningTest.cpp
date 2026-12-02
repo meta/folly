@@ -16,13 +16,52 @@
 
 #include <folly/synchronization/test/FlatCombiningTestHelpers.h>
 
+#include <latch>
 #include <mutex>
 
 #include <folly/portability/GTest.h>
+#include <folly/synchronization/FlatCombining.h>
 
 #include <glog/logging.h>
 
 using namespace folly::test;
+
+namespace {
+
+class DrainTestCombiner : public folly::FlatCombining<DrainTestCombiner> {
+ public:
+  DrainTestCombiner(std::latch& pruning, std::latch& resume_pruning)
+      : FlatCombining(true, 2),
+        pruning_(pruning),
+        resume_pruning_(resume_pruning) {}
+
+  Rec* publish_idle_record() {
+    auto* rec = allocRec();
+    CHECK(rec);
+    rec->clearDisconnected();
+    rec->setLast(0);
+    pushRec(rec->getIndex());
+    return rec;
+  }
+
+  void start_pruning() {
+    std::lock_guard lock(m_);
+    passes_ = kIdleThreshold + 1;
+    setPending();
+  }
+
+  uint64_t combiningPass() {
+    pruning_.count_down();
+    resume_pruning_.wait();
+    return FlatCombining::combiningPass();
+  }
+
+ private:
+  std::latch& pruning_;
+  std::latch& resume_pruning_;
+};
+
+} // namespace
 
 constexpr int LINES = 5;
 constexpr int NUM_RECS = 20;
@@ -51,6 +90,25 @@ TEST(FlatCombiningTest, lockHolder) {
   }
   CHECK(ex.tryExclusive());
   ex.releaseExclusive();
+}
+
+TEST(FlatCombiningTest, drainAllWhilePruningIdleRecords) {
+  std::latch pruning{1};
+  std::latch resume_pruning{1};
+  DrainTestCombiner fc(pruning, resume_pruning);
+  auto* tail = fc.publish_idle_record();
+  auto* head = fc.publish_idle_record();
+
+  fc.start_pruning();
+  pruning.wait();
+  resume_pruning.count_down();
+  fc.drainAll();
+
+  std::unique_lock<std::mutex> lock;
+  fc.holdLock(lock);
+  EXPECT_TRUE(tail->isDisconnected());
+  fc.freeRec(head);
+  fc.freeRec(tail);
 }
 
 TEST_P(FlatCombiningTest, combining) {

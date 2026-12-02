@@ -244,13 +244,14 @@ class FlatCombining {
   FlatCombining(FlatCombining&&) = delete;
   FlatCombining& operator=(FlatCombining&&) = delete;
 
-  // Wait for all pending operations to complete. Useful primarily
-  // when there are asynchronous operations without a dedicated
-  // combiner.
+  /// drainAll
+  ///
+  /// Waits for all pending requests to finish. Call only after all submitting
+  /// calls have returned, and do not submit new requests during the drain.
+  /// The caller must not hold the combiner lock.
   void drainAll() {
-    for (size_t i = getRecsHead(); i != NULL_INDEX; i = nextIndex(i)) {
-      Rec& rec = recsPool_[i];
-      awaitDone(rec);
+    while (auto* rec = drainAllGetNextRec()) {
+      awaitDone(*rec);
     }
   }
 
@@ -380,6 +381,18 @@ class FlatCombining {
 
   // Returns the number of combining sessions so far.
   uint64_t getNumSessions() const { return sessions_; }
+
+ private:
+  Rec* drainAllGetNextRec() {
+    std::lock_guard lock(m_);
+    for (auto idx = getRecsHead(); idx != NULL_INDEX; idx = nextIndex(idx)) {
+      auto& rec = recsPool_[idx];
+      if (!rec.isDone()) {
+        return &rec;
+      }
+    }
+    return nullptr;
+  }
 
  protected:
   const size_t NULL_INDEX = 0;
