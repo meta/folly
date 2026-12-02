@@ -31,8 +31,14 @@ size_t xallocx(void*, size_t, size_t, int)
 size_t sallocx(const void*, int) __attribute__((__nothrow__, __weak__));
 void dallocx(void*, int) __attribute__((__nothrow__, __weak__));
 void sdallocx(void*, size_t, int) __attribute__((__nothrow__, __weak__));
+#if defined(__ANDROID__)
+// Bionic's <stdlib.h> declares free_aligned_sized (C23) since NDK r30, without
+// a nothrow exception specification; the redeclaration must match it.
+void free_aligned_sized(void*, size_t, size_t) __attribute__((__weak__));
+#else
 void free_aligned_sized(void*, size_t, size_t)
     __attribute__((__nothrow__, __weak__));
+#endif
 size_t nallocx(size_t, int) __attribute__((__nothrow__, __weak__));
 int mallctl(const char*, void*, size_t*, void*, size_t)
     __attribute__((__nothrow__, __weak__));
