@@ -144,6 +144,43 @@ fb_dirsync_cpp_unittest(
 )
 
 fb_dirsync_cpp_unittest(
+    name = "gil_aware_manual_executor_test",
+    srcs = [
+        "GILAwareManualExecutorTest.cpp",
+    ],
+    supports_static_listing = False,
+    target_compatible_with = ["fbcode//opensource/macros:broken-in-oss"],
+    xplat_impl = folly_xplat_cxx_test,
+    deps = [
+        "fbsource//third-party/python:python",
+        "fbsource//third-party/python:python-for-embedding",  # @manual
+        "//folly/portability:gtest",
+        "//folly/portability:sys_syscall",
+        "//folly/portability:unistd",
+        "//folly/python:gil_aware_manual_executor",
+    ],
+)
+
+fb_dirsync_cpp_unittest(
+    name = "gil_aware_manual_executor_python312_test",
+    srcs = [
+        "GILAwareManualExecutorTest.cpp",
+    ],
+    modifiers = ["ovr_config//third-party/python/constraints:3.12"],
+    supports_static_listing = False,
+    target_compatible_with = ["fbcode//opensource/macros:broken-in-oss"],
+    xplat_impl = folly_xplat_cxx_test,
+    deps = [
+        "fbsource//third-party/python:python",
+        "fbsource//third-party/python:python-for-embedding",  # @manual
+        "//folly/portability:gtest",
+        "//folly/portability:sys_syscall",
+        "//folly/portability:unistd",
+        "//folly/python:gil_aware_manual_executor",
+    ],
+)
+
+fb_dirsync_cpp_unittest(
     name = "IOBufExtTest",
     srcs = [
         "IOBufExtTest.cpp",

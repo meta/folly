@@ -67,6 +67,13 @@ class GILAwareManualExecutor
         std::memory_order_relaxed));
   }
 
+  /**
+   * Blocks until exactly `count` threads are waiting in drive() for work.
+   * Lets a test know, without timing, that drive() found the queue empty or
+   * that a driver it woke has stopped waiting.
+   */
+  void waitForWaitingDrivers(size_t count);
+
  private:
   void waitBeforeDrive();
   void driveImpl();
@@ -74,6 +81,9 @@ class GILAwareManualExecutor
   std::mutex lock_;
   std::queue<Func> funcs_;
   std::condition_variable cv_;
+  // Guarded by `lock_`.
+  size_t waitingDrivers_{0};
+  std::condition_variable waitingDriversCv_;
 
   std::atomic<size_t> keepAliveCount_{0};
 };

@@ -14,6 +14,7 @@ fb_dirsync_cpp_library(
     use_raw_headers = True,
     xplat_impl = folly_xplat_library,
     deps = [
+        ":scoped_gil_release",
         ":weak",
         "//folly:scope_guard",
     ],

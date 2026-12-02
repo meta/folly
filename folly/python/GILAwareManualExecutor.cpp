@@ -16,6 +16,9 @@
 
 #include <folly/python/GILAwareManualExecutor.h>
 
+#include <optional>
+
+#include <folly/python/ScopedGILRelease.h>
 #include <folly/python/Weak.h>
 
 #include <folly/ScopeGuard.h>
@@ -28,20 +31,26 @@ namespace folly {
 namespace python {
 namespace {
 
-// Releases the GIL while the executor waits for work. Unlocks the caller's
-// lock before re-acquiring the GIL, to avoid deadlock if another GIL-owning
-// thread is calling add. No-op where there is no interpreter.
+// Releases the GIL, if this thread holds it, while the executor waits for
+// work. Unlocks the caller's lock before re-acquiring the GIL, to avoid
+// deadlock if another GIL-owning thread is calling add. No-op where there is
+// no interpreter.
 class ReleaseGILWhileWaiting {
  public:
 #if defined(__APPLE__) && (TARGET_OS_SIMULATOR || TARGET_OS_IPHONE)
   explicit ReleaseGILWhileWaiting(std::unique_lock<std::mutex>&) {}
 #else
   explicit ReleaseGILWhileWaiting(std::unique_lock<std::mutex>& lock)
-      : lock_(lock), pyThreadState_(PyEval_SaveThread()) {}
-  ~ReleaseGILWhileWaiting() {
-    lock_.unlock();
-    PyEval_RestoreThread(pyThreadState_);
+      : lock_(lock) {
+    // On 3.11 and older, once a subinterpreter has existed, `ScopedGILRelease`
+    // also accepts a thread that has released the GIL, such as one destroying
+    // this executor in a Cython `nogil` block. Here waiting while holding the
+    // GIL is the lesser risk, so require an attached thread state as well.
+    if (attachedThreadState() != nullptr) {
+      gilRelease_.emplace();
+    }
   }
+  ~ReleaseGILWhileWaiting() { lock_.unlock(); }
   ReleaseGILWhileWaiting(const ReleaseGILWhileWaiting&) = delete;
   ReleaseGILWhileWaiting& operator=(const ReleaseGILWhileWaiting&) = delete;
   ReleaseGILWhileWaiting(ReleaseGILWhileWaiting&&) = delete;
@@ -49,7 +58,9 @@ class ReleaseGILWhileWaiting {
 
  private:
   std::unique_lock<std::mutex>& lock_;
-  PyThreadState* pyThreadState_;
+  // Destroyed after the destructor body, so the GIL is re-acquired only once
+  // the caller's lock is released.
+  std::optional<ScopedGILRelease> gilRelease_;
 #endif
 };
 
@@ -70,6 +81,11 @@ void GILAwareManualExecutor::add(Func callback) {
   cv_.notify_one();
 }
 
+void GILAwareManualExecutor::waitForWaitingDrivers(size_t count) {
+  std::unique_lock lock(lock_);
+  waitingDriversCv_.wait(lock, [&] { return waitingDrivers_ == count; });
+}
+
 void GILAwareManualExecutor::waitBeforeDrive() {
   std::unique_lock lock(lock_);
   if (!funcs_.empty()) {
@@ -77,7 +93,11 @@ void GILAwareManualExecutor::waitBeforeDrive() {
   }
 
   ReleaseGILWhileWaiting gilRelease(lock);
+  ++waitingDrivers_;
+  waitingDriversCv_.notify_all();
   cv_.wait(lock, [&] { return !funcs_.empty(); });
+  --waitingDrivers_;
+  waitingDriversCv_.notify_all();
 }
 
 void GILAwareManualExecutor::driveImpl() {
