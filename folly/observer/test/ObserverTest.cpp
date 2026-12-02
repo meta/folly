@@ -16,6 +16,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <future>
+#include <limits>
 #include <stdexcept>
 #include <thread>
 
@@ -58,6 +60,24 @@ struct NamedCreator {
   const std::string& getName() const { return name; }
 
   auto operator()() const { return creator(); }
+};
+
+// A clock that reads the steady clock but takes kLag to return the reading, so
+// the time it reports is already kLag old when the caller gets it.
+struct LaggingClock {
+  using duration = std::chrono::steady_clock::duration;
+  using rep = duration::rep;
+  using period = duration::period;
+  using time_point = std::chrono::time_point<LaggingClock>;
+  static constexpr auto kLag = 3s;
+
+  static time_point now() {
+    const time_point now{std::chrono::steady_clock::now().time_since_epoch()};
+    // The delay is what this clock models; nothing waits on another thread.
+    // NOLINTNEXTLINE(facebook-hte-BadCall-sleep_for)
+    std::this_thread::sleep_for(kLag);
+    return now;
+  }
 };
 } // namespace
 
@@ -521,6 +541,346 @@ TEST(Observer, WaitForAllUpdates) {
   EXPECT_EQ(43, **observer);
 
   folly::observer_detail::ObserverManager::waitForAllUpdates();
+}
+
+TEST(Observer, TimedDrainExpiresWhileNextQueueWaitsForVersionLock) {
+  using folly::observer_detail::ObserverManager;
+  using Clock = std::chrono::steady_clock;
+
+  struct RefreshGate {
+    folly::Baton<> entered;
+    folly::Baton<> release;
+  };
+  const auto gate = std::make_shared<RefreshGate>();
+  SimpleObservable<int> observable{0};
+  auto observer = makeObserver([o = observable.getObserver(), gate] {
+    const auto value = **o;
+    if (value == 1) {
+      gate->entered.post();
+      gate->release.try_wait_for(60s);
+    }
+    return value;
+  });
+
+  // The refresh holds a version reader lock, so the NextQueue blocks on the
+  // version lock before it can report that it is empty.
+  observable.setValue(1);
+  ASSERT_TRUE(gate->entered.try_wait_for(10s));
+
+  constexpr auto kTimeout = 100ms;
+  constexpr auto kSchedulingSlack = 2s;
+  // The system clock can be adjusted during a wait, so a system clock deadline
+  // is checked with this tolerance.
+  constexpr auto kSystemClockTolerance = kTimeout / 2;
+  using SystemHours =
+      std::chrono::time_point<std::chrono::system_clock, std::chrono::hours>;
+  using SteadyMillis =
+      std::chrono::time_point<Clock, std::chrono::milliseconds>;
+  std::vector<bool> drained;
+  std::vector<Clock::duration> elapsed;
+  Clock::time_point untilDeadline;
+  Clock::time_point untilReturned;
+  std::chrono::system_clock::time_point systemDeadline;
+  std::chrono::system_clock::time_point systemReturned;
+  SteadyMillis millisDeadline;
+  Clock::time_point millisReturned;
+  folly::Baton<> waitsReturned;
+  std::thread waiter([&] {
+    const auto timedWait = [&](auto wait) {
+      const auto start = Clock::now();
+      drained.push_back(wait());
+      elapsed.push_back(Clock::now() - start);
+    };
+    timedWait([&] {
+      return ObserverManager::tryWaitForAllUpdatesFor(kTimeout);
+    });
+    untilDeadline = Clock::now() + kTimeout;
+    timedWait([&] {
+      return ObserverManager::tryWaitForAllUpdatesUntil(untilDeadline);
+    });
+    untilReturned = Clock::now();
+    timedWait([] { return ObserverManager::tryWaitForAllUpdatesFor(0ms); });
+    timedWait([] {
+      return ObserverManager::tryWaitForAllUpdatesUntil(Clock::now() - 1s);
+    });
+    timedWait([] { return ObserverManager::tryWaitForAllUpdatesFor(-1s); });
+    timedWait([] {
+      return ObserverManager::tryWaitForAllUpdatesFor(
+          std::chrono::hours::min());
+    });
+    systemDeadline = std::chrono::system_clock::now() + kTimeout;
+    timedWait([&] {
+      return ObserverManager::tryWaitForAllUpdatesUntil(systemDeadline);
+    });
+    systemReturned = std::chrono::system_clock::now();
+    timedWait([] {
+      return ObserverManager::tryWaitForAllUpdatesUntil(SystemHours::min());
+    });
+    millisDeadline =
+        std::chrono::ceil<std::chrono::milliseconds>(Clock::now() + kTimeout);
+    timedWait([&] {
+      return ObserverManager::tryWaitForAllUpdatesUntil(millisDeadline);
+    });
+    millisReturned = Clock::now();
+    waitsReturned.post();
+  });
+
+  // Release the refresh only after checking whether the waits returned, so a
+  // wait that overruns its deadline fails the test instead of hanging it. The
+  // window covers every wait's budget plus slack.
+  const bool returnedWhileRefreshHeld = waitsReturned.try_wait_for(30s);
+  gate->release.post();
+  waiter.join();
+
+  EXPECT_TRUE(returnedWhileRefreshHeld);
+  EXPECT_EQ(std::vector<bool>(9, false), drained);
+  ASSERT_EQ(9, elapsed.size());
+  EXPECT_GE(elapsed[0], kTimeout);
+  EXPECT_LT(elapsed[0], kTimeout + kSchedulingSlack);
+  EXPECT_GE(untilReturned, untilDeadline);
+  EXPECT_LT(elapsed[1], kTimeout + kSchedulingSlack);
+  EXPECT_LT(elapsed[2], kSchedulingSlack);
+  EXPECT_LT(elapsed[3], kSchedulingSlack);
+  EXPECT_LT(elapsed[4], kSchedulingSlack);
+  EXPECT_LT(elapsed[5], kSchedulingSlack);
+  EXPECT_GE(systemReturned, systemDeadline - kSystemClockTolerance);
+  EXPECT_LT(elapsed[6], kTimeout + kSchedulingSlack);
+  EXPECT_LT(elapsed[7], kSchedulingSlack);
+  EXPECT_GE(millisReturned, millisDeadline);
+  EXPECT_LT(elapsed[8], kTimeout + 1ms + kSchedulingSlack);
+
+  EXPECT_TRUE(ObserverManager::tryWaitForAllUpdatesFor(10s));
+  EXPECT_TRUE(
+      ObserverManager::tryWaitForAllUpdatesUntil(
+          std::chrono::system_clock::now() + 10s));
+  EXPECT_EQ(1, **observer);
+}
+
+TEST(Observer, TimedDrainRoundsUnusualDurationsUpToClockTicks) {
+  using folly::observer_detail::ObserverManager;
+  using Clock = std::chrono::steady_clock;
+  // 4'000'000'001 / 6'000'000'000'000'000'000 seconds per tick.
+  using OddPeriod = std::ratio<4'000'000'001, 6'000'000'000'000'000'000>;
+  constexpr auto kSchedulingSlack = 2s;
+
+  struct RefreshGate {
+    folly::Baton<> entered;
+    folly::Baton<> release;
+  };
+  const auto gate = std::make_shared<RefreshGate>();
+  SimpleObservable<int> observable{0};
+  auto observer = makeObserver([o = observable.getObserver(), gate] {
+    const auto value = **o;
+    if (value == 1) {
+      gate->entered.post();
+      gate->release.try_wait_for(60s);
+    }
+    return value;
+  });
+  observable.setValue(1);
+  ASSERT_TRUE(gate->entered.try_wait_for(10s));
+
+  std::vector<bool> drained;
+  std::vector<Clock::duration> elapsed;
+  folly::Baton<> waitsReturned;
+  std::thread waiter([&] {
+    const auto timedWait = [&](auto timeout) {
+      const auto start = Clock::now();
+      drained.push_back(ObserverManager::tryWaitForAllUpdatesFor(timeout));
+      elapsed.push_back(Clock::now() - start);
+    };
+    timedWait(std::chrono::duration<int32_t, std::nano>::max());
+    timedWait(std::chrono::duration<uint64_t, OddPeriod>{5'000'000'000});
+    timedWait(std::chrono::duration<int64_t, OddPeriod>{3'000'000'000});
+    timedWait(std::chrono::duration<float, std::nano>{0.5f});
+    timedWait(
+        std::chrono::duration<long double, std::atto>{
+            std::numeric_limits<long double>::denorm_min()});
+    waitsReturned.post();
+  });
+
+  // Release the refresh only after checking whether the waits returned, so a
+  // wait that overruns its deadline fails the test instead of hanging it.
+  const bool returnedWhileRefreshHeld = waitsReturned.try_wait_for(30s);
+  gate->release.post();
+  waiter.join();
+
+  // Each timeout rounded up to whole nanoseconds: int32 max, 3.3333333341 s,
+  // 2.0000000005 s, and at least one tick for the two sub-tick timeouts.
+  const std::vector<Clock::duration> expected = {
+      2'147'483'647ns, 3'333'333'335ns, 2'000'000'001ns, 1ns, 1ns};
+  EXPECT_TRUE(returnedWhileRefreshHeld);
+  EXPECT_EQ(std::vector<bool>(expected.size(), false), drained);
+  ASSERT_EQ(expected.size(), elapsed.size());
+  for (size_t i = 0; i < expected.size(); ++i) {
+    SCOPED_TRACE(i);
+    EXPECT_GE(elapsed[i], expected[i]);
+    EXPECT_LT(elapsed[i], expected[i] + kSchedulingSlack);
+  }
+
+  EXPECT_TRUE(ObserverManager::tryWaitForAllUpdatesFor(10s));
+  EXPECT_EQ(1, **observer);
+}
+
+TEST(Observer, TimedDrainSharesOneDeadlineAcrossDrainAndVersionLock) {
+  using folly::observer_detail::ObserverManager;
+  using Clock = std::chrono::steady_clock;
+  constexpr auto kSchedulingSlack = 2s;
+  // The drain is held for longer than kSchedulingSlack, so a wait that gave
+  // each phase its own budget (at least kDrainDelay + kTimeout) fails the upper
+  // bound below by a clear margin.
+  constexpr auto kDrainDelay = kSchedulingSlack + 1s;
+  constexpr auto kTimeout = 2 * kDrainDelay;
+
+  struct Gates {
+    folly::Baton<> nextQueueBlocked;
+    folly::Baton<> releaseNextQueue;
+    folly::Baton<> refreshEntered;
+    folly::Baton<> releaseRefresh;
+  };
+  const auto gates = std::make_shared<Gates>();
+  SimpleObservable<int> observable{0};
+  auto observer = makeObserver([o = observable.getObserver(), gates] {
+    const auto value = **o;
+    if (value == 1) {
+      gates->refreshEntered.post();
+      gates->releaseRefresh.try_wait_for(30s);
+    }
+    return value;
+  });
+
+  // Pause the NextQueue while it collects a batch, so the drain phase of the
+  // wait below cannot finish until the queue is released.
+  ObserverManager::scheduleRefreshNewVersion(
+      [gates]() -> observer_detail::Core::Ptr {
+        gates->nextQueueBlocked.post();
+        gates->releaseNextQueue.try_wait_for(30s);
+        return nullptr;
+      });
+  ASSERT_TRUE(gates->nextQueueBlocked.try_wait_for(10s));
+
+  std::promise<Clock::time_point> startedPromise;
+  auto started = startedPromise.get_future();
+  std::promise<void> returnedPromise;
+  auto returned = returnedPromise.get_future();
+  bool drained = true;
+  Clock::duration elapsed{};
+  std::thread waiter([&] {
+    const auto start = Clock::now();
+    startedPromise.set_value(start);
+    drained = ObserverManager::tryWaitForAllUpdatesFor(kTimeout);
+    elapsed = Clock::now() - start;
+    returnedPromise.set_value();
+  });
+
+  // This update joins the paused batch. Once the batch runs, its refresh holds
+  // a version reader lock while the wait moves on to the version lock. The
+  // pause is measured from the waiter's own start, so the drain uses up
+  // kDrainDelay of its budget even if the waiter thread starts late.
+  observable.setValue(1);
+  const auto waiterStart = started.get();
+  const auto statusDuringDrain = returned.wait_until(waiterStart + kDrainDelay);
+  const auto drainReleasedAfter = Clock::now() - waiterStart;
+  gates->releaseNextQueue.post();
+  const bool refreshEntered = gates->refreshEntered.try_wait_for(10s);
+  const auto statusAfterDrain = returned.wait_for(10s);
+  gates->releaseRefresh.post();
+  waiter.join();
+
+  EXPECT_EQ(std::future_status::timeout, statusDuringDrain);
+  EXPECT_GE(drainReleasedAfter, kDrainDelay);
+  EXPECT_TRUE(refreshEntered);
+  EXPECT_EQ(std::future_status::ready, statusAfterDrain);
+  EXPECT_FALSE(drained);
+  EXPECT_GE(elapsed, kTimeout);
+  EXPECT_LT(elapsed, kTimeout + kSchedulingSlack);
+
+  EXPECT_TRUE(ObserverManager::tryWaitForAllUpdatesFor(10s));
+  EXPECT_EQ(1, **observer);
+}
+
+TEST(Observer, TimedDrainDoesNotExtendDeadlineWhenClockReadIsSlow) {
+  using folly::observer_detail::ObserverManager;
+  using Clock = std::chrono::steady_clock;
+  constexpr auto kSchedulingSlack = 2s;
+  // Reading LaggingClock takes longer than kSchedulingSlack. A wait that
+  // measured the remaining time at that read but started counting it down only
+  // afterwards would last about kTimeout + kLag and fail the upper bound.
+  constexpr auto kTimeout = LaggingClock::kLag;
+
+  struct RefreshGate {
+    folly::Baton<> entered;
+    folly::Baton<> release;
+  };
+  const auto gate = std::make_shared<RefreshGate>();
+  SimpleObservable<int> observable{0};
+  auto observer = makeObserver([o = observable.getObserver(), gate] {
+    const auto value = **o;
+    if (value == 1) {
+      gate->entered.post();
+      gate->release.try_wait_for(60s);
+    }
+    return value;
+  });
+  observable.setValue(1);
+  ASSERT_TRUE(gate->entered.try_wait_for(10s));
+
+  bool drained = true;
+  Clock::duration elapsed{};
+  folly::Baton<> returned;
+  std::thread waiter([&] {
+    const auto start = Clock::now();
+    drained = ObserverManager::tryWaitForAllUpdatesUntil(
+        LaggingClock::time_point{(start + kTimeout).time_since_epoch()});
+    elapsed = Clock::now() - start;
+    returned.post();
+  });
+
+  // Release the refresh only after checking whether the wait returned, so a
+  // wait that overruns its deadline fails the test instead of hanging it.
+  const bool returnedWhileRefreshHeld = returned.try_wait_for(30s);
+  gate->release.post();
+  waiter.join();
+
+  EXPECT_TRUE(returnedWhileRefreshHeld);
+  EXPECT_FALSE(drained);
+  EXPECT_GE(elapsed, kTimeout);
+  EXPECT_LT(elapsed, kTimeout + kSchedulingSlack);
+
+  EXPECT_TRUE(ObserverManager::tryWaitForAllUpdatesFor(10s));
+  EXPECT_EQ(1, **observer);
+}
+
+TEST(Observer, TryWaitForAllUpdatesForTreatsHugeTimeoutsAsUnbounded) {
+  using folly::observer_detail::ObserverManager;
+  using FloatSeconds = std::chrono::duration<float>;
+  SimpleObservable<int> observable{0};
+  auto observer = makeObserver([o = observable.getObserver()] { return **o; });
+
+  observable.setValue(1);
+  EXPECT_TRUE(
+      ObserverManager::tryWaitForAllUpdatesFor(
+          std::chrono::nanoseconds::max()));
+  EXPECT_TRUE(
+      ObserverManager::tryWaitForAllUpdatesFor(std::chrono::hours::max()));
+  EXPECT_TRUE(
+      ObserverManager::tryWaitForAllUpdatesFor(
+          FloatSeconds{std::numeric_limits<float>::max()}));
+  EXPECT_TRUE(
+      ObserverManager::tryWaitForAllUpdatesFor(
+          FloatSeconds{std::numeric_limits<float>::infinity()}));
+  EXPECT_FALSE(
+      ObserverManager::tryWaitForAllUpdatesFor(
+          FloatSeconds{std::numeric_limits<float>::quiet_NaN()}));
+  EXPECT_TRUE(
+      ObserverManager::tryWaitForAllUpdatesUntil(
+          std::chrono::steady_clock::time_point::max()));
+  EXPECT_TRUE(
+      ObserverManager::tryWaitForAllUpdatesUntil(
+          std::chrono::time_point<
+              std::chrono::system_clock,
+              std::chrono::hours>::max()));
+  EXPECT_EQ(1, **observer);
 }
 
 TEST(Observer, IgnoreUpdates) {

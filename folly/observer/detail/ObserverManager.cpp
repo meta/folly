@@ -17,7 +17,9 @@
 #include <fmt/format.h>
 #include <folly/observer/detail/ObserverManager.h>
 
+#include <cmath>
 #include <future>
+#include <optional>
 
 #include <folly/ExceptionString.h>
 #include <folly/Range.h>
@@ -152,14 +154,14 @@ class ObserverManager::UpdatesManager::NextQueueProcessor {
         }
 
         {
-          auto wEmptyWaiters = emptyWaiters_.wlock();
           // We don't want any new waiters to be added while we are checking the
           // queue.
+          std::unique_lock lock(emptyWaitersMutex_);
           if (queue_.empty()) {
-            for (auto& promise : *wEmptyWaiters) {
+            for (auto& promise : emptyWaiters_) {
               promise.set_value();
             }
-            wEmptyWaiters->clear();
+            emptyWaiters_.clear();
           }
         }
       }
@@ -178,22 +180,40 @@ class ObserverManager::UpdatesManager::NextQueueProcessor {
     thread_.join();
   }
 
-  void waitForEmpty() {
+  // Waits for the queue to report that it is empty. With a deadline, every
+  // step, including registering the waiter, gives up once it passes.
+  bool tryWaitForEmpty(
+      std::optional<std::chrono::steady_clock::time_point> deadline) {
     std::promise<void> promise;
     auto future = promise.get_future();
-    emptyWaiters_.wlock()->push_back(std::move(promise));
+    {
+      auto lock = deadline
+          ? std::unique_lock(emptyWaitersMutex_, *deadline)
+          : std::unique_lock(emptyWaitersMutex_);
+      if (!lock.owns_lock()) {
+        return false;
+      }
+      emptyWaiters_.push_back(std::move(promise));
+    }
 
     // Write to the queue to notify the thread.
     queue_.enqueue([]() -> Core::Ptr { return nullptr; });
 
+    // On timeout, the promise stays in emptyWaiters_ until a later drain
+    // fulfills it.
+    if (deadline && future.wait_until(*deadline) != std::future_status::ready) {
+      return false;
+    }
     future.get();
+    return true;
   }
 
  private:
   UMPSCQueue<Function<Core::Ptr()>, true>& queue_{nextQueue()};
   std::thread thread_;
   std::atomic<bool> stop_{false};
-  folly::Synchronized<std::vector<std::promise<void>>> emptyWaiters_;
+  SharedMutexReadPriority emptyWaitersMutex_;
+  std::vector<std::promise<void>> emptyWaiters_;
 };
 
 ObserverManager::UpdatesManager::UpdatesManager() {
@@ -218,12 +238,49 @@ bool ObserverManager::tryWaitForAllUpdatesImpl(TryWaitForAllUpdatesImplOp op) {
   return true;
 }
 
+bool ObserverManager::tryWaitForAllUpdatesUntilSteady(
+    std::chrono::steady_clock::time_point deadline) {
+  if (auto updatesManager = getUpdatesManager()) {
+    return updatesManager->tryWaitForAllUpdatesUntil(deadline);
+  }
+  return true;
+}
+
+bool ObserverManager::tryWaitForAllUpdatesForTicks(
+    TimeoutTicks timeout, std::chrono::steady_clock::time_point start) {
+  using Clock = std::chrono::steady_clock;
+  // Timeouts that reach within one second of the clock's remaining range
+  // (about 292 years) are treated as unbounded; the second absorbs long double
+  // rounding near that limit. Below it, the timeout rounded up to whole ticks
+  // fits in the clock, and a positive timeout waits at least one tick.
+  const TimeoutTicks limit(
+      Clock::time_point::max() - start - std::chrono::seconds(1));
+  if (!(timeout < limit)) {
+    return tryWaitForAllUpdatesImpl([](auto& m) {
+      return std::unique_lock(m);
+    });
+  }
+  const auto ticks = std::ceil(timeout.count());
+  return tryWaitForAllUpdatesUntilSteady(
+      start + Clock::duration(static_cast<Clock::rep>(ticks < 1 ? 1 : ticks)));
+}
+
 bool ObserverManager::UpdatesManager::tryWaitForAllUpdatesImpl(
     TryWaitForAllUpdatesImplOp op) {
   auto& instance = ObserverManager::getInstance();
-  nextQueueProcessor_->waitForEmpty();
+  nextQueueProcessor_->tryWaitForEmpty(std::nullopt);
   // Wait for all readers to release the lock.
   return op(instance.versionMutex_).owns_lock();
+}
+
+bool ObserverManager::UpdatesManager::tryWaitForAllUpdatesUntil(
+    std::chrono::steady_clock::time_point deadline) {
+  auto& instance = ObserverManager::getInstance();
+  if (!nextQueueProcessor_->tryWaitForEmpty(deadline)) {
+    return false;
+  }
+  // Wait for all readers to release the lock.
+  return std::unique_lock(instance.versionMutex_, deadline).owns_lock();
 }
 
 struct ObserverManager::Singleton {
