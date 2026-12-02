@@ -555,7 +555,7 @@ fb_dirsync_cpp_unittest(
     srcs = ["TimeUtilTest.cpp"],
     deps = [
         "fbsource//third-party/glog:glog",
-        ":util",
+        ":time_util",
         "//folly/portability:gtest",
         "//folly/portability:unistd",
     ],
@@ -589,12 +589,9 @@ fb_dirsync_cpp_library(
 )
 
 fb_dirsync_cpp_library(
-    name = "util",
+    name = "time_util",
     srcs = ["TimeUtil.cpp"],
-    headers = [
-        "TimeUtil.h",
-        "Util.h",
-    ],
+    headers = ["TimeUtil.h"],
     use_raw_headers = True,
     deps = [
         "fbsource//third-party/glog:glog",
@@ -606,8 +603,17 @@ fb_dirsync_cpp_library(
         "//folly/system:thread_id",
     ],
     exported_deps = [
-        "//folly/portability:gtest",
         "//folly/portability:sys_types",
+    ],
+)
+
+fb_dirsync_cpp_library(
+    name = "util",
+    headers = ["Util.h"],
+    use_raw_headers = True,
+    exported_deps = [
+        ":time_util",
+        "//folly/portability:gtest",
         "//folly/test:test_utils",
     ],
 )
