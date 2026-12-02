@@ -25,7 +25,7 @@
 #include <folly/io/async/EventBaseLocal.h>
 #include <folly/io/async/HHWheelTimer.h>
 #include <folly/io/async/test/AsyncSignalHandlerTestLib.h>
-#include <folly/io/async/testing/EventBaseTestLib.h>
+#include <folly/io/async/test/EventBaseTestLib.h>
 #include <folly/portability/GTest.h>
 
 namespace folly {

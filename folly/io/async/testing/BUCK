@@ -121,30 +121,6 @@ fb_dirsync_cpp_library(
 )
 
 fb_dirsync_cpp_library(
-    name = "event_base_test_lib",
-    headers = [
-        "EventBaseTestLib.h",
-    ],
-    use_raw_headers = True,
-    exported_deps = [
-        ":socket_pair",
-        "//folly:math",
-        "//folly:memory",
-        "//folly:scope_guard",
-        "//folly/futures:core",
-        "//folly/io/async:async_base",
-        "//folly/io/async/test:util",
-        "//folly/portability:gmock",
-        "//folly/portability:stdlib",
-        "//folly/portability:unistd",
-        "//folly/synchronization:baton",
-        "//folly/synchronization:relaxed_atomic",
-        "//folly/system:thread_id",
-        "//folly/system:thread_name",
-    ],
-)
-
-fb_dirsync_cpp_library(
     name = "blocking_socket",
     headers = ["BlockingSocket.h"],
     use_raw_headers = True,
