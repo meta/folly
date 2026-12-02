@@ -1,33 +1,40 @@
 # Commit summaries
 
-Use the task context to understand the practical reason for the work, and the
-diff to understand its main approach. Write the introduction you would give a
-colleague before showing that diff. Assume normal technical background, not
-knowledge of this code or its discussion. Select details for understanding the
-change, not for teaching the reader to use the new code or carry out its rules.
+Give a colleague the introduction they need before opening the diff. Use the
+task context for the reason and the diff for the approach. Assume the reader's
+normal technical background.
 
-Before drafting or revising, compare passages describing the diff's changes with
-reading the relevant part of the diff directly. Omit or cut any such passage
-that does not materially reduce the reader's effort.
+## Choose what to explain
 
-Keep technical detail when it explains an important choice; leave routine
-mechanics in the diff. Choose paragraphs or lists to make the explanation clear,
-not to enumerate everything changed. A no-op or new capability may be the best
-entry point.
+Omit the Summary when the title gives the reader all the explanation they need.
+A sentence is enough when it carries the change and its reason. Add context when
+the reader would otherwise have to guess why the change is useful or correct.
 
-For a behavior-preserving refactor, make unchanged behavior clear and
-distinguish this commit's code reorganization from any later work mentioned. A
-simple rename or move may already convey that scope. Explain the reorganization
-the reviewer needs: what did the work before, what takes it over, and how the
-new arrangement helps the practical goal.
+When the reader needs background, start with the work the change affects.
+Explain the relationships they need to understand the problem or why the change
+works. For example, name work the change avoids. If the explanation depends on
+an existing step, name its effect on later work. If the order matters, say what
+could go wrong in the other order. Use the task context or surrounding code to
+establish those facts. In the Summary, show how the edit changes the work you
+described.
 
-Before finishing, simplify the language: use familiar words and short sentences
-when they make reading easier. Keep a longer term or compound when it is clearer
-than a paraphrase.
+When the Summary gives background before describing the change, mark the start
+of the change. Use a heading such as "After" or an opening cue such as "Now ..."
+or "To [purpose], ...".
 
-When reviewing, judge the draft as an introduction, not as a shortened
-specification. A different focus from your own draft is not a defect. Check
-whether its reason and main approach are true, clear and useful before asking
-for additions. Replace a rule recital or implementation tour with an
-explanation; improve an already useful message without making it cover every
-change.
+For a refactor, say what did the work before, what takes it over, and why the
+move helps. Make preserved behavior clear. If you mention a future change,
+distinguish it from the refactor. A simple rename or move may already show what
+changed.
+
+## Revise and review
+
+Read the draft as a colleague who has yet to open the diff. Point to the words
+that explain the reason and the result. If a reader loses the thread, check the
+whole explanation before choosing what to rewrite. Compare each description of a
+change with reading the corresponding diff. Keep it when it helps the reviewer
+understand the change or an important choice. Leave routine mechanics and usage
+instructions to the code and its docs.
+
+Accept any true, clear explanation that serves the reader. Ask for missing
+reasons or connections the reviewer needs to understand the change.
