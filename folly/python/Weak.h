@@ -23,6 +23,8 @@
 #if defined(__APPLE__) && (TARGET_OS_SIMULATOR || TARGET_OS_IPHONE)
 // Apple mobile OSes ship no Python interpreter; the header body below
 // requires it.
+// CPython's own name for its thread state, so callers' signatures still match.
+typedef struct _ts PyThreadState;
 namespace folly::python {
 // Without an interpreter there is nothing to link against, and nothing
 // that could be finalizing.
@@ -31,6 +33,9 @@ inline bool isLinked() {
 }
 inline bool isFinalizing() {
   return false;
+}
+inline PyThreadState* attachedThreadState() {
+  return nullptr;
 }
 } // namespace folly::python
 #else
@@ -157,6 +162,28 @@ inline bool isLinked() {
 // build time; only consult the finalization state when linked.
 inline bool isFinalizing() {
   return isLinked() && (Py_IsFinalizing() != 0);
+}
+
+// This thread's attached thread state, or nullptr if it has none. Callers
+// that touch a particular object compare its interpreter themselves.
+inline PyThreadState* attachedThreadState() {
+  if (!isLinked()) {
+    return nullptr;
+  }
+#if PY_VERSION_HEX >= 0x030d0000 // >= 3.13
+  return PyThreadState_GetUnchecked();
+#elif PY_VERSION_HEX >= 0x030c0000 // >= 3.12
+  return _PyThreadState_UncheckedGet();
+#else
+  // On 3.11 and older this lookup returns the thread state holding the GIL,
+  // whichever thread that is, and its owner may free it at any moment: compare
+  // addresses rather than read through it. A thread attached through a thread
+  // state other than its `PyGILState` one therefore gets nullptr too.
+  PyThreadState* const tstate = _PyThreadState_UncheckedGet();
+  return tstate != nullptr && tstate == PyGILState_GetThisThreadState()
+      ? tstate
+      : nullptr;
+#endif
 }
 
 } // namespace folly::python

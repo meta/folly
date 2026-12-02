@@ -15,6 +15,7 @@
  */
 
 #include <gtest/gtest.h>
+#include <folly/python/ScopedGILRelease.h>
 #include <folly/python/Weak.h>
 
 TEST(WeakPython, isLinked) {
@@ -31,4 +32,11 @@ TEST(WeakPython, isFinalizing) {
   // This should always be false, since we never finalize an interperter
   // And never SEGFAULT
   EXPECT_EQ(false, folly::python::isLinked() && Py_IsFinalizing());
+}
+
+TEST(WeakPython, noThreadStateWithoutInterpreter) {
+  // Linked or not, no interpreter runs here, so nothing is attached or
+  // released, and an unlinked Python's weak symbols are never called.
+  EXPECT_EQ(folly::python::attachedThreadState(), nullptr);
+  folly::python::ScopedGILRelease release;
 }

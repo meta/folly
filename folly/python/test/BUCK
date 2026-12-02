@@ -296,6 +296,56 @@ fb_dirsync_rule(
     ],
 )
 
+fb_dirsync_cpp_unittest(
+    name = "scoped_gil_release_test",
+    srcs = [
+        "ScopedGILReleaseTest.cpp",
+    ],
+    supports_static_listing = False,
+    target_compatible_with = ["fbcode//opensource/macros:broken-in-oss"],
+    xplat_impl = folly_xplat_cxx_test,
+    deps = [
+        "fbsource//third-party/python:python",
+        "fbsource//third-party/python:python-for-embedding",  # @manual
+        "//folly/portability:gtest",
+        "//folly/python:scoped_gil_release",
+    ],
+)
+
+fb_dirsync_cpp_unittest(
+    name = "scoped_gil_release_python312_test",
+    srcs = [
+        "ScopedGILReleaseTest.cpp",
+    ],
+    modifiers = ["ovr_config//third-party/python/constraints:3.12"],
+    supports_static_listing = False,
+    target_compatible_with = ["fbcode//opensource/macros:broken-in-oss"],
+    xplat_impl = folly_xplat_cxx_test,
+    deps = [
+        "fbsource//third-party/python:python",
+        "fbsource//third-party/python:python-for-embedding",  # @manual
+        "//folly/portability:gtest",
+        "//folly/python:scoped_gil_release",
+    ],
+)
+
+fb_dirsync_cpp_unittest(
+    name = "scoped_gil_release_free_threading_test",
+    srcs = [
+        "ScopedGILReleaseTest.cpp",
+    ],
+    modifiers = ["ovr_config//third-party/python/constraints:3.14.free-threading"],
+    supports_static_listing = False,
+    target_compatible_with = ["fbcode//opensource/macros:broken-in-oss"],
+    xplat_impl = folly_xplat_cxx_test,
+    deps = [
+        "fbsource//third-party/python:python",
+        "fbsource//third-party/python:python-for-embedding",  # @manual
+        "//folly/portability:gtest",
+        "//folly/python:scoped_gil_release",
+    ],
+)
+
 fb_dirsync_rule(
     name = "weak-test-linked",
     srcs = [
@@ -312,6 +362,7 @@ fb_dirsync_rule(
         "python": "3.12",
     },
     deps = [
+        "//folly/python:scoped_gil_release",  # @manual
         "//folly/python:weak",  # @manual
         # Pull in libpython so we are linked against it
         "fbsource//third-party/googletest:gtest",  # @manual
@@ -336,6 +387,7 @@ fb_dirsync_rule(
     },
     deps = [
         "fbsource//third-party/googletest:gtest",  # @manual
+        "//folly/python:scoped_gil_release",  # @manual
         "//folly/python:weak",  # @manual
     ],
 )
