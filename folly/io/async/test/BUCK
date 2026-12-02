@@ -613,6 +613,16 @@ fb_dirsync_cpp_unittest(
 )
 
 fb_dirsync_cpp_library(
+    name = "io_uring_test_fixture",
+    headers = ["IoUringTestFixture.h"],
+    use_raw_headers = True,
+    exported_deps = [
+        "//folly/io/async:io_uring_backend",
+        "//folly/portability:gtest",
+    ],
+)
+
+fb_dirsync_cpp_library(
     name = "io_uring_test_util",
     srcs = ["IoUringTestUtil.cpp"],
     headers = ["IoUringTestUtil.h"],
@@ -624,6 +634,7 @@ fb_dirsync_cpp_library(
         "//folly/io/async:io_uring_setup_retry",
     ],
     exported_deps = [
+        ":io_uring_test_fixture",
         "//folly/io:iobuf",
         "//folly/io/async:async_base",
         "//folly/io/async:async_transport",

@@ -23,6 +23,7 @@
 #include <folly/io/async/AsyncTransport.h>
 #include <folly/io/async/EventBase.h>
 #include <folly/io/async/IoUringBackend.h>
+#include <folly/io/async/test/IoUringTestFixture.h>
 #include <folly/portability/GTest.h>
 
 #if FOLLY_HAS_LIBURING
@@ -39,15 +40,6 @@ IoUringBackend::Options ioUringOptionsWithProvidedBuffers();
 // budget, so retry until they release their rings.
 std::unique_ptr<EventBase> makeIoUringEventBase(
     IoUringBackend::Options (*makeOptions)());
-
-class IoUringTest : public ::testing::Test {
- protected:
-  void SetUp() override {
-    if (!IoUringBackend::isAvailable()) {
-      GTEST_SKIP() << "IoUringBackend not available";
-    }
-  }
-};
 
 IoUringBackend::IoUringStats ioUringStats(EventBase& evb);
 
