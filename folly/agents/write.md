@@ -428,10 +428,10 @@ Verb choice carries rigor. Match what you actually did: "checked", "verified",
 X", "ran Y") leaves ambiguous whether you read the result. Vary the word — don't
 lean on "eyeballed" as a tic.
 
-Good — `CI` / `Docs-only` first for vanilla diffs, the rest for the non-obvious
+Good — `CI` / `Docs-only` for vanilla diffs, the rest for the non-obvious
 cases:
 
-- "CI" / "Docs-only."
+- "CI" / "Docs-only." -- only when the Test Plan would otherwise be empty.
 - "Skimmed materialized JSON — only the 6 expected handles changed."
 - "Added a unit test for the new branch; pre-existing tests still pass."
 - Before/after screenshots, repro, "A-B-A-B to rule out luck".
