@@ -17,6 +17,7 @@
 #include <folly/FBVector.h>
 
 #include <compare>
+#include <concepts>
 #include <cstdint>
 #include <limits>
 #include <list>
@@ -462,6 +463,109 @@ TEST(FBVector, pushBackOwnElementByMoveWhileGrowing) {
   EXPECT_EQ(nullptr, v[0].p);
   ASSERT_NE(nullptr, v.back().p);
   EXPECT_EQ(1, *v.back().p);
+}
+
+namespace {
+// Trivially copyable, with a nontrivial assignment from const references.
+struct TrivialCopyTemplateAssign {
+  int value = 0;
+  explicit TrivialCopyTemplateAssign(int v) : value(v) {}
+  TrivialCopyTemplateAssign(const TrivialCopyTemplateAssign&) = default;
+  TrivialCopyTemplateAssign& operator=(TrivialCopyTemplateAssign&) = default;
+  template <typename U>
+    requires std::same_as<U, TrivialCopyTemplateAssign>
+  TrivialCopyTemplateAssign& operator=(const U& other) {
+    value = other.value + 100;
+    return *this;
+  }
+};
+static_assert(std::is_trivially_copyable_v<TrivialCopyTemplateAssign>);
+static_assert(!std::is_trivially_copy_assignable_v<TrivialCopyTemplateAssign>);
+} // namespace
+
+namespace {
+// Trivially copyable, with a nontrivial assignment from rvalues.
+struct TrivialCopyTemplateMoveAssign {
+  int value = 0;
+  TrivialCopyTemplateMoveAssign() = default;
+  explicit TrivialCopyTemplateMoveAssign(int v) : value(v) {}
+  TrivialCopyTemplateMoveAssign(const TrivialCopyTemplateMoveAssign&) = default;
+  TrivialCopyTemplateMoveAssign& operator=(
+      const TrivialCopyTemplateMoveAssign&) = default;
+  template <typename U>
+    requires std::same_as<U, TrivialCopyTemplateMoveAssign>
+  TrivialCopyTemplateMoveAssign& operator=(U&& other) {
+    value = std::forward<U>(other).value + 100;
+    return *this;
+  }
+};
+static_assert(std::is_trivially_copyable_v<TrivialCopyTemplateMoveAssign>);
+static_assert(
+    !std::is_trivially_move_assignable_v<TrivialCopyTemplateMoveAssign>);
+} // namespace
+
+TEST(FBVector, assignMovedRangeCallsNontrivialAssignment) {
+  using T = TrivialCopyTemplateMoveAssign;
+  folly::fbvector<T> source{T(1), T(2)};
+  folly::fbvector<T> v{T(0), T(0), T(0)};
+  v.reserve(8);
+  v.assign(
+      std::make_move_iterator(source.begin()),
+      std::make_move_iterator(source.end()));
+  ASSERT_EQ(2, v.size());
+  EXPECT_EQ(101, v[0].value);
+  EXPECT_EQ(102, v[1].value);
+  v.resize(1);
+  v.assign(
+      std::make_move_iterator(source.begin()),
+      std::make_move_iterator(source.end()));
+  ASSERT_EQ(2, v.size());
+  EXPECT_EQ(101, v[0].value);
+  EXPECT_EQ(2, v[1].value);
+}
+
+TEST(FBVector, assignFromVolatileRange) {
+  // NOLINTNEXTLINE
+  volatile int source[3] = {1, 2, 3};
+  folly::fbvector<int> v{0, 0, 0, 0};
+  v.assign(source, source + 2);
+  EXPECT_EQ((folly::fbvector<int>{1, 2}), v);
+  v.assign(source, source + 3);
+  EXPECT_EQ((folly::fbvector<int>{1, 2, 3}), v);
+}
+
+TEST(FBVector, assignFromLaterElementsOfItself) {
+  folly::fbvector<int> v{1, 2, 3, 4, 5};
+  v.assign(v.begin() + 1, v.end());
+  EXPECT_EQ((folly::fbvector<int>{2, 3, 4, 5}), v);
+  v.assign(
+      std::make_move_iterator(v.begin() + 1), std::make_move_iterator(v.end()));
+  EXPECT_EQ((folly::fbvector<int>{3, 4, 5}), v);
+}
+
+TEST(FBVector, assignEmptyMovedRangeToEmptyVector) {
+  folly::fbvector<int> v;
+  folly::fbvector<int> source;
+  v.assign(
+      std::make_move_iterator(source.begin()),
+      std::make_move_iterator(source.end()));
+  EXPECT_TRUE(v.empty());
+}
+
+TEST(FBVector, copyAssignmentCallsNontrivialAssignment) {
+  using T = TrivialCopyTemplateAssign;
+  const folly::fbvector<T> one{T(1)};
+  const folly::fbvector<T> three{T(1), T(2), T(3)};
+  folly::fbvector<T> v{T(0), T(0)};
+  v.reserve(8);
+  v = one;
+  ASSERT_EQ(1, v.size());
+  EXPECT_EQ(101, v[0].value);
+  v = three;
+  ASSERT_EQ(3, v.size());
+  EXPECT_EQ(101, v[0].value);
+  EXPECT_EQ(2, v[1].value);
+  EXPECT_EQ(3, v[2].value);
 }
 
 #ifndef _MSC_VER

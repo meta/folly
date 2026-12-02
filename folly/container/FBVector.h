@@ -594,32 +594,35 @@ class fbvector {
   //  least n times. However, as a private function, that unsafety is managed
   //  wholly by fbvector itself.
 
+  // bytewise only where the assignment it stands in for is trivial, from a
+  // source that is not volatile
   template <typename It>
   static It S_copy_n(T* dest, It first, size_type n) {
-    auto e = dest + n;
-    for (; dest != e; ++dest, ++first) {
-      *dest = *first;
-    }
-    return first;
-  }
-
-  static const T* S_copy_n(T* dest, const T* first, size_type n) {
-    if constexpr (std::is_trivially_copyable<T>::value) {
-      std::memcpy((void*)dest, (void*)first, n * sizeof(T));
+    static constexpr bool kMovesFromPointer =
+        std::is_same_v<It, std::move_iterator<T*>>;
+    using Source = std::remove_reference_t<std::iter_reference_t<It>>;
+    static constexpr bool kBytewise =
+        (std::contiguous_iterator<It> || kMovesFromPointer) &&
+        std::is_same_v<std::iter_value_t<It>, T> &&
+        !std::is_volatile_v<Source> && std::is_trivially_copyable_v<T> &&
+        std::is_trivially_assignable_v<T&, std::iter_reference_t<It>>;
+    if constexpr (kBytewise) {
+      if (n != 0) {
+        // memmove: the source may be a later part of this vector
+        if constexpr (kMovesFromPointer) {
+          std::memmove(static_cast<void*>(dest), first.base(), n * sizeof(T));
+        } else {
+          std::memmove(
+              static_cast<void*>(dest), std::to_address(first), n * sizeof(T));
+        }
+      }
       return first + n;
     } else {
-      return S_copy_n<const T*>(dest, first, n);
-    }
-  }
-
-  static std::move_iterator<T*> S_copy_n(
-      T* dest, std::move_iterator<T*> mIt, size_type n) {
-    if constexpr (std::is_trivially_copyable<T>::value) {
-      T* first = mIt.base();
-      std::memcpy((void*)dest, (void*)first, n * sizeof(T));
-      return std::make_move_iterator(first + n);
-    } else {
-      return S_copy_n<std::move_iterator<T*>>(dest, mIt, n);
+      auto e = dest + n;
+      for (; dest != e; ++dest, ++first) {
+        *dest = *first;
+      }
+      return first;
     }
   }
 
@@ -877,8 +880,8 @@ class fbvector {
       impl_.reset(newSize);
       M_uninitialized_copy_e(first, last);
     } else if (newSize <= size()) {
-      auto newEnd = std::copy(first, last, impl_.b_);
-      M_destroy_range_e(newEnd);
+      S_copy_n(impl_.b_, first, newSize);
+      M_destroy_range_e(impl_.b_ + newSize);
     } else {
       auto mid = S_copy_n(impl_.b_, first, size());
       M_uninitialized_copy_e<decltype(last)>(mid, last);
