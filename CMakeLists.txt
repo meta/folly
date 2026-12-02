@@ -278,7 +278,6 @@ list(
   ${FOLLY_DIR}/io/async/testing/MockAsyncUDPSocket.h
   ${FOLLY_DIR}/io/async/testing/MockTimeoutManager.h
   ${FOLLY_DIR}/io/async/testing/ScopedBoundPort.h
-  ${FOLLY_DIR}/io/async/test/SocketPair.h
   ${FOLLY_DIR}/io/async/test/TFOUtil.h
   ${FOLLY_DIR}/io/async/test/TimeUtil.h
   ${FOLLY_DIR}/io/async/DelayedDestruction.h
