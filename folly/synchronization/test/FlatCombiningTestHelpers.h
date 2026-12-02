@@ -20,6 +20,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <latch>
 #include <thread>
 
 #include <folly/Benchmark.h>
@@ -59,7 +60,7 @@ uint64_t fc_test(
 
   folly::BenchmarkSuspender susp;
 
-  std::atomic<bool> start{false};
+  std::latch start{1};
   std::atomic<int> started{0};
   Example ex(lines, dedicated, numRecs);
   std::atomic<uint64_t> total{0};
@@ -81,9 +82,7 @@ uint64_t fc_test(
       started.fetch_add(1);
       Rec* myrec = (combining && tc) ? ex.allocRec() : nullptr;
       uint64_t sum = 0;
-      while (!start.load()) {
-        ;
-      }
+      start.wait();
 
       if (!combining) {
         // no combining
@@ -150,7 +149,7 @@ uint64_t fc_test(
 
   // begin time measurement
   susp.dismiss();
-  start.store(true);
+  start.count_down();
 
   for (auto& t : threads) {
     t.join();
