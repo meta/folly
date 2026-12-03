@@ -383,6 +383,25 @@ TEST_F(ElfTest, UnopenedFileDegradesGracefully) {
   EXPECT_EQ(nullptr, failed.getSymbolByName("main").first);
 }
 
+TEST_F(ElfTest, RejectedFileDegradesGracefully) {
+  folly::test::TemporaryFile tmpFile;
+  const std::string contents(128, 'X');
+  folly::writeFull(tmpFile.fd(), contents.data(), contents.size());
+
+  ElfFile rejected;
+  ASSERT_EQ(
+      ElfFile::kInvalidElfFile,
+      rejected.openNoThrow(tmpFile.path().c_str()).code);
+
+  // The file was mapped before it was rejected; no offset is in bounds now.
+  ElfShdr strtab{};
+  strtab.sh_type = SHT_STRTAB;
+  strtab.sh_offset = 1;
+  strtab.sh_size = 2;
+  EXPECT_TRUE(rejected.getSectionBody(strtab).empty());
+  EXPECT_EQ(nullptr, rejected.getString(strtab, 0));
+}
+
 TEST_F(ElfTest, ElfHasDotDotSegment) {
   using folly::symbolizer::detail::elfHasDotDotSegment;
   EXPECT_FALSE(elfHasDotDotSegment(""));

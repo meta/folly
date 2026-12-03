@@ -263,6 +263,8 @@ void ElfFile::reset() noexcept {
     detail::signal_safe_libc::munmap(file_, length_);
     file_ = static_cast<char*>(MAP_FAILED);
   }
+  length_ = 0;
+  baseAddress_ = 0;
 
   if (fd_ != -1) {
     detail::signal_safe_libc::close(fd_);
