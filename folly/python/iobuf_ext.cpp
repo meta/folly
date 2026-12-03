@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <cstdint>
 #include <cstring>
 
 #include <folly/python/Weak.h>
@@ -35,6 +36,15 @@ namespace {
 struct PyBufferData {
   folly::Executor* executor;
   PyObject* py_object;
+  // The interpreter the buffer was wrapped under, by ID rather than address:
+  // once an interpreter ends, a later one can be allocated where it was. A
+  // thread attached to a different one holds that interpreter's lock, not
+  // this object's. CPython never reuses an ID while its runtime is live, fork
+  // children included: IDs come from a counter that only increases, and a
+  // child keeps it while deleting every interpreter but the main one. Only
+  // `Py_Initialize()` after `Py_Finalize()` starts again from 0, and an object
+  // left over from a finalized runtime cannot be released safely by any path.
+  int64_t interpId{-1};
 };
 
 } // namespace
@@ -48,6 +58,12 @@ std::unique_ptr<folly::IOBuf> iobuf_from_memoryview(
   auto* pyUserData = new PyBufferData();
   pyUserData->executor = executor;
   pyUserData->py_object = py_object;
+  // -1 only if a caller ever wraps while unattached: no thread matches it, so
+  // the decref is never made inline.
+  PyThreadState* tstate = attachedThreadState();
+  pyUserData->interpId = tstate != nullptr
+      ? PyInterpreterState_GetID(PyThreadState_GetInterpreter(tstate))
+      : -1;
 
   return folly::IOBuf::takeOwnership(
       buf,
@@ -58,7 +74,11 @@ std::unique_ptr<folly::IOBuf> iobuf_from_memoryview(
         // First of all make sure python is not finalizing, in that case don't
         // bother taking care of memory the process is about to die anyway.
         if (!Py_IsFinalizing()) {
-          if (PyGILState_Check()) {
+          // Only a thread attached to the interpreter that owns the object may
+          // decref it inline. `PyGILState_Check()` cannot tell: CPython stops
+          // checking once any subinterpreter has been created and then reports
+          // true on every thread.
+          if (isAttachedToInterpreter(py_data->interpId)) {
             // if we have the GIL, we can just decref the object.
             Py_DECREF(pyObject);
           } else if (py_data->executor) {

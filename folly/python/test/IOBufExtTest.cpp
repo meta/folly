@@ -18,6 +18,7 @@
 
 #include <thread>
 
+#include <folly/Portability.h>
 #include <folly/executors/ManualExecutor.h>
 #include <folly/portability/GTest.h>
 #include <folly/python/iobuf_ext.h>
@@ -154,6 +155,41 @@ TEST_F(IOBufExtTest, testFreeCallbackShouldScheduleDecrefOnLiveExecutor) {
   Py_DECREF(pyBytes);
 }
 
+// A thread that owns a thread state but has released the interpreter lock must
+// not decref inline. This is the ordinary `with nogil` shape, and it is the
+// property the attached-state check exists for: a check that merely asks
+// whether this thread has ever had a thread state passes here while corrupting
+// the refcount.
+TEST_F(IOBufExtTest, testFreeCallbackShouldDeferDecrefWhenLockReleased) {
+  PyObject* pyBytes = PyBytes_FromStringAndSize("nogil", 5);
+  ASSERT_NE(pyBytes, nullptr);
+  auto initialRefcnt = Py_REFCNT(pyBytes);
+
+  auto executor = std::make_unique<folly::ManualExecutor>();
+  auto iobuf = iobuf_from_memoryview(
+      executor.get(),
+      pyBytes,
+      PyBytes_AS_STRING(pyBytes),
+      PyBytes_GET_SIZE(pyBytes));
+  ASSERT_NE(iobuf, nullptr);
+  EXPECT_EQ(Py_REFCNT(pyBytes), initialRefcnt + 1);
+
+  PyGILState_Release(gstate_);
+  PyThreadState* saved = PyEval_SaveThread();
+
+  // Same thread that created the buffer, but holding nothing.
+  iobuf.reset();
+
+  PyEval_RestoreThread(saved);
+  gstate_ = PyGILState_Ensure();
+
+  EXPECT_EQ(Py_REFCNT(pyBytes), initialRefcnt + 1);
+
+  executor->drain();
+  EXPECT_EQ(Py_REFCNT(pyBytes), initialRefcnt);
+  Py_DECREF(pyBytes);
+}
+
 // Free callback when Py_AddPendingCall fails (queue full) — forces the
 // PyGILState_Ensure + Py_DECREF last-resort fallback (lines 75-77).
 TEST_F(IOBufExtTest, testFreeCallbackShouldAcquireGILWhenPendingCallQueueFull) {
@@ -215,6 +251,211 @@ TEST_F(IOBufExtTest, testFreeCallbackShouldSkipDecrefDuringFinalization) {
   // Re-initialize Python for subsequent tests and TearDown.
   Py_Initialize();
   gstate_ = PyGILState_Ensure();
+}
+
+// A buffer wrapped by a thread with no thread state records no owner, which is
+// -1 and never 0, the main interpreter's ID. Released by a thread attached to
+// main, it must not be decref'd inline as if main owned it.
+TEST_F(IOBufExtTest, testUnownedBufferShouldNotBeTreatedAsMainOwned) {
+  PyObject* pyBytes = PyBytes_FromStringAndSize("noowner", 7);
+  ASSERT_NE(pyBytes, nullptr);
+  auto initialRefcnt = Py_REFCNT(pyBytes);
+  std::unique_ptr<folly::IOBuf> iobuf;
+  PyGILState_Release(gstate_);
+  PyThreadState* saved = PyEval_SaveThread();
+  // Nothing else runs Python meanwhile, so the wrap's incref cannot race.
+  std::thread([&]() {
+    iobuf =
+        iobuf_from_memoryview(nullptr, pyBytes, PyBytes_AS_STRING(pyBytes), 7);
+  }).join();
+  PyEval_RestoreThread(saved);
+  gstate_ = PyGILState_Ensure();
+  ASSERT_EQ(Py_REFCNT(pyBytes), initialRefcnt + 1);
+
+  iobuf.reset(); // attached to main
+  EXPECT_EQ(Py_REFCNT(pyBytes), initialRefcnt + 1)
+      << "decref'd inline as if main owned it";
+  Py_MakePendingCalls();
+  for (auto i = Py_REFCNT(pyBytes) - initialRefcnt; i > 0; --i) {
+    Py_DECREF(pyBytes);
+  }
+  Py_DECREF(pyBytes);
+}
+
+// Every case below this line creates a subinterpreter. The first one created
+// stops CPython checking PyGILState_Check() for the rest of the runtime, which
+// changes what the cases above observe when one process runs them all. Keep
+// them together at the end of the file, and add cases above this line unless
+// they create a subinterpreter too.
+
+// A thread attached only to an isolated subinterpreter holds that
+// interpreter's lock, not the one that owns the object, so being attached is
+// not on its own a licence to decref. Without the interpreter comparison this
+// loses the decrement.
+#if PY_VERSION_HEX >= 0x030c0000 // >= 3.12, own-GIL subinterpreters
+TEST_F(IOBufExtTest, testFreeCallbackShouldDeferDecrefFromOtherInterpreter) {
+  PyObject* pyBytes = PyBytes_FromStringAndSize("isolat", 6);
+  ASSERT_NE(pyBytes, nullptr);
+  auto initialRefcnt = Py_REFCNT(pyBytes);
+
+  auto executor = std::make_unique<folly::ManualExecutor>();
+  auto iobuf = iobuf_from_memoryview(
+      executor.get(),
+      pyBytes,
+      PyBytes_AS_STRING(pyBytes),
+      PyBytes_GET_SIZE(pyBytes));
+  ASSERT_NE(iobuf, nullptr);
+  EXPECT_EQ(Py_REFCNT(pyBytes), initialRefcnt + 1);
+
+  PyGILState_Release(gstate_);
+  PyThreadState* saved = PyEval_SaveThread();
+
+  std::thread([&iobuf]() {
+    PyInterpreterConfig config = _PyInterpreterConfig_INIT;
+    PyThreadState* sub = nullptr;
+    ASSERT_FALSE(
+        PyStatus_Exception(Py_NewInterpreterFromConfig(&sub, &config)));
+    ASSERT_NE(sub, nullptr);
+    // Attached, but to an interpreter that does not own the object.
+    iobuf.reset();
+    Py_EndInterpreter(sub);
+  }).join();
+
+  PyEval_RestoreThread(saved);
+  gstate_ = PyGILState_Ensure();
+
+  EXPECT_EQ(Py_REFCNT(pyBytes), initialRefcnt + 1);
+
+  executor->drain();
+  EXPECT_EQ(Py_REFCNT(pyBytes), initialRefcnt);
+  Py_DECREF(pyBytes);
+}
+#endif
+
+// After a subinterpreter, a thread whose PyGILState slot is bound but which
+// has released the lock (a `with nogil` block) must defer, not decref inline.
+// PyGILState_Check() reports true on this thread, so a check built on it --
+// as `ScopedGILRelease` once was -- decrefs without the lock.
+TEST_F(
+    IOBufExtTest,
+    testFreeCallbackShouldDeferDecrefWhenLockReleasedAfterSubinterpreter) {
+  PyThreadState* mainState = PyThreadState_Get();
+  PyThreadState* subState = Py_NewInterpreter();
+  ASSERT_NE(subState, nullptr) << "subinterpreters unavailable in this build";
+  Py_EndInterpreter(subState);
+  PyThreadState_Swap(mainState);
+
+  PyObject* pyBytes = PyBytes_FromStringAndSize("nogil2", 6);
+  ASSERT_NE(pyBytes, nullptr);
+  auto initialRefcnt = Py_REFCNT(pyBytes);
+  auto executor = std::make_unique<folly::ManualExecutor>();
+  auto iobuf = iobuf_from_memoryview(
+      executor.get(), pyBytes, PyBytes_AS_STRING(pyBytes), 6);
+  ASSERT_NE(iobuf, nullptr);
+
+  PyGILState_Release(gstate_);
+  PyThreadState* saved = PyEval_SaveThread();
+  iobuf.reset(); // this thread, slot bound, holding nothing
+  PyEval_RestoreThread(saved);
+  gstate_ = PyGILState_Ensure();
+
+  EXPECT_EQ(Py_REFCNT(pyBytes), initialRefcnt + 1)
+      << "decref'd inline without the lock";
+  executor->drain();
+  EXPECT_EQ(Py_REFCNT(pyBytes), initialRefcnt);
+  Py_DECREF(pyBytes);
+}
+
+// Free callback after a subinterpreter has existed, on a thread that never had
+// a thread state. CPython disables PyGILState_Check() process-wide the first
+// time one is created, so the old check reported that the destroying thread
+// held the interpreter lock and the decref happened inline, on a thread
+// holding nothing.
+TEST_F(IOBufExtTest, testFreeCallbackShouldDeferDecrefAfterSubinterpreter) {
+  PyThreadState* mainState = PyThreadState_Get();
+  PyThreadState* subState = Py_NewInterpreter();
+  ASSERT_NE(subState, nullptr) << "subinterpreters unavailable in this build";
+  Py_EndInterpreter(subState);
+  PyThreadState_Swap(mainState);
+
+  int checkOnForeignThread = -1;
+  std::thread([&checkOnForeignThread]() {
+    checkOnForeignThread = PyGILState_Check();
+  }).join();
+  ASSERT_EQ(checkOnForeignThread, 1)
+      << "premise of this test: PyGILState_Check() now lies on every thread";
+
+  PyObject* pyBytes = PyBytes_FromStringAndSize("subint", 6);
+  ASSERT_NE(pyBytes, nullptr);
+  auto initialRefcnt = Py_REFCNT(pyBytes);
+
+  auto executor = std::make_unique<folly::ManualExecutor>();
+  auto iobuf = iobuf_from_memoryview(
+      executor.get(),
+      pyBytes,
+      PyBytes_AS_STRING(pyBytes),
+      PyBytes_GET_SIZE(pyBytes));
+  ASSERT_NE(iobuf, nullptr);
+  EXPECT_EQ(Py_REFCNT(pyBytes), initialRefcnt + 1);
+
+  std::thread([&iobuf]() { iobuf.reset(); }).join();
+
+  EXPECT_EQ(Py_REFCNT(pyBytes), initialRefcnt + 1);
+
+  executor->drain();
+  EXPECT_EQ(Py_REFCNT(pyBytes), initialRefcnt);
+  Py_DECREF(pyBytes);
+}
+
+// An interpreter's address can be reused once it has ended, which is why the
+// owner is recorded by ID. A thread attached to a later interpreter at the same
+// address must not decref an object the ended one owned.
+TEST_F(IOBufExtTest, testFreeCallbackShouldNotMistakeAReusedInterpreter) {
+  if (folly::kIsSanitizeAddress) {
+    GTEST_SKIP() << "ASan's quarantine keeps the address from being reused";
+  }
+  constexpr Py_ssize_t kSize = 8192;
+  PyObject* pyBytes = PyBytes_FromStringAndSize(nullptr, kSize);
+  ASSERT_NE(pyBytes, nullptr);
+  auto initialRefcnt = Py_REFCNT(pyBytes);
+  PyThreadState* mainState = PyThreadState_Get();
+  bool reused = false;
+  // Few enough rounds that the releases made at other addresses, which go to
+  // pending calls, never fill the ring.
+  for (int round = 0; round < 16 && !reused; ++round) {
+    // Legacy subinterpreters share the main allocator, so an object wrapped
+    // under one stays readable after it ends.
+    PyThreadState* owner = Py_NewInterpreter();
+    ASSERT_NE(owner, nullptr) << "subinterpreters unavailable in this build";
+    PyInterpreterState* ownerAddress = owner->interp;
+    auto iobuf = iobuf_from_memoryview(
+        nullptr, pyBytes, PyBytes_AS_STRING(pyBytes), kSize);
+    Py_EndInterpreter(owner);
+    PyThreadState_Swap(mainState);
+
+    PyThreadState* later = Py_NewInterpreter();
+    ASSERT_NE(later, nullptr);
+    reused = later->interp == ownerAddress;
+    auto before = Py_REFCNT(pyBytes);
+    iobuf.reset(); // attached to the later interpreter
+    auto after = Py_REFCNT(pyBytes);
+    Py_EndInterpreter(later);
+    PyThreadState_Swap(mainState);
+    if (reused) {
+      EXPECT_EQ(after, before)
+          << "decref'd by a later interpreter at the ended one's address";
+    }
+  }
+  Py_MakePendingCalls();
+  for (auto i = Py_REFCNT(pyBytes) - initialRefcnt; i > 0; --i) {
+    Py_DECREF(pyBytes);
+  }
+  Py_DECREF(pyBytes);
+  if (!reused) {
+    // Optimized builds reuse the address on the second round; others may map
+    // every interpreter afresh.
+    GTEST_SKIP() << "no later interpreter reused an ended one's address";
+  }
 }
 
 } // namespace

@@ -195,6 +195,7 @@ fb_dirsync_cpp_unittest(
     deps = [
         "fbsource//third-party/python:python",
         "fbsource//third-party/python:python-for-embedding",  # @manual
+        "//folly:portability",
         "//folly/executors:manual_executor",
         "//folly/portability:gtest",
         "//folly/python:iobuf_ext",
