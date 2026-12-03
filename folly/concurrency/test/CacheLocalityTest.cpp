@@ -24,6 +24,7 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <folly/portability/GTest.h>
+#include <folly/portability/Sched.h>
 #include <folly/portability/SysResource.h>
 #include <folly/portability/Unistd.h>
 #include <folly/system/ThreadId.h>
@@ -1105,6 +1106,17 @@ TEST(Getcpu, VdsoGetcpu) {
   EXPECT_TRUE(cpu < CPU_SETSIZE);
 }
 #endif
+
+TEST(Getcpu, RseqGetcpu) {
+  Getcpu::Func func = Getcpu::resolveRseqFunc();
+  SKIP_IF(func == nullptr);
+
+  unsigned cpu = 0;
+  unsigned node = 0xdeadbeef;
+  EXPECT_EQ(0, func(&cpu, &node, nullptr));
+  EXPECT_LT(cpu, detail::AccessSpreaderBase::kMaxCpus);
+  EXPECT_EQ(0xdeadbeef, node);
+}
 
 TEST(ThreadId, SimpleTls) {
   EXPECT_EQ(folly::get_unique_thread_id(), SequentialThreadId::get());

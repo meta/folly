@@ -41,6 +41,7 @@ folly_add_library(
     folly_portability_fcntl
     folly_portability_unistd
     folly_scope_guard
+    folly_system_os_linux_glibc_rseq
     folly_system_thread_id
   EXPORTED_DEPS
     folly_lang_align

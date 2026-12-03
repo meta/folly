@@ -109,6 +109,7 @@ fb_dirsync_cpp_library(
         "//folly/portability:fcntl",
         "//folly/portability:unistd",
         "//folly/system:thread_id",
+        "//folly/system/os/linux/glibc:rseq",
     ],
     exported_deps = [
         "//folly:likely",

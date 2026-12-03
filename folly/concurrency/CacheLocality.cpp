@@ -14,10 +14,13 @@
  * limitations under the License.
  */
 
+#if !defined(_MSC_VER) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1 // for RTLD_NOLOAD
+#endif
+
 #include <folly/concurrency/CacheLocality.h>
 
 #ifndef _MSC_VER
-#define _GNU_SOURCE 1 // for RTLD_NOLOAD
 #include <dlfcn.h>
 #endif
 #include <string.h>
@@ -41,6 +44,7 @@
 #include <folly/portability/Fcntl.h>
 #include <folly/portability/Unistd.h>
 #include <folly/system/ThreadId.h>
+#include <folly/system/os/linux/glibc/rseq.h>
 
 namespace folly {
 
@@ -433,6 +437,18 @@ Getcpu::Func Getcpu::resolveVdsoFunc() {
 #endif
 }
 
+static int rseqGetcpu(unsigned* cpu, unsigned* /* node */, void* /* unused */) {
+  *cpu = static_cast<unsigned>(folly::linux_glibc_rseq_getcpu());
+  return 0;
+}
+
+Getcpu::Func Getcpu::resolveRseqFunc() {
+  if (!folly::linux_glibc_rseq_available()) {
+    return nullptr;
+  }
+  return &rseqGetcpu;
+}
+
 /////////////// SequentialThreadId
 uint64_t SequentialThreadId::get() {
   return get_unique_thread_id();
@@ -509,7 +525,10 @@ bool AccessSpreaderBase::initialize(
 
 LLCAccessSpreader::LLCAccessSpreader(PrivateTag) {
 #ifdef __linux__
-  auto getcpu = Getcpu::resolveVdsoFunc();
+  auto getcpu = Getcpu::resolveRseqFunc();
+  if (getcpu == nullptr) {
+    getcpu = Getcpu::resolveVdsoFunc();
+  }
   getcpu_ = getcpu ? getcpu : &FallbackGetcpuType::getcpu;
 
   // /proc/cpuinfo does not have accurate LLC info, we need to force a read
