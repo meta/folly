@@ -382,5 +382,107 @@ constexpr std::chrono::time_point<ToClock, ToDuration> saturating_deadline_cast(
   }
 }
 
+enum class wait_deadline_status { expired, finite, at_or_above_cutoff };
+
+/// wait_deadline_result
+///
+/// The normalized deadline is valid only when the status is finite.
+template <typename Deadline>
+struct wait_deadline_result {
+  wait_deadline_status status;
+  Deadline deadline{};
+};
+
+namespace detail {
+
+// A finite count is a sign, a binary significand, and a power of two.
+struct wait_operand {
+  enum class kind { finite, infinity, invalid };
+
+  wait_term term{{}, 1, 1};
+  uint64_t high{0};
+  int exponent{0};
+  kind type{kind::finite};
+};
+
+wait_operand to_wait_operand(long double, uint64_t num, uint64_t den) noexcept;
+
+wait_deadline_result<wait_count> normalize_wait_ticks(
+    const wait_operand& value,
+    const wait_operand& reference,
+    const wait_term& start,
+    wait_count cutoff);
+
+template <typename Duration>
+wait_operand to_wait_operand(Duration d) {
+  if constexpr (integral_wait_duration<Duration>) {
+    return {.term = to_wait_term(d)};
+  } else {
+    return to_wait_operand(
+        static_cast<long double>(d.count()),
+        Duration::period::num,
+        Duration::period::den);
+  }
+}
+
+template <typename Clock>
+wait_deadline_result<std::chrono::time_point<Clock>> normalize_wait_deadline(
+    const wait_operand& value,
+    const wait_operand& reference,
+    std::chrono::time_point<Clock> start,
+    std::chrono::time_point<Clock> cutoff) {
+  using Duration = typename Clock::duration;
+  const auto result = normalize_wait_ticks(
+      value,
+      reference,
+      to_wait_term(start.time_since_epoch()),
+      to_wait_count(cutoff.time_since_epoch().count()));
+  return {
+      result.status,
+      std::chrono::time_point<Clock>{
+          Duration{from_wait_count<typename Duration::rep>(result.deadline)}},
+  };
+}
+
+} // namespace detail
+
+/// normalize_wait_for
+///
+/// Classifies a timeout against zero and the caller's cutoff before rounding
+/// the deadline up. NaN is expired; positive infinity is above the cutoff.
+template <typename Clock, typename Rep, typename Period>
+  requires detail::integral_wait_duration<typename Clock::duration>
+wait_deadline_result<std::chrono::time_point<Clock>> normalize_wait_for(
+    std::chrono::duration<Rep, Period> timeout,
+    std::chrono::time_point<Clock> cutoff) {
+  const auto start = Clock::now();
+  return detail::normalize_wait_deadline(
+      detail::to_wait_operand(timeout), {}, start, cutoff);
+}
+
+/// normalize_wait_until
+///
+/// Normalizes a deadline using one sample per clock, target first. Classifies
+/// against the source sample and target cutoff before rounding up.
+template <typename Clock, typename FromClock, typename Duration>
+  requires detail::integral_wait_duration<typename Clock::duration>
+wait_deadline_result<std::chrono::time_point<Clock>> normalize_wait_until(
+    std::chrono::time_point<FromClock, Duration> deadline,
+    std::chrono::time_point<Clock> cutoff) {
+  const auto start = Clock::now();
+  const auto source = [&] {
+    if constexpr (std::same_as<Clock, FromClock>) {
+      return start;
+    } else {
+      return FromClock::now();
+    }
+  }();
+  return detail::normalize_wait_deadline(
+      detail::to_wait_operand(deadline.time_since_epoch()),
+      detail::to_wait_operand(source.time_since_epoch()),
+      start,
+      cutoff);
+}
+
 } // namespace chrono
 } // namespace folly

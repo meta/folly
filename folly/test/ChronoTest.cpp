@@ -279,3 +279,82 @@ TEST_F(ChronoTest, saturating_deadline_cast_samples_target_first) {
   EXPECT_EQ(12, SamplingOrder::order);
   EXPECT_EQ(time_point<Target>{Tick{103}}, projected);
 }
+
+TEST_F(ChronoTest, normalize_wait_for_classifies_before_rounding) {
+  using Clock = FixedClock<100>;
+  using Status = wait_deadline_status;
+  using FloatTick = duration<double, std::nano>;
+  const Clock::time_point cutoff{Tick{110}};
+
+  const auto below = normalize_wait_for(FloatTick{9.5}, cutoff);
+  EXPECT_EQ(Status::finite, below.status);
+  EXPECT_EQ(cutoff, below.deadline);
+  EXPECT_EQ(
+      Status::at_or_above_cutoff, normalize_wait_for(Tick{10}, cutoff).status);
+  EXPECT_EQ(
+      Status::expired, normalize_wait_for(FloatTick{-0.5}, cutoff).status);
+  EXPECT_EQ(Status::expired, normalize_wait_for(Tick::zero(), cutoff).status);
+}
+
+TEST_F(ChronoTest, normalize_wait_for_handles_the_full_target_range) {
+  using Clock = FixedClock<Tick::min().count()>;
+  using Status = wait_deadline_status;
+  const auto cutoff = Clock::time_point::max();
+
+  const auto before =
+      normalize_wait_for(UnsignedTick::max() - UnsignedTick{1}, cutoff);
+  EXPECT_EQ(Status::finite, before.status);
+  EXPECT_EQ(Clock::time_point{Tick::max() - Tick{1}}, before.deadline);
+  EXPECT_EQ(
+      Status::at_or_above_cutoff,
+      normalize_wait_for(UnsignedTick::max(), cutoff).status);
+}
+
+TEST_F(ChronoTest, normalize_wait_for_handles_nonfinite_counts) {
+  using Clock = FixedClock<100>;
+  using Status = wait_deadline_status;
+  using Seconds = duration<double>;
+  using Limits = std::numeric_limits<double>;
+  const auto cutoff = Clock::time_point::max();
+
+  EXPECT_EQ(
+      Status::expired,
+      normalize_wait_for(Seconds{Limits::quiet_NaN()}, cutoff).status);
+  EXPECT_EQ(
+      Status::expired,
+      normalize_wait_for(Seconds{-Limits::infinity()}, cutoff).status);
+  EXPECT_EQ(
+      Status::at_or_above_cutoff,
+      normalize_wait_for(Seconds{Limits::infinity()}, cutoff).status);
+  EXPECT_EQ(
+      Status::at_or_above_cutoff,
+      normalize_wait_for(duration<long double>::max(), cutoff).status);
+}
+
+TEST_F(ChronoTest, normalize_wait_until_preserves_a_subnormal_at_the_cutoff) {
+  using Source = FixedClock<-1>;
+  using Target = FixedClock<100>;
+  using Status = wait_deadline_status;
+  using Atto = duration<long double, std::atto>;
+  using Deadline = time_point<Source, Atto>;
+  const Target::time_point cutoff{Tick{101}};
+  const auto tiny = std::numeric_limits<long double>::denorm_min();
+
+  const auto below = normalize_wait_until(Deadline{Atto{-tiny}}, cutoff);
+  EXPECT_EQ(Status::finite, below.status);
+  EXPECT_EQ(cutoff, below.deadline);
+  EXPECT_EQ(
+      Status::at_or_above_cutoff,
+      normalize_wait_until(Deadline{Atto{tiny}}, cutoff).status);
+}
+
+TEST_F(ChronoTest, normalize_wait_until_samples_target_first_once) {
+  using Source = SamplingOrder::Source;
+  using Target = SamplingOrder::Target;
+  SamplingOrder::order = 0;
+  const auto result = normalize_wait_until(
+      time_point<Source>{Tick{203}}, time_point<Target>{Tick{110}});
+  EXPECT_EQ(12, SamplingOrder::order);
+  EXPECT_EQ(wait_deadline_status::finite, result.status);
+  EXPECT_EQ(time_point<Target>{Tick{103}}, result.deadline);
+}
