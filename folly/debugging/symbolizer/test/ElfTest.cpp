@@ -289,11 +289,15 @@ TEST_F(ElfTest, ExtendedSectionIndexResolvesThroughSymndx) {
   ASSERT_NE(nullptr, sym.first);
   ASSERT_NE(nullptr, sym.second);
   EXPECT_EQ(SHN_XINDEX, sym.second->st_shndx);
-  const auto* value = elfFile.getSymbolValue<uint64_t>(sym.first, sym.second);
+  // The value sits at a 4-byte boundary, so read it as bytes.
+  using ValueBytes = std::array<uint8_t, sizeof(uint64_t)>;
+  const auto* value = elfFile.getSymbolValue<ValueBytes>(sym.first, sym.second);
   ASSERT_NE(nullptr, value);
-  EXPECT_EQ(0x1122334455667788ULL, *value);
+  uint64_t actual;
+  std::memcpy(&actual, value->data(), sizeof(actual));
+  EXPECT_EQ(0x1122334455667788ULL, actual);
   // Without the table hint the extended index still misses.
-  EXPECT_EQ(nullptr, elfFile.getSymbolValue<uint64_t>(sym.second));
+  EXPECT_EQ(nullptr, elfFile.getSymbolValue<ValueBytes>(sym.second));
 }
 
 TEST_F(ElfTest, ExtendedSectionIndexRejectsMismatchedSymndx) {
