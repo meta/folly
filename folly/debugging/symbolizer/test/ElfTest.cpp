@@ -16,7 +16,9 @@
 
 #include <array>
 #include <cstring>
+#include <limits>
 #include <new>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -182,6 +184,8 @@ struct XindexElfOptions {
   size_t symndxSize = 2 * sizeof(uint32_t);
   // Real section index recorded for the test symbol.
   uint32_t symndxEntry = 3;
+  // Section count to record in section 0 instead of e_shnum.
+  std::optional<uint64_t> extendedSectionCount;
 };
 
 // Minimal relocatable-style ELF whose single object symbol uses an extended
@@ -200,7 +204,7 @@ std::vector<uint8_t> xindexElf(const XindexElfOptions& options = {}) {
   header.e_phentsize = sizeof(ElfPhdr);
   header.e_shoff = sizeof(ElfEhdr) + sizeof(ElfPhdr);
   header.e_shentsize = sizeof(ElfShdr);
-  header.e_shnum = kSectionCount;
+  header.e_shnum = options.extendedSectionCount ? 0 : kSectionCount;
   header.e_shstrndx = SHN_UNDEF;
 
   std::vector<uint8_t> bytes;
@@ -238,6 +242,7 @@ std::vector<uint8_t> xindexElf(const XindexElfOptions& options = {}) {
   appendBytes(strings, sizeof(strings));
 
   ElfShdr shdrs[kSectionCount]{};
+  shdrs[0].sh_size = options.extendedSectionCount.value_or(0);
   shdrs[kSymtab].sh_type = SHT_SYMTAB;
   shdrs[kSymtab].sh_offset = symtabOffset;
   shdrs[kSymtab].sh_size = sizeof(syms);
@@ -328,6 +333,29 @@ TEST_F(ElfTest, ExtendedSectionIndexRejectsOutOfRangeIndex) {
   ASSERT_NE(nullptr, sym.first);
   ASSERT_NE(nullptr, sym.second);
   EXPECT_EQ(nullptr, elfFile.getSymbolValue<uint64_t>(sym.first, sym.second));
+}
+
+TEST_F(ElfTest, ExtendedSectionIndexRejectsDetachedSymtab) {
+  folly::test::TemporaryFile tmpFile;
+  // The section count is file-controlled and need not fit in the file.
+  const auto bytes =
+      xindexElf({.extendedSectionCount = std::numeric_limits<uint64_t>::max()});
+  folly::writeFull(tmpFile.fd(), bytes.data(), bytes.size());
+  ElfFile elfFile;
+  ASSERT_EQ(ElfFile::kSuccess, elfFile.openNoThrow(tmpFile.path().c_str()));
+
+  const ElfShdr* symtab = elfFile.getSectionByIndex(1);
+  ASSERT_NE(nullptr, symtab);
+  ASSERT_EQ(SHT_SYMTAB, symtab->sh_type);
+  const auto body = elfFile.getSectionBody(*symtab);
+  ASSERT_EQ(2 * sizeof(ElfSym), body.size());
+  const auto* symbol =
+      reinterpret_cast<const ElfSym*>(body.data() + sizeof(ElfSym));
+  ASSERT_EQ(SHN_XINDEX, symbol->st_shndx);
+
+  // A copy of the header is not one of the file's section headers.
+  const ElfShdr detached = *symtab;
+  EXPECT_EQ(nullptr, elfFile.getSymbolValue<uint64_t>(&detached, symbol));
 }
 
 TEST_F(ElfTest, UnopenedFileDegradesGracefully) {

@@ -611,19 +611,20 @@ const ElfShdr* ElfFile::getSymbolSection(
   if (symtab.sh_entsize != sizeof(ElfSym)) {
     return nullptr;
   }
-  // Find @symtab's index by identity: section headers form one validated
-  // array, so address comparison is exact.
-  const size_t numSections = getNumSections();
-  size_t symtabIndex = 0;
-  bool foundSymtab = false;
-  for (size_t i = 0; i < numSections; ++i) {
-    if (getSectionByIndex(i) == &symtab) {
-      symtabIndex = i;
-      foundSymtab = true;
-      break;
-    }
+  // Find @symtab's index from its position in the section header table,
+  // rejecting a header that is not one of this file's.
+  const ElfShdr* sections = getSectionByIndex(0);
+  if (sections == nullptr) {
+    return nullptr;
   }
-  if (!foundSymtab) {
+  const uintptr_t sectionsAddr = reinterpret_cast<uintptr_t>(sections);
+  const uintptr_t symtabAddr = reinterpret_cast<uintptr_t>(&symtab);
+  if (symtabAddr < sectionsAddr ||
+      (symtabAddr - sectionsAddr) % sizeof(ElfShdr) != 0) {
+    return nullptr;
+  }
+  const size_t symtabIndex = (symtabAddr - sectionsAddr) / sizeof(ElfShdr);
+  if (getSectionByIndex(symtabIndex) != &symtab) {
     return nullptr;
   }
   // The index table links back to its symbol table and holds one 32-bit
