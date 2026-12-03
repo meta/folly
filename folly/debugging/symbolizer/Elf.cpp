@@ -169,8 +169,14 @@ ElfFile::OpenResult ElfFile::openAndFollow(
    *     - X/dirname(name)/ - where X is set in gdb's `debug-file-directory`.
    */
   auto dirend = detail::signal_safe_libc::strrchr(name, '/');
-  // include ending '/' if any.
+  // include ending '/' if any; a bare name lives in "./", so that the joined
+  // path below stays under the directory even for an absolute debug name.
+  const char* dir = name;
   auto dirlen = dirend != nullptr ? dirend + 1 - name : 0;
+  if (dirlen == 0) {
+    dir = "./";
+    dirlen = 2;
+  }
 
   auto debuginfo = getSectionByName(".gnu_debuglink");
   if (!debuginfo) {
@@ -201,7 +207,7 @@ ElfFile::OpenResult ElfFile::openAndFollow(
   }
 
   char linkname[PATH_MAX];
-  detail::signal_safe_libc::memcpy(linkname, name, dirlen);
+  detail::signal_safe_libc::memcpy(linkname, dir, dirlen);
   detail::signal_safe_libc::memcpy(
       linkname + dirlen, debugFileName.data(), debugFileLen + 1);
   reset();

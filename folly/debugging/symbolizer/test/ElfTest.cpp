@@ -39,6 +39,7 @@
 #include <folly/FileUtil.h>
 #include <folly/String.h>
 #include <folly/Subprocess.h>
+#include <folly/Utility.h>
 #include <folly/debugging/symbolizer/detail/Debug.h>
 #include <folly/portability/GTest.h>
 #include <folly/testing/TestUtil.h>
@@ -100,6 +101,37 @@ ElfEhdr readHeader(const std::vector<uint8_t>& bytes) {
   ElfEhdr header{};
   std::memcpy(&header, bytes.data(), sizeof(header));
   return header;
+}
+
+// Relocatable ELF whose .gnu_debuglink section names @debugName.
+std::vector<uint8_t> debugLinkElf(std::string_view debugName) {
+  constexpr size_t kShstrtab = 1;
+  constexpr size_t kDebugLink = 2;
+  constexpr size_t kSectionCount = 3;
+  constexpr std::string_view kNames{"\0.shstrtab\0.gnu_debuglink\0", 26};
+  auto bytes = relocatableElf(kSectionCount);
+  auto header = readHeader(bytes);
+  header.e_shstrndx = kShstrtab;
+  overwriteHeader(bytes, header);
+
+  ElfShdr shdrs[kSectionCount]{};
+  shdrs[kShstrtab].sh_type = SHT_STRTAB;
+  shdrs[kShstrtab].sh_name = folly::to_narrow(kNames.find(".shstrtab"));
+  shdrs[kShstrtab].sh_offset = bytes.size();
+  shdrs[kShstrtab].sh_size = kNames.size();
+  bytes.insert(bytes.end(), kNames.begin(), kNames.end());
+
+  // The name, NUL-padded to a multiple of 4 bytes, then a 4-byte CRC.
+  std::string link(debugName);
+  link.resize(((debugName.size() + 4) & ~size_t{3}) + 4, '\0');
+  shdrs[kDebugLink].sh_type = SHT_PROGBITS;
+  shdrs[kDebugLink].sh_name = folly::to_narrow(kNames.find(".gnu_debuglink"));
+  shdrs[kDebugLink].sh_offset = bytes.size();
+  shdrs[kDebugLink].sh_size = link.size();
+  bytes.insert(bytes.end(), link.begin(), link.end());
+
+  std::memcpy(bytes.data() + sizeof(ElfEhdr), shdrs, sizeof(shdrs));
+  return bytes;
 }
 
 TEST_F(ElfTest, IntegerValue) {
@@ -417,6 +449,29 @@ TEST_F(ElfTest, ElfHasDotDotSegment) {
   EXPECT_TRUE(elfHasDotDotSegment("a/../b"));
   EXPECT_TRUE(elfHasDotDotSegment("a/.."));
   EXPECT_TRUE(elfHasDotDotSegment("/.."));
+}
+
+TEST_F(ElfTest, OpenAndFollowFindsDebugFileBesideBareName) {
+  folly::test::ChangeToTempDir cwd;
+  ASSERT_TRUE(folly::writeFile(debugLinkElf("main.debug"), "main.elf"));
+  ASSERT_TRUE(folly::writeFile(relocatableElf(), "main.debug"));
+
+  ElfFile elfFile;
+  ASSERT_EQ(ElfFile::kSuccess, elfFile.openAndFollow("main.elf"));
+  EXPECT_THAT(elfFile.filepath(), testing::EndsWith("main.debug"));
+}
+
+TEST_F(ElfTest, OpenAndFollowKeepsAbsoluteDebugLinkUnderBareNameDirectory) {
+  folly::test::ChangeToTempDir cwd;
+  folly::test::TemporaryDirectory outside;
+  const auto target = (outside.path() / "target.debug").string();
+  ASSERT_TRUE(folly::writeFile(relocatableElf(), target.c_str()));
+  ASSERT_TRUE(folly::writeFile(debugLinkElf(target), "main.elf"));
+
+  // The link resolves under the current directory, where it does not exist.
+  ElfFile elfFile;
+  ASSERT_EQ(ElfFile::kSuccess, elfFile.openAndFollow("main.elf"));
+  EXPECT_STREQ("main.elf", elfFile.filepath());
 }
 
 TEST_F(ElfTest, OpenFifoFailsWithoutBlocking) {

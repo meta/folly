@@ -230,6 +230,7 @@ fb_dirsync_cpp_unittest(
         "//folly:file_util",
         "//folly:string",
         "//folly:subprocess",
+        "//folly:utility",
         "//folly/debugging/symbolizer:elf",
         "//folly/debugging/symbolizer/detail:debug",
         "//folly/portability:gtest",
