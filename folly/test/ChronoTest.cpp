@@ -16,6 +16,9 @@
 
 #include <folly/Chrono.h>
 
+#include <cstdint>
+#include <limits>
+
 #include <folly/portability/GTest.h>
 
 using namespace std::chrono;
@@ -95,4 +98,184 @@ TEST_F(ChronoTest, to_fine_time_point_system) {
   auto const fine = to_fine_time_point(tp);
   static_assert(std::is_same_v<decltype(fine), system_clock::time_point const>);
   EXPECT_EQ(tp.time_since_epoch(), fine.time_since_epoch());
+}
+
+namespace {
+
+using Tick = duration<int64_t, std::nano>;
+using UnsignedTick = duration<uint64_t, std::nano>;
+constexpr auto floor_ticks = wait_rounding::floor;
+constexpr auto ceil_ticks = wait_rounding::ceil;
+
+template <int64_t Count, typename Duration = Tick>
+struct FixedClock {
+  using duration = Duration;
+  using time_point = std::chrono::time_point<FixedClock>;
+  static constexpr time_point now() { return time_point{Duration{Count}}; }
+};
+
+struct SameDomainWithoutNow {
+  using duration = steady_clock::duration;
+  using folly_spec = steady_clock_spec;
+};
+
+static_assert(
+    saturating_deadline_cast<coarse_steady_clock>(
+        time_point<SameDomainWithoutNow>{steady_clock::duration{7}},
+        ceil_ticks) ==
+    coarse_steady_clock::time_point{coarse_steady_clock::duration{7}});
+
+struct SamplingOrder {
+  static inline int order = 0;
+  using duration = Tick;
+
+  struct Target {
+    using duration = Tick;
+    static auto now() {
+      order = 10 * order + 1;
+      return time_point<Target>{Tick{100}};
+    }
+  };
+
+  struct Source {
+    using duration = Tick;
+    static auto now() {
+      order = 10 * order + 2;
+      return time_point<Source>{Tick{200}};
+    }
+  };
+};
+
+} // namespace
+
+TEST_F(ChronoTest, saturating_duration_cast_rounds_in_both_directions) {
+  EXPECT_EQ(1ms, saturating_duration_cast<milliseconds>(1us, ceil_ticks));
+  EXPECT_EQ(0ms, saturating_duration_cast<milliseconds>(1us, floor_ticks));
+  EXPECT_EQ(0ms, saturating_duration_cast<milliseconds>(-1us, ceil_ticks));
+  EXPECT_EQ(-1ms, saturating_duration_cast<milliseconds>(-1us, floor_ticks));
+  EXPECT_EQ(-1ms, saturating_duration_cast<milliseconds>(-1000us, floor_ticks));
+}
+
+TEST_F(ChronoTest, saturating_duration_cast_rounds_relative_to_zero) {
+  constexpr auto toward = wait_rounding::toward_zero;
+  constexpr auto away = wait_rounding::away_from_zero;
+  EXPECT_EQ(1ms, saturating_duration_cast<milliseconds>(1200us, toward));
+  EXPECT_EQ(-1ms, saturating_duration_cast<milliseconds>(-1200us, toward));
+  EXPECT_EQ(2ms, saturating_duration_cast<milliseconds>(1200us, away));
+  EXPECT_EQ(-2ms, saturating_duration_cast<milliseconds>(-1200us, away));
+  EXPECT_EQ(0ms, saturating_duration_cast<milliseconds>(0us, away));
+  EXPECT_EQ(-1ms, saturating_duration_cast<milliseconds>(-1000us, away));
+}
+
+TEST_F(ChronoTest, saturating_duration_cast_handles_integral_limits) {
+  using Hours = duration<int64_t, std::ratio<3600>>;
+  static_assert(
+      saturating_duration_cast<Tick>(UnsignedTick::max(), ceil_ticks) ==
+      Tick::max());
+  EXPECT_EQ(
+      Tick::max(), saturating_duration_cast<Tick>(Hours::max(), ceil_ticks));
+  EXPECT_EQ(
+      Tick::min(), saturating_duration_cast<Tick>(Hours::min(), ceil_ticks));
+  EXPECT_EQ(
+      UnsignedTick::zero(),
+      saturating_duration_cast<UnsignedTick>(Tick::min(), floor_ticks));
+  EXPECT_EQ(
+      UnsignedTick::max() - UnsignedTick{1},
+      saturating_duration_cast<UnsignedTick>(
+          UnsignedTick::max() - UnsignedTick{1}, ceil_ticks));
+}
+
+TEST_F(ChronoTest, saturating_duration_cast_avoids_ratio_overflow) {
+  constexpr auto max = std::numeric_limits<int64_t>::max();
+  using From = duration<int64_t, std::ratio<max - 1, max>>;
+  using To = duration<int64_t, std::ratio<max - 2, max - 1>>;
+  // The ratio is 1 + 1 / (max * (max - 2)).
+  EXPECT_EQ(To{2}, saturating_duration_cast<To>(From{1}, ceil_ticks));
+  EXPECT_EQ(To{1}, saturating_duration_cast<To>(From{1}, floor_ticks));
+  EXPECT_EQ(To{-2}, saturating_duration_cast<To>(From{-1}, floor_ticks));
+}
+
+TEST_F(ChronoTest, saturating_deadline_after_clamps_only_the_final_sum) {
+  using Clock = FixedClock<0>;
+  const auto max = static_cast<uint64_t>(Tick::max().count());
+  EXPECT_EQ(
+      Clock::time_point{Tick::max() - Tick{5}},
+      saturating_deadline_after<Tick>(
+          Clock::time_point{Tick{-10}}, UnsignedTick{max + 5}, ceil_ticks));
+  EXPECT_EQ(
+      Clock::time_point::max(),
+      saturating_deadline_after<Tick>(
+          Clock::time_point{Tick{10}}, Tick::max(), ceil_ticks));
+  EXPECT_EQ(
+      Clock::time_point::min(),
+      saturating_deadline_after<Tick>(
+          Clock::time_point{Tick{-10}}, Tick::min(), floor_ticks));
+}
+
+TEST_F(ChronoTest, saturating_deadline_after_rounds_only_the_final_sum) {
+  using Clock = FixedClock<0>;
+  using HalfTick = duration<int, std::ratio<1, 2'000'000'000>>;
+  const time_point<Clock, HalfTick> start{HalfTick{1}};
+  EXPECT_EQ(
+      Clock::time_point{Tick{1}},
+      saturating_deadline_after<Tick>(start, HalfTick{1}, ceil_ticks));
+  EXPECT_EQ(
+      Clock::time_point{Tick{1}},
+      saturating_deadline_after<Tick>(start, HalfTick{1}, floor_ticks));
+}
+
+TEST_F(ChronoTest, saturating_deadline_cast_projects_before_saturating) {
+  using Source = FixedClock<Tick::min().count()>;
+  using Target = FixedClock<Tick::min().count() + 1>;
+  EXPECT_EQ(
+      Target::time_point::max(),
+      saturating_deadline_cast<Target>(
+          Source::time_point{Tick::max() - Tick{1}}, ceil_ticks));
+  EXPECT_EQ(
+      Target::time_point{Tick::max() - Tick{1}},
+      saturating_deadline_cast<Target>(
+          Source::time_point{Tick::max() - Tick{2}}, ceil_ticks));
+}
+
+TEST_F(ChronoTest, saturating_deadline_cast_handles_four_distinct_periods) {
+  constexpr auto max = std::numeric_limits<int64_t>::max();
+  using SourceTick = duration<int64_t, std::ratio<max - 2, max - 1>>;
+  using TargetTick = duration<int64_t, std::ratio<max - 1, max>>;
+  using DeadlineTick = duration<int64_t, std::ratio<max - 3, max - 2>>;
+  using ResultTick = duration<int64_t, std::ratio<max - 4, max - 3>>;
+  using Source = FixedClock<max - 1, SourceTick>;
+  using Target = FixedClock<max, TargetTick>;
+  const time_point<Source, DeadlineTick> deadline{DeadlineTick{max - 2}};
+  // The anchors and deadline are exact whole seconds; projection yields
+  // (max - 2) seconds, or max - 1 + 2 / (max - 4) result ticks.
+  const time_point<Target, ResultTick> expected_floor{ResultTick{max - 1}};
+  const time_point<Target, ResultTick> expected_ceil{ResultTick{max}};
+  const auto floor =
+      saturating_deadline_cast<Target, ResultTick>(deadline, floor_ticks);
+  const auto ceil =
+      saturating_deadline_cast<Target, ResultTick>(deadline, ceil_ticks);
+  EXPECT_EQ(expected_floor, floor);
+  EXPECT_EQ(expected_ceil, ceil);
+}
+
+TEST_F(ChronoTest, saturating_project_deadline_uses_supplied_samples) {
+  using Source = FixedClock<0>;
+  using Target = FixedClock<1>;
+  constexpr int64_t epoch = int64_t{1} << 53;
+  const auto projected = saturating_project_deadline<Tick>(
+      Source::time_point{Tick{epoch + 1}},
+      Source::time_point{Tick{epoch}},
+      Target::time_point{Tick{100}},
+      ceil_ticks);
+  EXPECT_EQ(Target::time_point{Tick{101}}, projected);
+}
+
+TEST_F(ChronoTest, saturating_deadline_cast_samples_target_first) {
+  using Source = SamplingOrder::Source;
+  using Target = SamplingOrder::Target;
+  SamplingOrder::order = 0;
+  const auto projected = saturating_deadline_cast<Target>(
+      time_point<Source>{Tick{203}}, ceil_ticks);
+  EXPECT_EQ(12, SamplingOrder::order);
+  EXPECT_EQ(time_point<Target>{Tick{103}}, projected);
 }

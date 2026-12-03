@@ -163,6 +163,7 @@ folly_add_library(
 
 folly_add_library(
   NAME chrono
+  SRCS Chrono.cpp
   HEADERS Chrono.h
   EXPORTED_DEPS
     folly_lang_exception

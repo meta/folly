@@ -810,6 +810,7 @@ fb_dirsync_cpp_library(
 
 fb_dirsync_cpp_library(
     name = "chrono",
+    srcs = ["Chrono.cpp"],
     headers = ["Chrono.h"],
     use_raw_headers = True,
     exported_deps = [

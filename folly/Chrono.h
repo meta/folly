@@ -17,7 +17,10 @@
 #pragma once
 
 #include <chrono>
+#include <concepts>
+#include <cstdint>
 #include <ctime>
+#include <limits>
 #include <stdexcept>
 #include <type_traits>
 
@@ -194,6 +197,190 @@ struct to_fine_time_point_fn {
   }
 };
 inline constexpr to_fine_time_point_fn to_fine_time_point{};
+
+enum class wait_rounding { floor, ceil, toward_zero, away_from_zero };
+
+namespace detail {
+
+template <typename Duration>
+concept integral_wait_duration = std::integral<typename Duration::rep> &&
+    !std::same_as<typename Duration::rep, bool> &&
+    std::numeric_limits<typename Duration::rep>::digits +
+            std::is_signed_v<typename Duration::rep> <=
+        64 &&
+    Duration::period::num <= std::numeric_limits<int64_t>::max() &&
+    Duration::period::den <= std::numeric_limits<int64_t>::max();
+
+struct wait_count {
+  uint64_t magnitude;
+  bool negative;
+};
+
+struct wait_term {
+  wait_count count;
+  uint64_t num;
+  uint64_t den;
+};
+
+struct wait_terms {
+  wait_term base{};
+  wait_term addend{};
+  wait_term subtrahend{};
+};
+
+wait_count wait_ticks_exact(
+    const wait_terms& terms,
+    uint64_t target_num,
+    uint64_t target_den,
+    wait_rounding rounding) noexcept;
+
+template <typename Rep>
+constexpr wait_count to_wait_count(Rep count) noexcept {
+  if constexpr (std::is_signed_v<Rep>) {
+    if (count < 0) {
+      // Negate count + 1, then add one back as uint64_t to handle INT64_MIN.
+      auto mag = static_cast<uint64_t>(-(static_cast<int64_t>(count) + 1)) + 1;
+      return {mag, true};
+    }
+  }
+  return {static_cast<uint64_t>(count), false};
+}
+
+template <typename Rep>
+constexpr Rep from_wait_count(wait_count count) noexcept {
+  using Limits = std::numeric_limits<Rep>;
+  if (!count.negative) {
+    return count.magnitude > static_cast<uint64_t>(Limits::max())
+        ? Limits::max()
+        : static_cast<Rep>(count.magnitude);
+  }
+  if constexpr (std::is_unsigned_v<Rep>) {
+    return 0;
+  } else {
+    // Clamp first: the magnitude of INT64_MIN does not fit in int64_t.
+    return count.magnitude >= to_wait_count(Limits::min()).magnitude
+        ? Limits::min()
+        : static_cast<Rep>(-static_cast<int64_t>(count.magnitude));
+  }
+}
+
+template <integral_wait_duration Duration>
+constexpr wait_term to_wait_term(Duration d) noexcept {
+  return {
+      to_wait_count(d.count()), Duration::period::num, Duration::period::den};
+}
+
+template <integral_wait_duration ToDuration>
+ToDuration sum_wait_terms(
+    wait_rounding rounding, const wait_terms& terms) noexcept {
+  using Period = typename ToDuration::period;
+  return ToDuration{from_wait_count<typename ToDuration::rep>(
+      wait_ticks_exact(terms, Period::num, Period::den, rounding))};
+}
+
+template <typename FromClock, typename ToClock>
+constexpr bool shared_wait_clock_domain = std::same_as<FromClock, ToClock> ||
+    (!std::same_as<typename clock_traits<FromClock>::spec, void> &&
+     std::same_as<
+         typename clock_traits<FromClock>::spec,
+         typename clock_traits<ToClock>::spec>);
+
+} // namespace detail
+
+/// saturating_duration_cast
+///
+/// Rounds to target ticks and clamps to the target duration's finite range.
+template <
+    detail::integral_wait_duration ToDuration,
+    detail::integral_wait_duration FromDuration>
+constexpr ToDuration saturating_duration_cast(
+    FromDuration duration, wait_rounding rounding) noexcept {
+  using ToPeriod = typename ToDuration::period;
+  using FromPeriod = typename FromDuration::period;
+  if constexpr (std::same_as<ToDuration, FromDuration>) {
+    return duration;
+  } else if constexpr (std::ratio_equal_v<ToPeriod, FromPeriod>) {
+    return ToDuration{detail::from_wait_count<typename ToDuration::rep>(
+        detail::to_wait_count(duration.count()))};
+  } else {
+    return detail::sum_wait_terms<ToDuration>(
+        rounding, detail::wait_terms{.base = detail::to_wait_term(duration)});
+  }
+}
+
+/// saturating_deadline_after
+///
+/// Adds a timeout to a sampled start, rounding and clamping only the result.
+template <
+    typename ToDuration,
+    typename Clock,
+    detail::integral_wait_duration StartDuration,
+    detail::integral_wait_duration Timeout>
+  requires detail::integral_wait_duration<ToDuration>
+std::chrono::time_point<Clock, ToDuration> saturating_deadline_after(
+    std::chrono::time_point<Clock, StartDuration> start,
+    Timeout timeout,
+    wait_rounding rounding) noexcept {
+  return std::chrono::time_point<Clock, ToDuration>{
+      detail::sum_wait_terms<ToDuration>(
+          rounding,
+          detail::wait_terms{
+              .base = detail::to_wait_term(start.time_since_epoch()),
+              .addend = detail::to_wait_term(timeout),
+          })};
+}
+
+/// saturating_project_deadline
+///
+/// Projects an absolute deadline from supplied clock samples without reading
+/// either clock. Rounds and clamps only the result.
+template <
+    detail::integral_wait_duration ToDuration,
+    typename FromClock,
+    detail::integral_wait_duration FromDuration,
+    detail::integral_wait_duration SourceDuration,
+    typename ToClock,
+    detail::integral_wait_duration TargetDuration>
+std::chrono::time_point<ToClock, ToDuration> saturating_project_deadline(
+    std::chrono::time_point<FromClock, FromDuration> deadline,
+    std::chrono::time_point<FromClock, SourceDuration> source_sample,
+    std::chrono::time_point<ToClock, TargetDuration> target_sample,
+    wait_rounding rounding) noexcept {
+  return std::chrono::time_point<ToClock, ToDuration>{detail::sum_wait_terms<
+      ToDuration>(
+      rounding,
+      detail::wait_terms{
+          .base = detail::to_wait_term(target_sample.time_since_epoch()),
+          .addend = detail::to_wait_term(deadline.time_since_epoch()),
+          .subtrahend = detail::to_wait_term(source_sample.time_since_epoch()),
+      })};
+}
+
+/// saturating_deadline_cast
+///
+/// Converts a deadline without sampling clocks that share an epoch and rate.
+/// Otherwise projects the remaining time from one pair of samples, reading the
+/// target clock first. Finite endpoints are not untimed-wait sentinels.
+template <
+    typename ToClock,
+    typename ToDuration = typename ToClock::duration,
+    typename FromClock,
+    detail::integral_wait_duration FromDuration>
+  requires detail::integral_wait_duration<ToDuration>
+constexpr std::chrono::time_point<ToClock, ToDuration> saturating_deadline_cast(
+    std::chrono::time_point<FromClock, FromDuration> deadline,
+    wait_rounding rounding) {
+  using ToTimePoint = std::chrono::time_point<ToClock, ToDuration>;
+  if constexpr (detail::shared_wait_clock_domain<FromClock, ToClock>) {
+    return ToTimePoint{saturating_duration_cast<ToDuration>(
+        deadline.time_since_epoch(), rounding)};
+  } else {
+    const auto target_sample = ToClock::now();
+    const auto source_sample = FromClock::now();
+    return saturating_project_deadline<ToDuration>(
+        deadline, source_sample, target_sample, rounding);
+  }
+}
 
 } // namespace chrono
 } // namespace folly
