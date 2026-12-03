@@ -270,7 +270,6 @@ list(
   ${FOLLY_DIR}/container/testing/F14TestUtil.h
   ${FOLLY_DIR}/container/testing/TrackingTypes.h
   ${FOLLY_DIR}/io/async/test/AsyncSocketTest2.h
-  ${FOLLY_DIR}/io/async/test/CallbackStateEnum.h
   ${FOLLY_DIR}/io/async/testing/AsyncSocketTestCallbacks.h
   ${FOLLY_DIR}/io/async/testing/CallbackStateEnum.h
   ${FOLLY_DIR}/io/async/test/ConnCallback.h
@@ -529,7 +528,6 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     ${FOLLY_DIR}/container/testing/TrackingTypes.h
     ${FOLLY_DIR}/executors/testing/SimpleThreadPoolExecutor.cpp
     ${FOLLY_DIR}/executors/testing/SimpleThreadPoolExecutor.h
-    ${FOLLY_DIR}/io/async/test/CallbackStateEnum.h
     ${FOLLY_DIR}/io/async/testing/AsyncSocketTestCallbacks.h
     ${FOLLY_DIR}/io/async/testing/CallbackStateEnum.h
     ${FOLLY_DIR}/io/async/test/ConnCallback.h
