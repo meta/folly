@@ -16,9 +16,4 @@
 
 #pragma once
 
-namespace folly::test {
-
-// StateEnum used by multiple folly::Async* test libraries
-enum StateEnum { STATE_WAITING, STATE_SUCCEEDED, STATE_FAILED };
-
-} // namespace folly::test
+#include <folly/io/async/testing/CallbackStateEnum.h> // @shim

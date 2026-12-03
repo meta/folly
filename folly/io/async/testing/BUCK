@@ -147,3 +147,40 @@ fb_dirsync_cpp_library(
         "//folly:network_address",
     ],
 )
+
+fb_dirsync_cpp_library(
+    name = "async_socket_test_callbacks",
+    headers = ["AsyncSocketTestCallbacks.h"],
+    use_raw_headers = True,
+    exported_deps = [
+        "fbsource//third-party/glog:glog",
+        ":callback_state_enum",
+        "//folly/io:iobuf",
+        "//folly/io/async:async_socket_exception",
+        "//folly/io/async:async_transport",
+    ],
+)
+
+fb_dirsync_cpp_library(
+    name = "callback_state_enum",
+    headers = ["CallbackStateEnum.h"],
+    use_raw_headers = True,
+)
+
+fb_dirsync_cpp_library(
+    name = "test_server_socket",
+    headers = ["TestServerSocket.h"],
+    use_raw_headers = True,
+    exported_deps = [
+        "fbsource//third-party/glog:glog",
+        ":blocking_socket",
+        "//folly:network_address",
+        "//folly:scope_guard",
+        "//folly/detail:socket_fast_open",
+        "//folly/io/async:async_socket",
+        "//folly/io/async:async_socket_exception",
+        "//folly/net:net_ops",
+        "//folly/net:network_socket",
+        "//folly/portability:sockets",
+    ],
+)

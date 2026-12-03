@@ -122,7 +122,9 @@ fb_dirsync_cpp_library(
         "//folly/io/async:async_base",
         "//folly/io/async:async_socket",
         "//folly/io/async:server_socket",
+        "//folly/io/async/testing:async_socket_test_callbacks",  # @shim
         "//folly/io/async/testing:blocking_socket",
+        "//folly/io/async/testing:test_server_socket",
         "//folly/net:net_ops",
         "//folly/net:network_socket",
         "//folly/portability:sockets",
@@ -283,6 +285,7 @@ fb_dirsync_cpp_library(
         "CallbackStateEnum.h",
     ],
     use_raw_headers = True,
+    exported_deps = ["//folly/io/async/testing:callback_state_enum"],  # @shim
 )
 
 fb_dirsync_cpp_library(

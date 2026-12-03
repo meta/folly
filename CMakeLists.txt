@@ -271,6 +271,8 @@ list(
   ${FOLLY_DIR}/container/testing/TrackingTypes.h
   ${FOLLY_DIR}/io/async/test/AsyncSocketTest2.h
   ${FOLLY_DIR}/io/async/test/CallbackStateEnum.h
+  ${FOLLY_DIR}/io/async/testing/AsyncSocketTestCallbacks.h
+  ${FOLLY_DIR}/io/async/testing/CallbackStateEnum.h
   ${FOLLY_DIR}/io/async/test/ConnCallback.h
   ${FOLLY_DIR}/io/async/testing/MockAsyncSocket.h
   ${FOLLY_DIR}/io/async/testing/MockAsyncServerSocket.h
@@ -297,6 +299,7 @@ if (FOLLY_HAVE_OPENSSL)
     ${FOLLY_DIR}/io/async/testing/BlockingSocket.h
     ${FOLLY_DIR}/io/async/testing/MockAsyncSSLSocket.h
     ${FOLLY_DIR}/io/async/testing/TestSSLServer.h
+    ${FOLLY_DIR}/io/async/testing/TestServerSocket.h
   )
 endif ()
 
@@ -527,6 +530,8 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     ${FOLLY_DIR}/executors/testing/SimpleThreadPoolExecutor.cpp
     ${FOLLY_DIR}/executors/testing/SimpleThreadPoolExecutor.h
     ${FOLLY_DIR}/io/async/test/CallbackStateEnum.h
+    ${FOLLY_DIR}/io/async/testing/AsyncSocketTestCallbacks.h
+    ${FOLLY_DIR}/io/async/testing/CallbackStateEnum.h
     ${FOLLY_DIR}/io/async/test/ConnCallback.h
     ${FOLLY_DIR}/io/async/testing/MockAsyncServerSocket.h
     ${FOLLY_DIR}/io/async/testing/MockAsyncSocket.h
@@ -572,6 +577,7 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
         ${FOLLY_DIR}/io/async/test/SSLUtil.h
         ${FOLLY_DIR}/io/async/testing/TestSSLServer.cpp
         ${FOLLY_DIR}/io/async/testing/TestSSLServer.h
+        ${FOLLY_DIR}/io/async/testing/TestServerSocket.h
     )
   endif ()
   apply_folly_compile_options_to_target(folly_test_support)
