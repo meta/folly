@@ -51,7 +51,9 @@ FOLLY_PYTHON_EXECUTOR_API folly::Executor* getExecutor();
 
 // Returns -1 if an executor was already set for loop, 0 otherwise. A NULL
 // executor clears the current executor (caller is responsible for freeing
-// any existing executor).
+// any existing executor). Free an executor you installed only on the loop's
+// own thread or after the loop has stopped running, once you have cleared it
+// here; a buffer being wrapped on the loop's thread may still be reading it.
 FOLLY_PYTHON_EXECUTOR_API int setExecutorForLoop(
     PyObject* loop, AsyncioExecutor* executor);
 

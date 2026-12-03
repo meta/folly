@@ -287,7 +287,10 @@ fb_dirsync_cpp_library(
     platforms = CYTHON_DEFAULT_PLATFORMS,
     use_raw_headers = True,
     xplat_impl = folly_xplat_library,
-    deps = [":weak"],
+    deps = [
+        ":asyncio_executor",
+        ":weak",
+    ],
     exported_deps = [
         "fbsource//third-party/python:python",
         "//folly:executor",

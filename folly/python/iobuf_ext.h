@@ -32,10 +32,24 @@
 namespace folly::python {
 
 #if !defined(__APPLE__) || !(TARGET_OS_SIMULATOR || TARGET_OS_IPHONE)
+class AsyncioExecutor;
+
 // Returns a C++ IOBuf that shares ownership of the given Python memoryview
 // object. The C++ IOBuf can then be exposed and used as a Python IOBuf object.
+//
+// The caller must guarantee that `executor` outlives every buffer wrapped
+// through it, including every clone: the release callback can run long after
+// this call, on a thread without the GIL, and will use `executor` then. An
+// executor bound to an asyncio loop cannot offer that guarantee -- use
+// iobuf_from_asyncio_memoryview for one.
 std::unique_ptr<folly::IOBuf> iobuf_from_memoryview(
     folly::Executor* executor, PyObject* py_object, void* buf, uint64_t length);
+
+// As above, but makes no demand on the executor's lifetime: it is tracked, and
+// a release that happens after the executor is gone falls back to the
+// interpreter's pending-call machinery instead of using freed memory.
+std::unique_ptr<folly::IOBuf> iobuf_from_asyncio_memoryview(
+    AsyncioExecutor* executor, PyObject* py_object, void* buf, uint64_t length);
 
 #endif // Apple mobile OSes ship no Python interpreter
 

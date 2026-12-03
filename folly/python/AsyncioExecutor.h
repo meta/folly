@@ -25,22 +25,71 @@
 #include <folly/portability/GFlags.h>
 #include <folly/python/Weak.h>
 
+#include <memory>
+#include <mutex>
+
 FOLLY_GFLAGS_DECLARE_uint32(folly_asyncio_executor_drive_time_slice_ms);
 
 namespace folly {
 namespace python {
 
+class AsyncioExecutor;
+
+/**
+ * A weak handle to an executor: it never keeps the executor alive, and it
+ * outlives it, so that a callback which may run after the loop is gone can
+ * discover that rather than call into freed memory. `executor` is null once the
+ * executor has been destroyed; it may only be read, and used, under `mutex`.
+ *
+ * The lock is held for the duration of an enqueue and never for the lifetime of
+ * what was enqueued, so holding a handle does not delay the executor's
+ * destruction.
+ */
+struct AsyncioExecutorWeakHandle {
+  std::mutex mutex;
+  AsyncioExecutor* executor{nullptr};
+};
+
 class AsyncioExecutor : public DrivableExecutor {
  public:
-  ~AsyncioExecutor() override { DCHECK_EQ(keepAliveCounter_, 0); }
+  AsyncioExecutor() { weakHandle_->executor = this; }
+
+  ~AsyncioExecutor() override {
+    // Backstop only. By the time a base destructor runs, a derived class's
+    // members are already gone, so a subclass that can be deleted directly
+    // must invalidate in its own destructor.
+    invalidateWeakHandle();
+    DCHECK_EQ(keepAliveCounter_, 0);
+  }
+
+  /**
+   * A callback that may outlive the loop holds this instead of a raw pointer.
+   * Invalidated on every destruction route, so it also covers executors this
+   * class never owned and never calls drop() on, such as those installed by
+   * setExecutorForLoop.
+   */
+  const std::shared_ptr<AsyncioExecutorWeakHandle>& weakHandle() const {
+    return weakHandle_;
+  }
 
  protected:
+  /**
+   * Idempotent, and ordered before any member teardown by every caller: a
+   * callback that is inside the locked region blocks the invalidation until it
+   * has finished enqueuing, and a callback that arrives afterwards sees null.
+   */
+  void invalidateWeakHandle() noexcept {
+    std::lock_guard guard(weakHandle_->mutex);
+    weakHandle_->executor = nullptr;
+  }
+
   /**
    * This function must be called before the parent python loop is closed. It
    * takes care of draining any pending callbacks and destroying the executor
    * instance.
    */
   void drop() noexcept {
+    invalidateWeakHandle();
     keepAliveRelease();
 
     /**
@@ -80,6 +129,8 @@ class AsyncioExecutor : public DrivableExecutor {
 
  private:
   std::atomic<size_t> keepAliveCounter_{1};
+  std::shared_ptr<AsyncioExecutorWeakHandle> weakHandle_{
+      std::make_shared<AsyncioExecutorWeakHandle>()};
 };
 
 // Helper to ensure that `drop` is called reliably
@@ -110,6 +161,16 @@ class NotificationQueueAsyncioExecutor
   explicit NotificationQueueAsyncioExecutor(
       std::chrono::milliseconds driveTimeSlice) noexcept
       : driveTimeSlice_(driveTimeSlice) {}
+
+  // Ordered before `queue_` is destroyed, which a base destructor would not be.
+  ~NotificationQueueAsyncioExecutor() override { invalidateWeakHandle(); }
+  NotificationQueueAsyncioExecutor(const NotificationQueueAsyncioExecutor&) =
+      delete;
+  NotificationQueueAsyncioExecutor& operator=(
+      const NotificationQueueAsyncioExecutor&) = delete;
+  NotificationQueueAsyncioExecutor(NotificationQueueAsyncioExecutor&&) = delete;
+  NotificationQueueAsyncioExecutor& operator=(
+      NotificationQueueAsyncioExecutor&&) = delete;
 
   struct Stats {
     size_t driveCount{0};

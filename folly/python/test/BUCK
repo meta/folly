@@ -198,6 +198,7 @@ fb_dirsync_cpp_unittest(
         "//folly:portability",
         "//folly/executors:manual_executor",
         "//folly/portability:gtest",
+        "//folly/python:asyncio_executor",
         "//folly/python:iobuf_ext",
     ],
 )

@@ -14,7 +14,7 @@
 
 import sys
 from builtins import memoryview as py_memoryview
-from folly.executor cimport get_running_executor
+from folly.executor cimport cAsyncioExecutor, get_running_executor
 from cpython cimport Py_buffer
 from cpython.bytes cimport PyBytes_AS_STRING, PyBytes_FromStringAndSize
 from weakref import WeakValueDictionary
@@ -28,6 +28,10 @@ __all__ = ['IOBuf']
 
 cdef extern from "Python.h":
     Py_ssize_t PY_SSIZE_T_MAX
+
+
+cdef extern from "folly/python/iobuf_ext.h" namespace "folly::python":
+    unique_ptr[cIOBuf] iobuf_from_asyncio_memoryview(cAsyncioExecutor*, PyObject*, void*, uint64_t)
 
 
 cdef bytes iobuf_chain_to_bytes(cIOBuf* head):
@@ -68,7 +72,7 @@ cdef unique_ptr[cIOBuf] from_python_buffer(memoryview view):
     if not view.is_c_contig() and not view.is_f_contig():
         raise ValueError("View must be contiguous")
     return move(
-        iobuf_from_memoryview(
+        iobuf_from_asyncio_memoryview(
             get_running_executor(True),
             <PyObject*>view,
             view.view.buf,

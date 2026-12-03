@@ -16,11 +16,17 @@
 
 #include <Python.h>
 
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include <folly/Portability.h>
 #include <folly/executors/ManualExecutor.h>
 #include <folly/portability/GTest.h>
+#include <folly/python/AsyncioExecutor.h>
 #include <folly/python/iobuf_ext.h>
 
 namespace folly::python {
@@ -38,47 +44,210 @@ struct IOBufExtTest : public testing::Test {
   PyGILState_STATE gstate_{PyGILState_UNLOCKED};
 };
 
-// Regression test: When the executor passed to
-// iobuf_from_memoryview is destroyed before the IOBuf, the free callback
-// dereferences a dangling Executor* pointer.
-// DISABLED: This test crashes (ASAN heap-use-after-free) until the fix lands.
-TEST_F(
-    IOBufExtTest, DISABLED_testFreeCallbackShouldSurviveExecutorDestruction) {
-  // Create a Python bytes object to serve as the backing buffer.
+// Regression: the free callback used to keep a raw Executor* and call add()
+// on it after the loop that owned the executor had gone.
+TEST_F(IOBufExtTest, testFreeCallbackShouldSurviveExecutorDestruction) {
   PyObject* pyBytes = PyBytes_FromStringAndSize("hello", 5);
   ASSERT_NE(pyBytes, nullptr);
   auto initialRefcnt = Py_REFCNT(pyBytes);
 
   std::unique_ptr<folly::IOBuf> iobuf;
   {
-    // Create an executor with a limited lifetime.
-    auto executor = std::make_unique<folly::ManualExecutor>();
-
-    // Wrap the Python buffer in an IOBuf, passing the executor.
-    // iobuf_from_memoryview does Py_INCREF internally.
-    iobuf = iobuf_from_memoryview(
+    auto executor = NotificationQueueAsyncioExecutor::create();
+    iobuf = iobuf_from_asyncio_memoryview(
         executor.get(),
         pyBytes,
         PyBytes_AS_STRING(pyBytes),
         PyBytes_GET_SIZE(pyBytes));
     ASSERT_NE(iobuf, nullptr);
     EXPECT_EQ(Py_REFCNT(pyBytes), initialRefcnt + 1);
-
-    // Executor is destroyed here while IOBuf still holds a raw pointer to it.
+    // drop() runs here, and with it delete this.
   }
 
-  // Destroy the IOBuf from a thread that has never held the GIL, just like
-  // the ServiceRouter fiber thread in production. Before the fix, this
-  // crashed (SIGSEGV) via executor->add() on the dangling pointer. After
-  // the fix, it falls through to Py_AddPendingCall.
   std::thread([&iobuf]() { iobuf.reset(); }).join();
 
-  // Py_AddPendingCall queues the decref; flush it.
   Py_MakePendingCalls();
 
-  // The Python object's refcount should be back to the initial value.
   EXPECT_EQ(Py_REFCNT(pyBytes), initialRefcnt);
   Py_DECREF(pyBytes);
+}
+
+// An executor installed by setExecutorForLoop is owned by its C++ caller, not
+// by the Python wrapper, so its drop() is driven from outside folly.
+TEST_F(IOBufExtTest, testFreeCallbackShouldSurviveExternallyOwnedExecutor) {
+  struct ExternalExecutor : public DroppableAsyncioExecutor<ExternalExecutor> {
+    void add(folly::Func) override {}
+    void drive() noexcept override {}
+  };
+
+  PyObject* pyBytes = PyBytes_FromStringAndSize("extern", 6);
+  ASSERT_NE(pyBytes, nullptr);
+  auto initialRefcnt = Py_REFCNT(pyBytes);
+
+  std::unique_ptr<folly::IOBuf> iobuf;
+  {
+    auto executor = ExternalExecutor::create();
+    iobuf = iobuf_from_asyncio_memoryview(
+        executor.get(),
+        pyBytes,
+        PyBytes_AS_STRING(pyBytes),
+        PyBytes_GET_SIZE(pyBytes));
+    ASSERT_NE(iobuf, nullptr);
+    EXPECT_EQ(Py_REFCNT(pyBytes), initialRefcnt + 1);
+  }
+
+  std::thread([&iobuf]() { iobuf.reset(); }).join();
+
+  Py_MakePendingCalls();
+
+  EXPECT_EQ(Py_REFCNT(pyBytes), initialRefcnt);
+  Py_DECREF(pyBytes);
+}
+
+// Releases that straddle the executor's destruction. The ordering and the
+// locking are both load-bearing: reading the pointer under the lock but
+// enqueuing after unlocking, or invalidating only in the base destructor,
+// are both wrong and are both invisible to a test that releases strictly
+// before or strictly after teardown.
+template <typename ExecutorT>
+void raceReleaseAgainstDrop(PyGILState_STATE& gstate) {
+  constexpr int kRounds = 200;
+  constexpr int kBuffers = 200;
+
+  PyObject* pyBytes = PyBytes_FromStringAndSize("race", 4);
+  ASSERT_NE(pyBytes, nullptr);
+  auto initialRefcnt = Py_REFCNT(pyBytes);
+
+  for (int round = 0; round < kRounds; ++round) {
+    auto executor = ExecutorT::create();
+    std::vector<std::unique_ptr<folly::IOBuf>> buffers;
+    buffers.reserve(kBuffers);
+    for (int i = 0; i < kBuffers; ++i) {
+      buffers.push_back(iobuf_from_asyncio_memoryview(
+          executor.get(),
+          pyBytes,
+          PyBytes_AS_STRING(pyBytes),
+          PyBytes_GET_SIZE(pyBytes)));
+    }
+
+    std::atomic<int> released{0};
+    // The releasing thread needs the GIL for the fallback decref, and the
+    // pending-call queue is small, so this thread must not hold it while
+    // joining.
+    PyGILState_Release(gstate);
+    PyThreadState* saved = PyEval_SaveThread();
+    {
+      std::thread releaser([&buffers, &released]() {
+        for (auto& buffer : buffers) {
+          buffer.reset();
+          released.fetch_add(1, std::memory_order_release);
+        }
+      });
+      while (released.load(std::memory_order_acquire) < kBuffers / 4) {
+        std::this_thread::yield();
+      }
+      executor.reset(); // drop()
+      releaser.join();
+    }
+    PyEval_RestoreThread(saved);
+    gstate = PyGILState_Ensure();
+    Py_MakePendingCalls();
+  }
+
+  Py_MakePendingCalls();
+  // Decrefs already queued on the executor when it is destroyed are discarded
+  // with its queue, so some references survive the round. That is pre-existing
+  // and identical on the raw-pointer route; what must never happen is a
+  // reference going missing, which is what a use-after-free here would look
+  // like once the memory were reused.
+  auto finalRefcnt = Py_REFCNT(pyBytes);
+  EXPECT_GE(finalRefcnt, initialRefcnt);
+  for (auto i = finalRefcnt - initialRefcnt; i > 0; --i) {
+    Py_DECREF(pyBytes);
+  }
+  Py_DECREF(pyBytes);
+}
+
+// Everything the executor is handed, kept past its death so the test can run
+// it and account for every reference. Without this the oracle can only be
+// "nothing went missing", which cannot tell a decref discarded with the queue
+// at teardown from one a live executor was asked to run and never enqueued.
+struct DecrefSink {
+  std::mutex mutex;
+  std::vector<folly::Func> queued;
+};
+
+struct SinkExecutor : public DroppableAsyncioExecutor<SinkExecutor> {
+  explicit SinkExecutor(std::shared_ptr<DecrefSink> sink)
+      : sink_(std::move(sink)) {}
+
+  void add(folly::Func func) override {
+    std::lock_guard guard(sink_->mutex);
+    sink_->queued.push_back(std::move(func));
+  }
+  void drive() noexcept override {}
+
+ private:
+  std::shared_ptr<DecrefSink> sink_;
+  // Destroyed before the base destructor runs, so an invalidation that only
+  // happens there is too late.
+  std::vector<std::string> members_{64, std::string(64, 'x')};
+};
+
+TEST_F(IOBufExtTest, testFreeCallbackShouldRaceOwnedExecutorDrop) {
+  constexpr int kRounds = 200;
+  constexpr int kBuffers = 200;
+
+  PyObject* pyBytes = PyBytes_FromStringAndSize("race", 4);
+  ASSERT_NE(pyBytes, nullptr);
+  auto initialRefcnt = Py_REFCNT(pyBytes);
+
+  for (int round = 0; round < kRounds; ++round) {
+    auto sink = std::make_shared<DecrefSink>();
+    auto executor = SinkExecutor::create(sink);
+    std::vector<std::unique_ptr<folly::IOBuf>> buffers;
+    buffers.reserve(kBuffers);
+    for (int i = 0; i < kBuffers; ++i) {
+      buffers.push_back(iobuf_from_asyncio_memoryview(
+          executor.get(),
+          pyBytes,
+          PyBytes_AS_STRING(pyBytes),
+          PyBytes_GET_SIZE(pyBytes)));
+    }
+
+    std::atomic<int> released{0};
+    PyGILState_Release(gstate_);
+    PyThreadState* saved = PyEval_SaveThread();
+    {
+      std::thread releaser([&buffers, &released]() {
+        for (auto& buffer : buffers) {
+          buffer.reset();
+          released.fetch_add(1, std::memory_order_release);
+        }
+      });
+      while (released.load(std::memory_order_acquire) < kBuffers / 4) {
+        std::this_thread::yield();
+      }
+      executor.reset(); // drop()
+      releaser.join();
+    }
+    PyEval_RestoreThread(saved);
+    gstate_ = PyGILState_Ensure();
+
+    for (auto& func : sink->queued) {
+      func();
+    }
+    Py_MakePendingCalls();
+  }
+
+  // Every reference taken is accounted for: the sink outlives the executor, so
+  // nothing is discarded and the count must come back exactly.
+  EXPECT_EQ(Py_REFCNT(pyBytes), initialRefcnt);
+  Py_DECREF(pyBytes);
+}
+
+TEST_F(IOBufExtTest, testFreeCallbackShouldRaceNotificationQueueExecutorDrop) {
+  raceReleaseAgainstDrop<NotificationQueueAsyncioExecutor>(gstate_);
 }
 
 // Free callback with GIL held — takes the direct Py_DECREF fast path.
