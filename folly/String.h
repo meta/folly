@@ -309,20 +309,14 @@ String uriUnescape(StringPiece str, UriEscapeMode mode = UriEscapeMode::ALL) {
 }
 
 /**
- * @overloadbrief printf into a string, from a va_list.
+ * printf into a string, from a va_list.
  *
  * For new code, use fmt::format instead.
  *
  * As with vsnprintf() itself, the value of ap is undefined after the call.
- * These functions do not call va_end() on ap.
+ * This function does not call va_end() on ap.
  */
 std::string stringVPrintf(const char* format, va_list ap);
-void stringVPrintf(std::string* out, const char* format, va_list ap);
-
-/**
- * Append va_list printf-style output to string.
- */
-std::string& stringVAppendf(std::string* out, const char* format, va_list ap);
 
 /**
  * Backslashify a string.

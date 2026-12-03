@@ -206,34 +206,13 @@ TEST(StringView, SplitStepCallbackThrowKeepsConsumption) {
 }
 
 void vprintfCheck(const char* expected, const char* fmt, ...) {
-  va_list apOrig;
-  va_start(apOrig, fmt);
-  SCOPE_EXIT {
-    va_end(apOrig);
-  };
   va_list ap;
-  va_copy(ap, apOrig);
+  va_start(ap, fmt);
   SCOPE_EXIT {
     va_end(ap);
   };
 
-  // Check both APIs for calling stringVPrintf()
   EXPECT_EQ(expected, stringVPrintf(fmt, ap));
-  va_end(ap);
-  va_copy(ap, apOrig);
-
-  std::string out;
-  stringVPrintf(&out, fmt, ap);
-  va_end(ap);
-  va_copy(ap, apOrig);
-  EXPECT_EQ(expected, out);
-
-  // Check stringVAppendf() as well
-  std::string prefix = "foobar";
-  out = prefix;
-  EXPECT_EQ(prefix + expected, stringVAppendf(&out, fmt, ap));
-  va_end(ap);
-  va_copy(ap, apOrig);
 }
 
 void vprintfError(const char* fmt, ...) {

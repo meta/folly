@@ -231,17 +231,6 @@ std::string stringVPrintf(const char* format, va_list ap) {
   return ret;
 }
 
-std::string& stringVAppendf(
-    std::string* output, const char* format, va_list ap) {
-  stringAppendfImpl(*output, format, ap);
-  return *output;
-}
-
-void stringVPrintf(std::string* output, const char* format, va_list ap) {
-  output->clear();
-  stringAppendfImpl(*output, format, ap);
-}
-
 namespace {
 
 struct PrettySuffix {
