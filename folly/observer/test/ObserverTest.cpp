@@ -16,8 +16,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <future>
 #include <limits>
+#include <ratio>
 #include <stdexcept>
 #include <thread>
 
@@ -854,6 +856,16 @@ TEST(Observer, TimedDrainDoesNotExtendDeadlineWhenClockReadIsSlow) {
 TEST(Observer, TryWaitForAllUpdatesForTreatsHugeTimeoutsAsUnbounded) {
   using folly::observer_detail::ObserverManager;
   using FloatSeconds = std::chrono::duration<float>;
+  using SteadyClock = std::chrono::steady_clock;
+  using HalfSteadyTick = std::chrono::duration<
+      uint64_t,
+      std::ratio_multiply<SteadyClock::period, std::ratio<1, 2>>>;
+  using HalfTickDeadline = std::chrono::time_point<SteadyClock, HalfSteadyTick>;
+  // Scaling this period to nanoseconds overflows an intmax_t ratio.
+  using LargePeriod = std::ratio<std::numeric_limits<int64_t>::max()>;
+  using LargeTicks = std::chrono::duration<int64_t, LargePeriod>;
+  using SystemDeadline =
+      std::chrono::time_point<std::chrono::system_clock, LargeTicks>;
   SimpleObservable<int> observable{0};
   auto observer = makeObserver([o = observable.getObserver()] { return **o; });
 
@@ -874,12 +886,22 @@ TEST(Observer, TryWaitForAllUpdatesForTreatsHugeTimeoutsAsUnbounded) {
           FloatSeconds{std::numeric_limits<float>::quiet_NaN()}));
   EXPECT_TRUE(
       ObserverManager::tryWaitForAllUpdatesUntil(
-          std::chrono::steady_clock::time_point::max()));
+          SteadyClock::time_point::max()));
+  // Half a tick below max still rounds up to the untimed sentinel.
+  const auto maxTicks = static_cast<uint64_t>(
+      SteadyClock::time_point::max().time_since_epoch().count());
+  const HalfTickDeadline roundsToMax{HalfSteadyTick{2 * maxTicks - 1}};
+  EXPECT_TRUE(ObserverManager::tryWaitForAllUpdatesUntil(roundsToMax));
   EXPECT_TRUE(
       ObserverManager::tryWaitForAllUpdatesUntil(
           std::chrono::time_point<
               std::chrono::system_clock,
               std::chrono::hours>::max()));
+  EXPECT_TRUE(ObserverManager::tryWaitForAllUpdatesFor(LargeTicks{1}));
+  EXPECT_TRUE(
+      ObserverManager::tryWaitForAllUpdatesUntil(SystemDeadline::max()));
+  EXPECT_FALSE(
+      ObserverManager::tryWaitForAllUpdatesUntil(SystemDeadline::min()));
   EXPECT_EQ(1, **observer);
 }
 

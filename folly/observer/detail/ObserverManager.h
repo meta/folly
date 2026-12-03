@@ -21,6 +21,7 @@
 
 #include <glog/logging.h>
 
+#include <folly/Chrono.h>
 #include <folly/Portability.h>
 #include <folly/fibers/FiberManager.h>
 #include <folly/functional/Invoke.h>
@@ -115,41 +116,18 @@ class ObserverManager {
   template <typename Rep, typename Period>
   static bool tryWaitForAllUpdatesFor(
       std::chrono::duration<Rep, Period> timeout) {
-    if (!(timeout > timeout.zero())) {
-      return false;
-    }
-    // Widening to long double first means no conversion in the caller's Rep
-    // can overflow or wrap.
-    return tryWaitForAllUpdatesForTicks(
-        TimeoutTicks(timeout), std::chrono::steady_clock::now());
+    return tryWaitForAllUpdatesNormalized(
+        chrono::normalize_wait_for(timeout, SteadyTimePoint::max()));
   }
   template <typename Clock, typename Duration>
   static bool tryWaitForAllUpdatesUntil(
       std::chrono::time_point<Clock, Duration> deadline) {
-    using SteadyClock = std::chrono::steady_clock;
-    if constexpr (std::is_same_v<
-                      std::chrono::time_point<Clock, Duration>,
-                      SteadyClock::time_point>) {
+    using Deadline = std::chrono::time_point<Clock, Duration>;
+    if constexpr (std::is_same_v<Deadline, SteadyTimePoint>) {
       return tryWaitForAllUpdatesUntilSteady(deadline);
     } else {
-      // Other clocks and durations become a fixed steady deadline, measured
-      // from a steady clock reading taken before `Clock` is read, so a delay
-      // between the two readings can only shorten the wait. The arithmetic
-      // runs in long double so it cannot overflow.
-      using Wide = std::chrono::duration<long double, typename Clock::period>;
-      const auto steadyNow = SteadyClock::now();
-      const Wide now = [&] {
-        if constexpr (std::is_same_v<Clock, SteadyClock>) {
-          return Wide(steadyNow.time_since_epoch());
-        } else {
-          return Wide(Clock::now().time_since_epoch());
-        }
-      }();
-      const auto remaining = Wide(deadline.time_since_epoch()) - now;
-      if (!(remaining > Wide::zero())) {
-        return false;
-      }
-      return tryWaitForAllUpdatesForTicks(TimeoutTicks(remaining), steadyNow);
+      return tryWaitForAllUpdatesNormalized(
+          chrono::normalize_wait_until(deadline, SteadyTimePoint::max()));
     }
   }
 
@@ -243,19 +221,14 @@ class ObserverManager {
  private:
   using TryWaitForAllUpdatesImplOp = FunctionRef<
       std::unique_lock<SharedMutexReadPriority>(SharedMutexReadPriority&)>;
-  using TimeoutTicks =
-      std::chrono::duration<long double, std::chrono::steady_clock::period>;
+  using SteadyTimePoint = std::chrono::steady_clock::time_point;
   ObserverManager() {}
 
   static bool tryWaitForAllUpdatesImpl(TryWaitForAllUpdatesImplOp op);
-  // Bounds every phase of the wait, including registering the waiter, by
-  // `deadline`.
-  static bool tryWaitForAllUpdatesUntilSteady(
-      std::chrono::steady_clock::time_point deadline);
-  // Waits until `start` plus `timeout` rounded up to whole clock ticks, or
-  // without a deadline if that reaches past the clock's range.
-  static bool tryWaitForAllUpdatesForTicks(
-      TimeoutTicks timeout, std::chrono::steady_clock::time_point start);
+  // Bounds every phase of the wait by `deadline`, or waits untimed at max().
+  static bool tryWaitForAllUpdatesUntilSteady(SteadyTimePoint deadline);
+  static bool tryWaitForAllUpdatesNormalized(
+      chrono::wait_deadline_result<SteadyTimePoint> result);
 
   void scheduleCurrent(Function<void()>);
   void scheduleNext(Function<Core::Ptr()>);

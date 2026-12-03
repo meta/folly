@@ -17,7 +17,6 @@
 #include <fmt/format.h>
 #include <folly/observer/detail/ObserverManager.h>
 
-#include <cmath>
 #include <future>
 #include <optional>
 
@@ -239,30 +238,27 @@ bool ObserverManager::tryWaitForAllUpdatesImpl(TryWaitForAllUpdatesImplOp op) {
 }
 
 bool ObserverManager::tryWaitForAllUpdatesUntilSteady(
-    std::chrono::steady_clock::time_point deadline) {
+    SteadyTimePoint deadline) {
+  if (deadline == SteadyTimePoint::max()) {
+    waitForAllUpdates();
+    return true;
+  }
   if (auto updatesManager = getUpdatesManager()) {
     return updatesManager->tryWaitForAllUpdatesUntil(deadline);
   }
   return true;
 }
 
-bool ObserverManager::tryWaitForAllUpdatesForTicks(
-    TimeoutTicks timeout, std::chrono::steady_clock::time_point start) {
-  using Clock = std::chrono::steady_clock;
-  // Timeouts that reach within one second of the clock's remaining range
-  // (about 292 years) are treated as unbounded; the second absorbs long double
-  // rounding near that limit. Below it, the timeout rounded up to whole ticks
-  // fits in the clock, and a positive timeout waits at least one tick.
-  const TimeoutTicks limit(
-      Clock::time_point::max() - start - std::chrono::seconds(1));
-  if (!(timeout < limit)) {
-    return tryWaitForAllUpdatesImpl([](auto& m) {
-      return std::unique_lock(m);
-    });
+bool ObserverManager::tryWaitForAllUpdatesNormalized(
+    chrono::wait_deadline_result<SteadyTimePoint> result) {
+  using Status = chrono::wait_deadline_status;
+  if (result.status == Status::expired) {
+    return false;
   }
-  const auto ticks = std::ceil(timeout.count());
   return tryWaitForAllUpdatesUntilSteady(
-      start + Clock::duration(static_cast<Clock::rep>(ticks < 1 ? 1 : ticks)));
+      result.status == Status::at_or_above_cutoff
+          ? SteadyTimePoint::max()
+          : result.deadline);
 }
 
 bool ObserverManager::UpdatesManager::tryWaitForAllUpdatesImpl(
