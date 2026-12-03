@@ -118,7 +118,7 @@ TEST(Histogram, TestOverflowMin) {
   Histogram<int64_t> h(1, 0, 100);
 
   for (unsigned int n = 0; n < 9; ++n) {
-    h.addValue(-0x0fffffffffffffff);
+    h.addValue(-0x0fff'ffff'ffff'ffff);
   }
 
   EXPECT_EQ(uint64_t(9), h.getBucketByIndex(0).count);
@@ -139,7 +139,7 @@ TEST(Histogram, TestOverflowMax) {
   Histogram<int64_t> h(1, 0, 100);
 
   for (unsigned int n = 0; n < 9; ++n) {
-    h.addValue(0x0fffffffffffffff);
+    h.addValue(0x0fff'ffff'ffff'ffff);
   }
 
   EXPECT_EQ(uint64_t(9), h.getBucketByIndex(h.getNumBuckets() - 1).count);
@@ -160,18 +160,18 @@ TEST(Histogram, TestOverflowMax) {
 TEST(Histogram, TestOverflowBucket) {
   // Use a narrow bucket width so a few large in-range values saturate one
   // regular bucket's sum.
-  Histogram<int64_t> h(0x0100000000000000, 0, 0x1000000000000000);
+  Histogram<int64_t> h(0x0100'0000'0000'0000, 0, 0x1000'0000'0000'0000);
 
-  // 0x0fffffffffffffff < 0x1000000000000000, so these go into a regular
+  // 0x0fff'ffff'ffff'ffff < 0x1000'0000'0000'0000, so these go into a regular
   // bucket, not the overflow bucket.  The clamped sum saturates at the most
   // positive value, the estimator detects an average outside the bucket
   // range, and falls back to the bucket midpoint.
   for (unsigned int n = 0; n < 9; ++n) {
-    h.addValue(0x0fffffffffffffff);
+    h.addValue(0x0fff'ffff'ffff'ffff);
   }
 
   int64_t estimate = h.getPercentileEstimate(0.95);
-  EXPECT_EQ(0x0f80000000000000, estimate);
+  EXPECT_EQ(0x0f80'0000'0000'0000, estimate);
 }
 
 // A below-min average with magnitude above 2^53 must stay bit-exact:
@@ -181,10 +181,10 @@ TEST(Histogram, TestOverflowBucket) {
 TEST(Histogram, BelowMinLargeAverageStaysExact) {
   // min_ sits 100 below a double-representable boundary; the single sub-min
   // value is 20 below min_, and rounds up past min_ in double precision.
-  constexpr int64_t kMin = 0x7FFFFFFFFFFFFC00 - 100;
+  constexpr int64_t kMin = 0x7FFF'FFFF'FFFF'FC00 - 100;
   Histogram<int64_t> h(1, kMin, kMin + 100);
   h.addValue(kMin - 20);
-  EXPECT_EQ(int64_t(0x7FFFFFFFFFFFFC00), h.getPercentileEstimate(0.25));
+  EXPECT_EQ(int64_t(0x7FFF'FFFF'FFFF'FC00), h.getPercentileEstimate(0.25));
 }
 
 TEST(Histogram, TestDouble) {
@@ -597,18 +597,18 @@ TEST(Histogram, FloatingPointRepeatedValue) {
 
 // Batched repeated adds round once, unlike sequential clamped adds.
 TEST(Histogram, FloatingPointRepeatedValueBatchedRounding) {
-  Histogram<float> h(33554432.0f, 0.0f, 67108864.0f);
-  h.addValue(16777216.0f);
+  Histogram<float> h(33'554'432.0f, 0.0f, 67'108'864.0f);
+  h.addValue(16'777'216.0f);
   h.addRepeatedValue(1.0f, 2);
-  // A single 16777216 + 2: both exactly representable.
-  EXPECT_EQ(16777218.0f, h.getBucketByIndex(1).sum);
+  // A single 16'777'216 + 2: both exactly representable.
+  EXPECT_EQ(16'777'218.0f, h.getBucketByIndex(1).sum);
 
-  Histogram<float> g(33554432.0f, 0.0f, 67108864.0f);
-  g.addValue(16777216.0f);
+  Histogram<float> g(33'554'432.0f, 0.0f, 67'108'864.0f);
+  g.addValue(16'777'216.0f);
   g.addValue(1.0f);
   g.addValue(1.0f);
-  // Sequential: 16777216 + 1 rounds back to 16777216, twice.
-  EXPECT_EQ(16777216.0f, g.getBucketByIndex(1).sum);
+  // Sequential: 16'777'216 + 1 rounds back to 16'777'216, twice.
+  EXPECT_EQ(16'777'216.0f, g.getBucketByIndex(1).sum);
 }
 
 // Floating-point overflow relaxes to infinity rather than clamping at the
@@ -775,10 +775,10 @@ void checkRepeatedAgainstReference(uint64_t iterations, uint64_t maxN) {
 TEST(Histogram, RepeatedValueMatchesClampedLoop) {
   checkRepeatedAgainstReference<int8_t>(0, 0);
   checkRepeatedAgainstReference<uint8_t>(0, 0);
-  checkRepeatedAgainstReference<int16_t>(100000, 1000);
-  checkRepeatedAgainstReference<uint16_t>(100000, 1000);
-  checkRepeatedAgainstReference<int32_t>(50000, 1000000);
-  checkRepeatedAgainstReference<uint32_t>(50000, 1000000);
-  checkRepeatedAgainstReference<int64_t>(50000, 1000000);
-  checkRepeatedAgainstReference<uint64_t>(50000, 1000000);
+  checkRepeatedAgainstReference<int16_t>(100'000, 1000);
+  checkRepeatedAgainstReference<uint16_t>(100'000, 1000);
+  checkRepeatedAgainstReference<int32_t>(50'000, 1'000'000);
+  checkRepeatedAgainstReference<uint32_t>(50'000, 1'000'000);
+  checkRepeatedAgainstReference<int64_t>(50'000, 1'000'000);
+  checkRepeatedAgainstReference<uint64_t>(50'000, 1'000'000);
 }
