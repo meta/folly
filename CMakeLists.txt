@@ -1481,10 +1481,6 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     SOURCES
     ThreadCachedArenaTest.cpp
     TEST
-    memory_mallctl_helper_test
-    SOURCES
-    MallctlHelperTest.cpp
-    TEST
     memory_uninitialized_test
     SOURCES
     UninitializedTest.cpp
@@ -2254,6 +2250,18 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
       target_link_libraries(string_benchmark PRIVATE Boost::headers)
     endif ()
   endif ()
+
+  if (FOLLY_USE_JEMALLOC)
+    folly_define_tests(
+      DIRECTORY memory/test/
+        TEST memory_mallctl_helper_test SOURCES MallctlHelperTest.cpp
+    )
+    find_library(FOLLY_JEMALLOC_LIB jemalloc)
+    if (FOLLY_JEMALLOC_LIB)
+      target_link_libraries(fbstring_test PRIVATE ${FOLLY_JEMALLOC_LIB})
+      target_link_libraries(memory_mallctl_helper_test PRIVATE ${FOLLY_JEMALLOC_LIB})
+    endif()
+  endif()
 
   if (${LIBSODIUM_FOUND})
     folly_define_tests(
