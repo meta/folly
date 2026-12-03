@@ -173,6 +173,17 @@
 #define FOLLY_ATTR_GNU_MAY_ALIAS
 #endif
 
+#if defined(_MSC_VER)
+// MSVC's __has_cpp_attribute rejects the keyword 'const' (C2278), so do not
+// evaluate __has_cpp_attribute(gnu::const) there. The rseq query attribute is
+// unused on Windows, so empty is safe.
+#define FOLLY_ATTR_GNU_CONST
+#elif __has_cpp_attribute(gnu::const)
+#define FOLLY_ATTR_GNU_CONST gnu::const
+#else
+#define FOLLY_ATTR_GNU_CONST
+#endif
+
 #if __has_cpp_attribute(gnu::pure)
 #define FOLLY_ATTR_GNU_PURE gnu::pure
 #else

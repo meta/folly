@@ -1,0 +1,15 @@
+load("@fbsource//tools/build_defs/dirsync:fb_dirsync_cpp_unittest.bzl", "fb_dirsync_cpp_unittest")
+load("@fbsource//xplat/pfh/triage_InfrastructureSupermoduleOptou:DEFS.bzl", "triage_InfrastructureSupermoduleOptou")
+
+oncall("fbcode_entropy_wardens_folly")
+
+fb_dirsync_cpp_unittest(
+    name = "rseq_test",
+    srcs = ["RseqTest.cpp"],
+    feature = triage_InfrastructureSupermoduleOptou,
+    deps = [
+        "//folly/portability:gtest",
+        "//folly/portability:sched",
+        "//folly/system/os/linux/glibc:rseq",
+    ],
+)
