@@ -39,6 +39,7 @@
 #include <folly/io/async/test/IoUringTestUtil.h>
 #include <folly/io/async/test/TFOUtil.h>
 #include <folly/io/async/test/Util.h>
+#include <folly/io/async/testing/AsyncSocketTestCallbacks.h>
 #include <folly/io/async/testing/MockAsyncSocketLegacyObserver.h>
 #include <folly/io/async/testing/MockAsyncSocketObserver.h>
 #include <folly/net/testing/MockNetOpsDispatcher.h>

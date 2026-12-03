@@ -29,7 +29,7 @@
 #include <folly/io/async/AsyncTransport.h>
 #include <folly/io/async/EventBase.h>
 #include <folly/io/async/ssl/SSLErrors.h>
-#include <folly/io/async/test/CallbackStateEnum.h>
+#include <folly/io/async/testing/CallbackStateEnum.h>
 #include <folly/portability/Sockets.h>
 #include <folly/portability/Unistd.h>
 #include <folly/testing/TestUtil.h>

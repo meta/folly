@@ -10,6 +10,7 @@ fb_dirsync_cpp_unittest(
     deps = [
         "//folly/io/async/fdsock:async_fd_socket",
         "//folly/io/async/test:async_socket_test_lib",
+        "//folly/io/async/testing:async_socket_test_callbacks",
         "//folly/portability:gmock",
         "//folly/portability:gtest",
     ],

@@ -17,7 +17,7 @@
 #pragma once
 
 #include <folly/io/async/AsyncSocket.h>
-#include <folly/io/async/test/CallbackStateEnum.h>
+#include <folly/io/async/testing/CallbackStateEnum.h>
 
 namespace folly::test {
 

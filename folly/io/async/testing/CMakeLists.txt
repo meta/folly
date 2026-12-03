@@ -172,6 +172,7 @@ if (FOLLY_HAVE_OPENSSL)
       folly_io_async_async_transport
       folly_io_async_server_socket
       folly_io_async_ssl_ssl_errors
+      folly_io_async_testing_callback_state_enum
       folly_network_address
       folly_portability_sockets
       folly_portability_unistd

@@ -24,6 +24,7 @@
 #include <folly/io/async/IoUringSetupRetry.h>
 #include <folly/io/async/test/AsyncSocketTest.h>
 #include <folly/io/async/test/ConnCallback.h>
+#include <folly/io/async/testing/AsyncSocketTestCallbacks.h>
 
 #if FOLLY_HAS_LIBURING
 

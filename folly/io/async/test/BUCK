@@ -118,12 +118,12 @@ fb_dirsync_cpp_library(
     ],
     use_raw_headers = True,
     exported_deps = [
-        ":callback_state_enum",
         "//folly/io/async:async_base",
         "//folly/io/async:async_socket",
         "//folly/io/async:server_socket",
         "//folly/io/async/testing:async_socket_test_callbacks",  # @shim
         "//folly/io/async/testing:blocking_socket",
+        "//folly/io/async/testing:callback_state_enum",
         "//folly/io/async/testing:test_server_socket",
         "//folly/net:net_ops",
         "//folly/net:network_socket",
@@ -157,6 +157,7 @@ fb_dirsync_cpp_unittest(
         "//folly/io/async:async_socket",
         "//folly/io/async:scoped_event_base_thread",
         "//folly/io/async:server_socket",
+        "//folly/io/async/testing:async_socket_test_callbacks",
         "//folly/io/async/testing:mocks",
         "//folly/net:net_ops",
         "//folly/net:network_socket",
@@ -295,8 +296,8 @@ fb_dirsync_cpp_library(
     ],
     use_raw_headers = True,
     exported_deps = [
-        ":callback_state_enum",
         "//folly/io/async:async_socket",
+        "//folly/io/async/testing:callback_state_enum",
     ],
 )
 
@@ -671,6 +672,7 @@ fb_dirsync_cpp_library(
         "//folly/io/async:async_base",
         "//folly/io/async:async_transport",
         "//folly/io/async:io_uring_backend",
+        "//folly/io/async/testing:async_socket_test_callbacks",
         "//folly/portability:gtest",
     ],
 )

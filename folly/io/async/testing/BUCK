@@ -60,6 +60,7 @@ fb_dirsync_cpp_library(
         "//folly/portability:openssl",
     ],
     exported_deps = [
+        ":callback_state_enum",
         "//folly:network_address",
         "//folly/io/async:async_base",
         "//folly/io/async:async_socket",
@@ -67,7 +68,6 @@ fb_dirsync_cpp_library(
         "//folly/io/async:async_transport",
         "//folly/io/async:server_socket",
         "//folly/io/async/ssl:ssl_errors",
-        "//folly/io/async/test:callback_state_enum",
         "//folly/io/async/test:ssl_test_certs",
         "//folly/portability:sockets",
         "//folly/portability:unistd",

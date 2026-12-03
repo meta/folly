@@ -16,6 +16,7 @@
 
 #include <folly/io/async/fdsock/AsyncFdSocket.h>
 #include <folly/io/async/test/AsyncSocketTest.h>
+#include <folly/io/async/testing/AsyncSocketTestCallbacks.h>
 #include <folly/portability/GMock.h> // for matchers like HasSubstr
 #include <folly/portability/GTest.h>
 
