@@ -15,6 +15,7 @@
  */
 
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <map>
 #include <random>
@@ -35,9 +36,12 @@
 #include <folly/io/async/test/AsyncIoUringSocketTestHelper.h>
 #include <folly/io/async/test/AsyncSocketTest.h>
 #include <folly/io/async/test/AsyncSocketTest2.h>
+#include <folly/io/async/test/ConnCallback.h>
 #include <folly/io/async/test/IoUringTestFixture.h>
+#include <folly/portability/Fcntl.h>
 #include <folly/portability/GTest.h>
 #include <folly/portability/Sockets.h>
+#include <folly/portability/SysResource.h>
 #include <folly/portability/Unistd.h>
 #include <folly/system/Shell.h>
 #include <folly/testing/SocketAddressTestHelper.h>
@@ -45,6 +49,30 @@
 namespace folly {
 
 namespace {
+
+std::vector<int> exhaustFileDescriptorsInChild() {
+  struct rlimit limit;
+  CHECK_EQ(getrlimit(RLIMIT_CORE, &limit), 0);
+  limit.rlim_cur = 0;
+  CHECK_EQ(setrlimit(RLIMIT_CORE, &limit), 0);
+  CHECK_EQ(getrlimit(RLIMIT_NOFILE, &limit), 0);
+  if (limit.rlim_cur > 64) {
+    limit.rlim_cur = 64;
+  }
+  CHECK_EQ(setrlimit(RLIMIT_NOFILE, &limit), 0);
+  std::vector<int> fds;
+  while (true) {
+    int fd = ::dup(STDERR_FILENO);
+    if (fd < 0) {
+      break;
+    }
+    fds.push_back(fd);
+  }
+  CHECK_EQ(errno, EMFILE);
+  CHECK_EQ(::socket(AF_INET, SOCK_STREAM, 0), -1);
+  CHECK_EQ(errno, EMFILE);
+  return fds;
+}
 
 class FutureWriteCallback : public AsyncWriter::WriteCallback {
  public:
@@ -64,6 +92,69 @@ class FutureWriteCallback : public AsyncWriter::WriteCallback {
 };
 
 } // namespace
+
+TEST_P(AsyncIoUringSocketTest, ConnectReportsEmfileAndFreshTransportRetries) {
+  AsyncIoUringSocket::UniquePtr socket(new AsyncIoUringSocket(base.get()));
+  const auto deathTestStyle = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(
+      {
+        auto fds = exhaustFileDescriptorsInChild();
+        test::ConnCallback callback;
+        size_t errors = 0;
+        callback.errorCallback = [&] {
+          ++errors;
+          CHECK(socket->error());
+          CHECK(!socket->connecting());
+          CHECK_EQ(socket->getNetworkSocket(), NetworkSocket{});
+          socket.reset();
+        };
+        socket->connect(&callback, SocketAddress("127.0.0.1", 1));
+        CHECK(!socket);
+        CHECK_EQ(errors, 1);
+        CHECK_EQ(callback.state, test::STATE_FAILED);
+        CHECK_EQ(
+            callback.exception.getType(), AsyncSocketException::INTERNAL_ERROR);
+        CHECK_EQ(callback.exception.getErrno(), EMFILE);
+        for (int fd : fds) {
+          CHECK_EQ(::close(fd), 0);
+        }
+        auto connection = makeConnected();
+        CHECK(connection.client->transport->good());
+        CHECK_EQ(errors, 1);
+        ::_exit(0);
+      },
+      ::testing::ExitedWithCode(0),
+      "");
+  GTEST_FLAG_SET(death_test_style, deathTestStyle);
+}
+
+TEST_P(AsyncIoUringSocketTest, ConnectReportsInvalidBoundFdWithoutDoubleClose) {
+  AsyncIoUringSocket::UniquePtr socket(new AsyncIoUringSocket(base.get()));
+  int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  ASSERT_GE(fd, 0);
+  ASSERT_EQ(::close(fd), 0);
+  test::ConnCallback callback;
+  socket->connect(
+      &callback,
+      SocketAddress("127.0.0.1", 1),
+      std::chrono::milliseconds(0),
+      {},
+      NetworkSocket{fd});
+  EXPECT_EQ(callback.state, test::STATE_FAILED);
+  EXPECT_EQ(callback.exception.getErrno(), EBADF);
+  EXPECT_TRUE(socket->error());
+  EXPECT_EQ(socket->getNetworkSocket(), NetworkSocket{});
+  test::ConnCallback retryCallback;
+  socket->connect(&retryCallback, SocketAddress("127.0.0.1", 1));
+  EXPECT_EQ(retryCallback.state, test::STATE_FAILED);
+  EXPECT_EQ(retryCallback.exception.getType(), AsyncSocketException::NOT_OPEN);
+  ASSERT_EQ(::dup(STDERR_FILENO), fd);
+  socket.reset();
+  backend->loopPoll();
+  EXPECT_GE(::fcntl(fd, F_GETFD), 0);
+  EXPECT_EQ(::close(fd), 0);
+}
 
 class ScarcityReadCallback : public AsyncReader::ReadCallback {
  public:

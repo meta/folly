@@ -1013,6 +1013,7 @@ fb_dirsync_cpp_unittest(
     deps = [
         ":async_io_uring_socket_test_helper",
         ":async_socket_test_lib",
+        ":conn_callback",
         ":io_uring_test_fixture",
         "//folly:file_util",
         "//folly:subprocess",
@@ -1024,8 +1025,10 @@ fb_dirsync_cpp_unittest(
         "//folly/io/async:io_uring_backend",
         "//folly/io/async:io_uring_event",
         "//folly/io/async:server_socket",
+        "//folly/portability:fcntl",
         "//folly/portability:gtest",
         "//folly/portability:sockets",
+        "//folly/portability:sys_resource",
         "//folly/portability:unistd",
         "//folly/system:shell",
         "//folly/testing:socket_address_test_helper",

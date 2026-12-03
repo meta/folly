@@ -57,9 +57,8 @@ int ensureSocketReturnCode(int x, char const* message) {
 
 NetworkSocket makeConnectSocket(SocketAddress const& peerAddress) {
   int fd = ensureSocketReturnCode(
-      ::socket(peerAddress.getFamily(), SOCK_STREAM, 0),
+      ::socket(peerAddress.getFamily(), SOCK_STREAM | SOCK_CLOEXEC, 0),
       "failed to create socket");
-  ensureSocketReturnCode(fcntl(fd, F_SETFD, FD_CLOEXEC), "set cloexec");
 
   // copied from folly::AsyncSocket, default enable TCP_NODELAY
   // If setNoDelay() fails, we continue anyway; this isn't a fatal error.
@@ -239,18 +238,19 @@ void AsyncIoUringSocket::connect(
         AsyncSocketException::NOT_OPEN, "connection in flight", -1));
     return;
   }
-  if (fd_ != NetworkSocket{}) {
+  if (state_ != State::None || fd_ != NetworkSocket{}) {
     if (auto* fd = std::get_if<NetworkSocket>(&bindOptions)) {
       fileops::close(fd->toFd());
     }
     callback->connectErr(AsyncSocketException(
-        AsyncSocketException::NOT_OPEN, "connection is connected", -1));
+        AsyncSocketException::NOT_OPEN, "connection is not in initial state"));
     return;
   }
   connectCallback_ = callback;
   peerAddress_ = address;
 
-  if (auto* boundFd = std::get_if<NetworkSocket>(&bindOptions)) {
+  auto* boundFd = std::get_if<NetworkSocket>(&bindOptions);
+  if (boundFd) {
     struct sockaddr_storage peerAddr{};
     socklen_t peerLen = sizeof(peerAddr);
     if (::getpeername(
@@ -262,9 +262,16 @@ void AsyncIoUringSocket::connect(
           AsyncSocketException::INVALID_STATE, "boundFd is already connected"));
       return;
     }
-    setFd(*boundFd);
-  } else {
-    setFd(makeConnectSocket(address));
+  }
+  try {
+    setFd(boundFd ? *boundFd : makeConnectSocket(address));
+  } catch (const AsyncSocketException& ex) {
+    state_ = State::Error;
+    connectEndTime_ = std::chrono::steady_clock::now();
+    connectSqe_.reset();
+    connectCallback_ = nullptr;
+    callback->connectErr(ex);
+    return;
   }
 
   {
@@ -2018,7 +2025,8 @@ void AsyncIoUringSocket::setFd(NetworkSocket ns) {
     registerFd();
   } catch (std::exception const& e) {
     LOG(ERROR) << "unable to setFd " << ns.toFd() << " : " << e.what();
-    fileops::close(ns.toFd());
+    fileops::close(std::exchange(fd_, {}).toFd());
+    usedFd_ = -1;
     throw;
   }
   // Only actually enable zero copy receive if the socket is not from loopback.
