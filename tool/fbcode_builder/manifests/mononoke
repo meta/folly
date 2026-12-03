@@ -19,7 +19,7 @@ build_doc = true
 workspace_dir = eden/mononoke
 
 [github.actions]
-rust_version = 1.91
+rust_version = 1.95
 build_type = MinSizeRel
 
 [shipit.pathmap]
