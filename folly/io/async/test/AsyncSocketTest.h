@@ -16,12 +16,12 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 
 #include <folly/io/async/AsyncSocket.h>
 #include <folly/io/async/EventBaseBackendBase.h>
 #include <folly/io/async/test/CallbackStateEnum.h>
-#include <folly/io/async/test/ConnCallback.h>
 #include <folly/io/async/testing/BlockingSocket.h>
 #include <folly/net/NetOps.h>
 #include <folly/net/NetworkSocket.h>
@@ -78,8 +78,8 @@ class WriteCallback
   std::atomic<size_t> numIoBufCount;
   std::atomic<size_t> numIoBufBytes;
   folly::AsyncSocketException exception;
-  VoidCallback successCallback;
-  VoidCallback errorCallback;
+  std::function<void()> successCallback;
+  std::function<void()> errorCallback;
   ReleaseIOBufCallback* releaseIOBufCallback;
   size_t writeStartingInvocations{0};
   bool releaseIOBufCallbackCalled{false};
@@ -232,7 +232,7 @@ class ReadCallback : public folly::AsyncTransport::ReadCallback {
   folly::AsyncSocketException exception;
   std::vector<Buffer> buffers;
   Buffer currentBuffer;
-  VoidCallback dataAvailableCallback;
+  std::function<void()> dataAvailableCallback;
   const size_t maxBufferSz;
 };
 
@@ -522,7 +522,7 @@ class ZeroCopyReadCallback : public folly::AsyncTransport::ReadCallback {
   StateEnum state;
   folly::AsyncSocketException exception;
   Buffer currentBuffer, currentZeroCopyBuffer;
-  VoidCallback dataAvailableCallback;
+  std::function<void()> dataAvailableCallback;
   const size_t maxBufferSz;
   std::unique_ptr<folly::IOBuf> data_;
 };

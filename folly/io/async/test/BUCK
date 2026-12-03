@@ -119,7 +119,6 @@ fb_dirsync_cpp_library(
     use_raw_headers = True,
     exported_deps = [
         ":callback_state_enum",
-        ":conn_callback",
         "//folly/io/async:async_base",
         "//folly/io/async:async_socket",
         "//folly/io/async:server_socket",
@@ -143,6 +142,7 @@ fb_dirsync_cpp_unittest(
     deps = [
         "fbsource//xplat/folly/io/async:io_uring_backend",
         ":async_socket_test_lib",  # @manual
+        ":conn_callback",
         ":io_uring_test_util",
         ":tfo_util",
         ":util",
@@ -658,6 +658,7 @@ fb_dirsync_cpp_library(
     deps = [
         "fbsource//third-party/glog:glog",
         ":async_socket_test_lib",
+        ":conn_callback",
         "//folly/io/async:async_socket",
         "//folly/io/async:io_uring_setup_retry",
     ],
