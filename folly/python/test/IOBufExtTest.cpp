@@ -627,5 +627,104 @@ TEST_F(IOBufExtTest, testFreeCallbackShouldNotMistakeAReusedInterpreter) {
   }
 }
 
+// With no executor, both remaining routes reach the main interpreter, so a
+// buffer another interpreter owns must be left alone rather than decref'd
+// there. That includes a legacy subinterpreter sharing the main lock, which the
+// fallback used to release safely: telling the two apart needs internal API,
+// so it is leaked too.
+void noExecutorSubOwned(PyGILState_STATE& gstate, bool legacy) {
+  std::unique_ptr<folly::IOBuf> iobuf;
+  PyObject* subBytes = nullptr;
+  Py_ssize_t subInitial = 0;
+  Py_ssize_t subAfter = -1;
+  std::atomic<int> phase{0};
+
+  PyGILState_Release(gstate);
+  PyThreadState* saved = PyEval_SaveThread();
+
+  std::thread owner([&]() {
+    PyThreadState* sub = nullptr;
+    PyGILState_STATE ownerGil{};
+    PyThreadState* ownerMain = nullptr;
+    if (legacy) {
+      ownerGil = PyGILState_Ensure();
+      ownerMain = PyThreadState_Get();
+      sub = Py_NewInterpreter();
+    } else {
+#if PY_VERSION_HEX >= 0x030c0000
+      PyInterpreterConfig config = _PyInterpreterConfig_INIT;
+      if (PyStatus_Exception(Py_NewInterpreterFromConfig(&sub, &config))) {
+        sub = nullptr;
+      }
+#endif
+    }
+    if (sub == nullptr) {
+      if (legacy) {
+        PyThreadState_Swap(ownerMain);
+        PyGILState_Release(ownerGil);
+      }
+      phase.store(9, std::memory_order_release);
+      return;
+    }
+    subBytes = PyBytes_FromStringAndSize("noexec", 6);
+    subInitial = Py_REFCNT(subBytes);
+    // No executor at all: the release goes straight to the fallback.
+    iobuf = iobuf_from_memoryview(
+        nullptr, subBytes, PyBytes_AS_STRING(subBytes), 6);
+    phase.store(1, std::memory_order_release);
+    PyThreadState* parked = PyEval_SaveThread();
+    while (phase.load(std::memory_order_acquire) != 3) {
+      std::this_thread::yield();
+    }
+    PyEval_RestoreThread(parked);
+    subAfter = Py_REFCNT(subBytes);
+    for (auto i = subAfter; i > 0; --i) {
+      Py_DECREF(subBytes);
+    }
+    Py_EndInterpreter(sub);
+    if (legacy) {
+      PyThreadState_Swap(ownerMain);
+      PyGILState_Release(ownerGil);
+    }
+  });
+
+  int observed;
+  while ((observed = phase.load(std::memory_order_acquire)) == 0) {
+    std::this_thread::yield();
+  }
+  if (observed == 9) {
+    owner.join();
+    PyEval_RestoreThread(saved);
+    gstate = PyGILState_Ensure();
+    GTEST_SKIP() << "subinterpreters unavailable in this build";
+  }
+
+  std::thread([&iobuf]() { iobuf.reset(); }).join();
+
+  PyEval_RestoreThread(saved);
+  gstate = PyGILState_Ensure();
+  Py_MakePendingCalls();
+  PyGILState_Release(gstate);
+  saved = PyEval_SaveThread();
+
+  phase.store(3, std::memory_order_release);
+  owner.join();
+  PyEval_RestoreThread(saved);
+  gstate = PyGILState_Ensure();
+
+  // Leaked rather than decref'd under an interpreter that does not own it.
+  EXPECT_EQ(subAfter, subInitial + 1);
+}
+
+#if PY_VERSION_HEX >= 0x030c0000 // >= 3.12, own-GIL subinterpreters
+TEST_F(IOBufExtTest, testNoExecutorSubOwnedReleaseIsNotRunInMainInterpreter) {
+  noExecutorSubOwned(gstate_, /* legacy */ false);
+}
+#endif
+
+TEST_F(IOBufExtTest, testNoExecutorLegacySubOwnedReleaseIsLeaked) {
+  noExecutorSubOwned(gstate_, /* legacy */ true);
+}
+
 } // namespace
 } // namespace folly::python

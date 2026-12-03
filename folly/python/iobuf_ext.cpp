@@ -95,6 +95,14 @@ void releasePyBuffer(void* /* buf */, void* userData) {
       // if we have the GIL, we can just decref the object.
       Py_DECREF(pyObject);
     } else if (!scheduleDecref(*py_data, pyObject)) {
+      // No executor. Both remaining routes reach the main interpreter --
+      // Py_AddPendingCall runs only there, and PyGILState_Ensure attaches
+      // there -- so neither can release an object another interpreter owns.
+      if (py_data->interpId !=
+          PyInterpreterState_GetID(PyInterpreterState_Main())) {
+        delete py_data;
+        return;
+      }
       // The task must take the GIL itself: deallocating without it is
       // undefined behavior (faults on Windows).
       /*
