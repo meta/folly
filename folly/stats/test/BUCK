@@ -74,6 +74,7 @@ fb_dirsync_cpp_unittest(
     deps = [
         "//folly/portability:gtest",
         "//folly/stats:histogram",
+        "//folly/stats/detail:bucket",
     ],
 )
 

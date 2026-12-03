@@ -17,13 +17,13 @@
 #pragma once
 
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <ostream>
 #include <stdexcept>
 #include <string>
-#include <type_traits>
 #include <vector>
 
 #include <folly/CPortability.h>
@@ -141,6 +141,8 @@ class HistogramBuckets {
   /**
    * Computes the total number of values stored across all buckets.
    *
+   * Saturates at UINT64_MAX instead of wrapping.
+   *
    * Runs in O(numBuckets)
    *
    * @param countFn A function that takes a const BucketType&, and returns the
@@ -243,23 +245,15 @@ class Histogram {
   /* Add a data point to the histogram */
   void addValue(ValueType value) {
     Bucket& bucket = buckets_.getByValue(value);
-    // NOTE: Overflow is handled elsewhere and tests check this
-    // behavior (see HistogramTest.cpp TestOverflow* tests).
-    // TODO: It would be nice to handle overflow here and redesign this class.
-    auto const addend = to_unsigned(value);
-    bucket.sum = static_cast<ValueType>(to_unsigned(bucket.sum) + addend);
-    bucket.count += 1;
+    detail::addHelper(bucket.sum, value);
+    detail::addHelper(bucket.count, uint64_t(1));
   }
 
   /* Add multiple same data points to the histogram */
   void addRepeatedValue(ValueType value, uint64_t nSamples) {
     Bucket& bucket = buckets_.getByValue(value);
-    // NOTE: Overflow is handled elsewhere and tests check this
-    // behavior (see HistogramTest.cpp TestOverflow* tests).
-    // TODO: It would be nice to handle overflow here and redesign this class.
-    auto const addend = to_unsigned(value) * nSamples;
-    bucket.sum = static_cast<ValueType>(to_unsigned(bucket.sum) + addend);
-    bucket.count += nSamples;
+    detail::repeatedValueHelper(bucket.sum, value, nSamples);
+    detail::addHelper(bucket.count, nSamples);
   }
 
   /*
@@ -271,13 +265,12 @@ class Histogram {
    */
   void removeValue(ValueType value) {
     Bucket& bucket = buckets_.getByValue(value);
-    // NOTE: Overflow is handled elsewhere and tests check this
-    // behavior (see HistogramTest.cpp TestOverflow* tests).
-    // TODO: It would be nice to handle overflow here and redesign this class.
-    if (bucket.count > 0) {
-      auto const subtrahend = to_unsigned(value);
-      bucket.sum = static_cast<ValueType>(to_unsigned(bucket.sum) - subtrahend);
+    if (bucket.count > 0) [[likely]] {
+      detail::subtractHelper(bucket.sum, value);
       bucket.count -= 1;
+      if (bucket.count == 0) [[unlikely]] {
+        bucket.sum = ValueType();
+      }
     } else {
       bucket.sum = ValueType();
       bucket.count = 0;
@@ -287,10 +280,12 @@ class Histogram {
   /* Remove multiple same data points from the histogram */
   void removeRepeatedValue(ValueType value, uint64_t nSamples) {
     Bucket& bucket = buckets_.getByValue(value);
-    // TODO: It would be nice to handle overflow here.
-    if (bucket.count >= nSamples) {
-      bucket.sum -= value * nSamples;
+    if (bucket.count >= nSamples) [[likely]] {
+      detail::subtractRepeatedHelper(bucket.sum, value, nSamples);
       bucket.count -= nSamples;
+      if (bucket.count == 0) [[unlikely]] {
+        bucket.sum = ValueType();
+      }
     } else {
       bucket.sum = ValueType();
       bucket.count = 0;
@@ -315,7 +310,11 @@ class Histogram {
     }
 
     for (size_t i = 0; i < buckets_.getNumBuckets(); i++) {
-      buckets_.getByIndex(i) -= hist.buckets_.getByIndex(i);
+      auto& bucket = buckets_.getByIndex(i);
+      bucket -= hist.buckets_.getByIndex(i);
+      if (bucket.count == 0) [[unlikely]] {
+        bucket.sum = ValueType();
+      }
     }
   }
 
@@ -387,6 +386,8 @@ class Histogram {
   /**
    * Computes the total number of values stored across all buckets.
    *
+   * Saturates at UINT64_MAX instead of wrapping.
+   *
    * Runs in O(numBuckets)
    */
   uint64_t computeTotalCount() const {
@@ -442,32 +443,37 @@ class Histogram {
   };
   struct AvgFromBucket {
     ValueType operator()(const Bucket& bucket) const {
-      if (bucket.count == 0) {
+      if (bucket.count == 0) [[unlikely]] {
         return ValueType(0);
       }
-      // Cast bucket.count to a signed integer type.  This ensures that we
-      // perform division properly here: If bucket.sum is a signed integer
-      // type but we divide by an unsigned number, unsigned division will be
-      // performed and bucket.sum will be converted to unsigned first.
-      // If bucket.sum is unsigned, the code will still do unsigned division
-      // correctly.
-      //
-      // The only downside is if bucket.count is large enough to be negative
-      // when treated as signed.  That should be extremely unlikely, though.
-      return bucket.sum / static_cast<int64_t>(bucket.count);
+      if constexpr (std::integral<ValueType>) {
+        // Exact integer division whenever the count fits in int64_t: this
+        // is bit-exact at all magnitudes, including sums above 2^53 where
+        // the floating-point path below would round (rounding up across a
+        // bucket bound trips the overflow guard in the estimator). Counts
+        // above INT64_MAX -- i.e. saturated counts -- do not fit int64_t
+        // (a narrowed divisor turns negative, and INT64_MIN / -1 is
+        // undefined behavior, SIGFPE on x86-64), so those fall through to
+        // floating point below.
+        if (bucket.count <= uint64_t(std::numeric_limits<int64_t>::max())) {
+          if constexpr (std::signed_integral<ValueType>) {
+            const int64_t q = static_cast<int64_t>(bucket.sum) /
+                static_cast<int64_t>(bucket.count);
+            return static_cast<ValueType>(q);
+          } else {
+            const uint64_t q = static_cast<uint64_t>(bucket.sum) / bucket.count;
+            return static_cast<ValueType>(q);
+          }
+        }
+      }
+      // Divide in floating point and clamp. This handles saturated counts
+      // that no longer fit int64_t, and keeps the sign correct for
+      // floating-point types at saturated counts.
+      return detail::avgHelper<ValueType>(bucket.sum, bucket.count);
     }
   };
 
  private:
-  template <typename S>
-  static constexpr auto to_unsigned(S s) {
-    if constexpr (std::is_integral_v<S>) {
-      return static_cast<std::make_unsigned_t<S>>(s);
-    } else {
-      return s;
-    }
-  }
-
   detail::HistogramBuckets<ValueType, Bucket> buckets_;
 };
 

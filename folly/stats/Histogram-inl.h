@@ -16,10 +16,12 @@
 
 #pragma once
 
+#include <limits>
 #include <stdexcept>
 
 #include <glog/logging.h>
 
+#include <folly/ConstexprMath.h>
 #include <folly/Conv.h>
 #include <folly/lang/Exception.h>
 
@@ -75,7 +77,9 @@ uint64_t HistogramBuckets<T, BucketType>::computeTotalCount(
     CountFn countFromBucket) const {
   uint64_t count = 0;
   for (size_t n = 0; n < buckets_.size(); ++n) {
-    count += countFromBucket(const_cast<const BucketType&>(buckets_[n]));
+    uint64_t bucketCount =
+        countFromBucket(const_cast<const BucketType&>(buckets_[n]));
+    addHelper(count, bucketCount);
   }
   return count;
 }
@@ -105,13 +109,13 @@ size_t HistogramBuckets<T, BucketType>::getPercentileBucketIdx(
     uint64_t bucketCount =
         countFromBucket(const_cast<const BucketType&>(buckets_[n]));
     counts[n] = bucketCount;
-    totalCount += bucketCount;
+    addHelper(totalCount, bucketCount);
   }
 
   // If there are no elements, just return the lowest bucket.
   // Note that we return bucket 1, which is the first bucket in the
   // histogram range; bucket 0 is for all values below min_.
-  if (totalCount == 0) {
+  if (totalCount == 0) [[unlikely]] {
     // Set lowPct and highPct both to 0.
     // getPercentileEstimate() will recognize this to mean that the histogram
     // is empty.
@@ -138,7 +142,7 @@ size_t HistogramBuckets<T, BucketType>::getPercentileBucketIdx(
     }
 
     prevPct = curPct;
-    curCount += counts[idx];
+    addHelper(curCount, counts[idx]);
     curPct = static_cast<double>(curCount) / totalCount;
     if (pct <= curPct) {
       // This is the desired bucket
@@ -164,12 +168,12 @@ T HistogramBuckets<T, BucketType>::getPercentileEstimate(
   double highPct;
   size_t bucketIdx =
       getPercentileBucketIdx(pct, countFromBucket, &lowPct, &highPct);
-  if (lowPct == 0.0 && highPct == 0.0) {
+  if (lowPct == 0.0 && highPct == 0.0) [[unlikely]] {
     // Invalid range -- the buckets must all be empty
     // Return the default value for ValueType.
     return ValueType();
   }
-  if (lowPct == highPct) {
+  if (lowPct == highPct) [[unlikely]] {
     // Unlikely to have exact equality,
     // but just return the bucket average in this case.
     // We handle this here to avoid division by 0 below.
@@ -186,15 +190,11 @@ T HistogramBuckets<T, BucketType>::getPercentileEstimate(
   ValueType high;
   if (bucketIdx == 0) {
     if (kIsExact && min_ < avg) {
-      // This normally shouldn't happen.  This bucket is only supposed to track
-      // values less than min_.  Most likely this means that integer overflow
-      // occurred, and the code in avgFromBucket() returned a huge value
-      // instead of a small one.  Just return the minimum possible value for
-      // now.
-      //
-      // (Note that if the counter keeps being decremented, eventually it will
-      // wrap and become small enough that we won't detect this any more, and
-      // we will return bogus information.)
+      // This normally shouldn't happen: this bucket only tracks values less
+      // than min_. Saturation pins a sum at a global limit while its count
+      // keeps growing (or merges combine saturated buckets), so the average
+      // can leave the bucket range. Just return the minimum possible value
+      // for now.
       LOG(ERROR) << "invalid average value in histogram minimum bucket: " << avg
                  << " > " << min_ << ": possible integer overflow?";
       return getBucketMin(bucketIdx);
@@ -202,15 +202,26 @@ T HistogramBuckets<T, BucketType>::getPercentileEstimate(
     // For the below-min bucket, just assume the lowest value ever seen is
     // twice as far away from min_ as avg.
     high = min_;
-    low = high - (2 * (high - avg));
-    // Adjust low in case it wrapped
-    if (low > avg) {
+    if constexpr (std::integral<ValueType>) {
+      // The average can saturate at the most negative value; extrapolate
+      // with clamped arithmetic instead of overflowing. Clamp only the
+      // final bound so the doubled-distance model holds whenever the bound
+      // is representable.
+      auto dist = constexpr_sub_overflow_clamped(high, avg);
+      low = constexpr_sub_overflow_clamped(avg, dist);
+    } else {
+      low = high - (2 * (high - avg));
+    }
+    // Restore low <= avg ordering when a saturated distance pushes the
+    // clamped extrapolation above avg.
+    if (low > avg) [[unlikely]] {
       low = std::numeric_limits<ValueType>::min();
     }
   } else if (bucketIdx == buckets_.size() - 1) {
     if (kIsExact && avg < max_) {
-      // Most likely this means integer overflow occurred.  See the comments
-      // above in the minimum case.
+      // The same defensive case as in the minimum bucket above: saturation
+      // can move the average outside the bucket range. Just return the
+      // maximum possible value for now.
       LOG(ERROR) << "invalid average value in histogram maximum bucket: " << avg
                  << " < " << max_ << ": possible integer overflow?";
       return getBucketMax(bucketIdx);
@@ -218,18 +229,24 @@ T HistogramBuckets<T, BucketType>::getPercentileEstimate(
     // Similarly for the above-max bucket, assume the highest value ever seen
     // is twice as far away from max_ as avg.
     low = max_;
-    high = low + (2 * (avg - low));
-    // Adjust high in case it wrapped
-    if (high < avg) {
+    if constexpr (std::integral<ValueType>) {
+      auto dist = constexpr_sub_overflow_clamped(avg, low);
+      high = constexpr_add_overflow_clamped(avg, dist);
+    } else {
+      high = low + (2 * (avg - low));
+    }
+    // Restore high >= avg ordering when a saturated distance pushes the
+    // clamped extrapolation below avg.
+    if (high < avg) [[unlikely]] {
       high = std::numeric_limits<ValueType>::max();
     }
   } else {
     low = getBucketMin(bucketIdx);
     high = getBucketMax(bucketIdx);
     if (kIsExact && (avg < low || avg > high)) {
-      // Most likely this means an integer overflow occurred.
-      // See the comments above.  Return the midpoint between low and high
-      // as a best guess, since avg is meaningless.
+      // Saturation can move the average outside the bucket range; see the
+      // comments above. Return the midpoint between low and high as a best
+      // guess, since avg is meaningless.
       LOG(ERROR) << "invalid average value in histogram bucket: " << avg
                  << " not in range [" << low << ", " << high
                  << "]: possible integer overflow?";
@@ -245,7 +262,13 @@ T HistogramBuckets<T, BucketType>::getPercentileEstimate(
   // value.
   double medianPct = (lowPct + highPct) / 2.0;
   auto lerpEstimate = [](ValueType x0, ValueType x1, double t) {
-    return T(x0 + ((x1 - x0) * t));
+    if constexpr (std::integral<ValueType>) {
+      // Saturated averages can push the ValueType subtraction out of range;
+      // interpolate in double space instead, then clamp back into range.
+      return pctCastHelper<T>(double(x0) + ((double(x1) - double(x0)) * t));
+    } else {
+      return T(x0 + ((x1 - x0) * t));
+    }
   };
   if (pct < medianPct) {
     // Assume that the data points lower than the median of this bucket
