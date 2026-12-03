@@ -23,6 +23,7 @@
 #include <sys/timerfd.h>
 
 #include <array>
+#include <cerrno>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -104,7 +105,9 @@ void SignalRegistry::notify(int sig) {
   int fd = notifyFd_.load();
   if (fd >= 0) {
     uint8_t sigNum = static_cast<uint8_t>(sig);
-    fileops::write(fd, &sigNum, 1);
+    const int savedErrno = errno;
+    [[maybe_unused]] const auto written = fileops::write(fd, &sigNum, 1);
+    errno = savedErrno;
   }
 }
 
