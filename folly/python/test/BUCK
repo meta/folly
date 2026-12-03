@@ -1,9 +1,11 @@
 load("@fbcode_macros//build_defs:cpp_unittest.bzl", "cpp_unittest")
 load("@fbcode_macros//build_defs:cython_library.bzl", "CYTHON_DEFAULT_APPLE_SDKS", "CYTHON_DEFAULT_PLATFORMS", "cython_library")
 load("@fbcode_macros//build_defs:python_unittest.bzl", "python_unittest")
+load("@fbcode_macros//build_defs/lib:re_test_utils.bzl", "re_test_utils")
 load("@fbsource//tools/build_defs/dirsync:fb_dirsync_cpp_library.bzl", "fb_dirsync_cpp_library")
 load("@fbsource//tools/build_defs/dirsync:fb_dirsync_cpp_unittest.bzl", "fb_dirsync_cpp_unittest")
 load("@fbsource//tools/build_defs/dirsync:fb_dirsync_rule.bzl", "fb_dirsync_rule")
+load("@fbsource//tools/build_defs/testinfra:network_access_utils.bzl", "network_access_utils")
 load("@fbsource//tools/target_determinator/macros:ci.bzl", "ci")
 load("@fbsource//tools/target_determinator/macros:fbcode_ci_helpers.bzl", "fbcode_ci")
 load("../../defs.bzl", "fbcode_ci_default_labels", "folly_xplat_cxx_library", "folly_xplat_cxx_test")
@@ -340,6 +342,65 @@ fb_dirsync_cpp_library(
     ],
     exported_deps = [
         "fbsource//third-party/python:python",
+    ],
+)
+
+fb_dirsync_rule(
+    name = "request_context_first_load_sync",
+    srcs = ["request_context_first_load_sync.py"],
+    fbcode_rule = python_unittest,
+    network_access = network_access_utils.none(),
+    remote_execution = re_test_utils.remote_execution_linux_default(),
+    supports_static_listing = False,
+    target_compatible_with = ["ovr_config//os:linux"],
+    typing = True,
+    deps = [
+        "fbsource//third-party/pypi/later:later",
+        ":request_context_helper",
+        "//folly/python:request_context",
+    ],
+)
+
+fb_dirsync_rule(
+    name = "request_context_first_load_async",
+    srcs = ["request_context_first_load_async.py"],
+    fbcode_rule = python_unittest,
+    network_access = network_access_utils.none(),
+    remote_execution = re_test_utils.remote_execution_linux_default(),
+    supports_static_listing = False,
+    target_compatible_with = ["ovr_config//os:linux"],
+    typing = True,
+    deps = [
+        "fbsource//third-party/pypi/later:later",
+        ":request_context_helper",
+        "//folly/python:request_context",
+    ],
+)
+
+fb_dirsync_rule(
+    name = "request_context_first_load_empty",
+    srcs = ["request_context_first_load_empty.py"],
+    fbcode_rule = python_unittest,
+    network_access = network_access_utils.none(),
+    remote_execution = re_test_utils.remote_execution_linux_default(),
+    supports_static_listing = False,
+    target_compatible_with = ["ovr_config//os:linux"],
+    typing = True,
+    deps = ["//folly/python:request_context"],
+)
+
+fb_dirsync_rule(
+    name = "request_context_first_load_disabled",
+    srcs = ["request_context_first_load_disabled.py"],
+    fbcode_rule = python_unittest,
+    network_access = network_access_utils.none(),
+    remote_execution = re_test_utils.remote_execution_linux_default(),
+    supports_static_listing = False,
+    target_compatible_with = ["ovr_config//os:linux"],
+    typing = True,
+    deps = [
+        ":request_context_helper",
+        "//folly/python:request_context",
     ],
 )
 

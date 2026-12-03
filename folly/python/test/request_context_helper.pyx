@@ -77,3 +77,7 @@ def setContextInInterpreterReusingOwnerAddress():
     if reused < 0:
         raise RuntimeError("could not create a subinterpreter or import folly.request_context in it")
     return owner_set, later_set if reused else None
+
+
+def clearContext():
+    RequestContext.setContext(shared_ptr[RequestContext]())

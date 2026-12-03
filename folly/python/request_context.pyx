@@ -231,6 +231,7 @@ cdef void _setContextWatcher(const shared_ptr[RequestContext]& prev_ctx, const s
 
 if not DISABLE_MODULE:
     RequestContext.addSetContextWatcher(_setContextWatcher)
+    set_PyContext(RequestContext.saveContext())
 
 
 def ensure():
