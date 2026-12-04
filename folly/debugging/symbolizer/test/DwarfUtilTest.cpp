@@ -1037,6 +1037,67 @@ TEST(DwarfImpl, TreatsOffsetHighPcAsLowPcRelative) {
   EXPECT_TRUE(frame.location.hasFileAndLine);
 }
 
+TEST(DwarfImpl, ChecksRangesOfCompilationUnitWithoutLowPc) {
+  // DW_AT_low_pc is optional beside DW_AT_ranges; without it the list holds
+  // absolute addresses.
+  InlineUnit unit;
+  unit.abbrev.clear();
+  appendAbbreviation(
+      unit.abbrev,
+      kCompileUnitCode,
+      DW_TAG_compile_unit,
+      true,
+      {
+          {DW_AT_stmt_list, DW_FORM_sec_offset},
+          {DW_AT_comp_dir, DW_FORM_string},
+          {DW_AT_name, DW_FORM_string},
+          {DW_AT_ranges, DW_FORM_sec_offset},
+      });
+  appendAbbreviation(
+      unit.abbrev,
+      kSubprogramCode,
+      DW_TAG_subprogram,
+      true,
+      {
+          {DW_AT_low_pc, DW_FORM_addr},
+          {DW_AT_high_pc, DW_FORM_addr},
+          {DW_AT_name, DW_FORM_string},
+      });
+  appendULEB(unit.abbrev, 0); // end of the abbreviation table
+  appendULEB(unit.info, kCompileUnitCode);
+  append<uint32_t>(unit.info, 0); // DW_AT_stmt_list
+  appendCString(unit.info, "/build");
+  appendCString(unit.info, "main.cpp");
+  append<uint32_t>(unit.info, 0); // DW_AT_ranges
+  appendSubprogramDie(unit.info);
+  appendChildrenTerminator(unit.info); // subprogram
+  appendChildrenTerminator(unit.info); // compile unit
+  std::vector<uint8_t> ranges;
+  append<uint64_t>(ranges, kUnitLowPc);
+  append<uint64_t>(ranges, kUnitHighPc);
+  append<uint64_t>(ranges, 0); // end of list
+  append<uint64_t>(ranges, 0);
+  auto units = unit.units();
+  units.mainCompilationUnit.debugSections.debugRanges = ranges;
+  DwarfImpl dwarf(nullptr, units, LocationInfoMode::FULL);
+
+  SymbolizedFrame frame;
+  ASSERT_TRUE(dwarf.findLocation(
+      kUnitAddress,
+      frame,
+      folly::Range<SymbolizedFrame*>{},
+      ignoreParameterName));
+  EXPECT_STREQ("caller", frame.name);
+  EXPECT_TRUE(frame.location.hasFileAndLine);
+
+  SymbolizedFrame outside;
+  EXPECT_FALSE(dwarf.findLocation(
+      kUnitHighPc,
+      outside,
+      folly::Range<SymbolizedFrame*>{},
+      ignoreParameterName));
+}
+
 TEST(DwarfImpl, TreatsGnuAddrIndexHighPcAsAddress) {
   // The address table holds kUnitLowPc at index 0, so the subprogram range is
   // the empty [kUnitLowPc, kUnitLowPc): the query address is covered by the

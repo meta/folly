@@ -484,6 +484,17 @@ bool DwarfImpl::findLocation(
     return false;
   }
 
+  // Without DW_AT_low_pc, the range list was not checked above; it supplies
+  // any base address itself.
+  if (!foundAddress && rangesOffset && !seenLowPC) {
+    auto rangeMatch =
+        isAddressInRangeList(mainCu, address, folly::none, *rangesOffset);
+    if (rangeMatch.hasError() || !*rangeMatch) {
+      return false;
+    }
+    foundAddress = true;
+  }
+
   if (!foundAddress || !lineOffset) {
     return false;
   }
