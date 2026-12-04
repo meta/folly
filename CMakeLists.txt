@@ -2089,6 +2089,10 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     SOURCES
     StaticTracepointSectionTest.cpp
     DIRECTORY
+    tracing/test/
+      #Only meaningful on Linux with its bpf() system call
+      #TEST static_tracepoint_test SOURCES StaticTracepointTest.cpp StaticTracepointTestModule.cpp
+    DIRECTORY
     json/test/
     TEST
     json_dynamic_converter_test
