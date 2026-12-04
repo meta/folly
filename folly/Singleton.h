@@ -332,7 +332,6 @@ struct SingletonHolder : public SingletonHolderBase {
   inline static SingletonHolder<T>& singleton();
 
   inline T* get();
-  inline std::weak_ptr<T> get_weak();
   inline std::shared_ptr<T> try_get();
   inline folly::ReadMostlySharedPtr<T> try_get_fast();
   template <typename Func>
@@ -469,7 +468,7 @@ class SingletonVault {
    * Initialize all singletons which were marked as eager-initialized
    * (using `shouldEagerInit()`).  No return value.  Propagates exceptions
    * from constructors / create functions, as is the usual case when calling
-   * for example `Singleton<Foo>::get_weak()`.
+   * for example `Singleton<Foo>::try_get()`.
    */
   void doEagerInit();
 
@@ -480,7 +479,7 @@ class SingletonVault {
    *
    * If exceptions are thrown during initialization, this method will still
    * `post` the baton to indicate completion.  The exception will not propagate
-   * and future attempts to `try_get` or `get_weak` the failed singleton will
+   * and future attempts to `try_get` the failed singleton will
    * retry initialization.
    *
    * Sample usage:
@@ -661,18 +660,6 @@ class Singleton {
    */
   [[deprecated("Replaced by try_get")]] static T* get() {
     return getEntry().get();
-  }
-
-  /**
-   * Get a weak_ptr to the singleton.
-   *
-   * If you cannot lock the weak_ptr, this usually means the vault has been
-   * destroyed.
-   *
-   * Deprecated in favor of try_get().
-   */
-  [[deprecated("Replaced by try_get")]] static std::weak_ptr<T> get_weak() {
-    return getEntry().get_weak();
   }
 
   /**

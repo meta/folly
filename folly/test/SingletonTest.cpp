@@ -355,7 +355,8 @@ TEST(Singleton, SharedPtrUsage) {
 
   EXPECT_EQ(w1, w2);
 
-  auto weak_s1 = SingletonSharedPtrUsage<Watchdog>::get_weak();
+  std::weak_ptr<Watchdog> weak_s1 =
+      SingletonSharedPtrUsage<Watchdog>::try_get();
 
   auto shared_s1 = weak_s1.lock();
   EXPECT_EQ(shared_s1.get(), s1);
@@ -363,8 +364,7 @@ TEST(Singleton, SharedPtrUsage) {
   auto old_serial = shared_s1->serial_number;
 
   {
-    auto named_weak_s1 = SingletonSharedPtrUsage<Watchdog, ATag>::get_weak();
-    auto locked = named_weak_s1.lock();
+    auto locked = SingletonSharedPtrUsage<Watchdog, ATag>::try_get();
     EXPECT_NE(locked.get(), shared_s1.get());
   }
 
@@ -387,8 +387,7 @@ TEST(Singleton, SharedPtrUsage) {
 
   EXPECT_TRUE(weak_s1.expired());
 
-  auto empty_s1 = SingletonSharedPtrUsage<Watchdog>::get_weak();
-  EXPECT_FALSE(empty_s1.lock());
+  EXPECT_FALSE(SingletonSharedPtrUsage<Watchdog>::try_get());
 
   vault.reenableInstances();
 
@@ -404,8 +403,8 @@ TEST(Singleton, SharedPtrUsage) {
     EXPECT_NE(new_w1->serial_number, old_serial);
   }
 
-  auto new_s1_weak = SingletonSharedPtrUsage<Watchdog>::get_weak();
-  auto new_s1_shared = new_s1_weak.lock();
+  auto new_s1_shared = SingletonSharedPtrUsage<Watchdog>::try_get();
+  std::weak_ptr<Watchdog> new_s1_weak = new_s1_shared;
   std::thread t([new_s1_shared]() mutable {
     std::this_thread::sleep_for(std::chrono::seconds{2});
     new_s1_shared.reset();
@@ -615,7 +614,7 @@ TEST(Singleton, SingletonEagerInitSync) {
   EXPECT_FALSE(didEagerInit);
   vault.doEagerInit();
   EXPECT_TRUE(didEagerInit);
-  sing.get_weak(); // (avoid compile error complaining about unused var 'sing')
+  sing.try_get(); // (avoid compile error complaining about unused var 'sing')
 }
 
 namespace {
@@ -639,7 +638,7 @@ TEST(Singleton, SingletonEagerInitAsync) {
   eb.loop();
   done.wait();
   EXPECT_TRUE(didEagerInit);
-  sing.get_weak(); // (avoid compile error complaining about unused var 'sing')
+  sing.try_get(); // (avoid compile error complaining about unused var 'sing')
 }
 
 namespace {
@@ -728,7 +727,7 @@ TEST(Singleton, SingletonEagerInitParallel) {
 
     EXPECT_EQ(1, initCounter.load());
 
-    sing.get_weak(); // (avoid compile error complaining about unused var)
+    sing.try_get(); // (avoid compile error complaining about unused var)
   }
 }
 

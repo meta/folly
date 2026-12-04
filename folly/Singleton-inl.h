@@ -116,16 +116,6 @@ T* SingletonHolder<T>::get() {
 }
 
 template <typename T>
-std::weak_ptr<T> SingletonHolder<T>::get_weak() {
-  if (state_.load(std::memory_order_acquire) != SingletonHolderState::Living)
-      [[unlikely]] {
-    createInstance();
-  }
-
-  return instance_weak_core_cached_.get();
-}
-
-template <typename T>
 std::shared_ptr<T> SingletonHolder<T>::try_get() {
   if (state_.load(std::memory_order_acquire) != SingletonHolderState::Living)
       [[unlikely]] {
