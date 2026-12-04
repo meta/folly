@@ -17,6 +17,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 
 #include <glog/logging.h>
@@ -236,6 +237,33 @@ class hazptr_obj_list {
   }
 }; // hazptr_obj_list
 
+/// hazptr_obj_cohort_options
+///
+/// The cohort publishes a batch to the default domain when the pending
+/// retirement count exceeds `retire_buffer_limit`, which must be in [0, 255].
+///
+/// With a buffer limit of `N` and no overlapping retirements, only 1 in every
+/// `N + 1` retirements to the cohort pushes a batch to the domain. The default
+/// limit of 19 preserves the previous flush threshold of 20.
+///
+/// Lower limits reduce buffering but increase pushes to the shared domain.
+/// A push can make the retiring thread run a domain reclamation pass to find
+/// unprotected, and therefore reclamation-safe, objects.
+///
+/// A reclamation pass can hold a tagged-shard lock for a long time while
+/// matching retired objects from all cohorts in the shard against hazard
+/// pointers. Waiting for that lock can substantially delay the retirement
+/// that triggered the pass. Larger buffer limits give retirements fewer
+/// opportunities to encounter that wait, but do not shorten it.
+///
+/// For untagged, link-counted objects, a larger buffer makes it more likely
+/// that related retirements are checked in the same hazard-pointer scan.
+/// This can let the domain reclaim a chain of unprotected objects connected
+/// by immutable links in one pass.
+struct hazptr_obj_cohort_options {
+  uint8_t retire_buffer_limit = 19;
+};
+
 /**
  *  hazptr_obj_cohort
  *
@@ -254,21 +282,24 @@ class hazptr_obj_cohort {
   using List = hazptr_detail::linked_list<Obj>;
   using SharedList = hazptr_detail::shared_head_tail_list<Obj, Atom>;
 
-  static constexpr int kThreshold = 20;
-
   SharedList l_;
   Atom<int> count_;
   Atom<bool> active_;
   Atom<bool> pushed_to_domain_tagged_;
+  const uint8_t retire_buffer_limit_;
   Atom<Obj*> safe_list_top_;
 
  public:
   /** Constructor */
   hazptr_obj_cohort() noexcept
+      : hazptr_obj_cohort(hazptr_obj_cohort_options{}) {}
+
+  explicit hazptr_obj_cohort(hazptr_obj_cohort_options options) noexcept
       : l_(),
         count_(0),
         active_(true),
         pushed_to_domain_tagged_{false},
+        retire_buffer_limit_{options.retire_buffer_limit},
         safe_list_top_{nullptr} {}
 
   /** Not copyable or moveable */
@@ -381,7 +412,7 @@ class hazptr_obj_cohort {
   /** check_threshold_push */
   void check_threshold_push() {
     auto c = count();
-    while (c >= kThreshold) {
+    while (c > retire_buffer_limit_) {
       if (cas_count(c, 0)) {
         List ll = l_.pop_all();
         if (ll.head() && ll.head()->tagged()) {

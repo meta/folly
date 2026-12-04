@@ -1960,6 +1960,32 @@ TEST(HazptrTest, dsched_cohort) {
   cohort_test<DeterministicAtomic>();
 }
 
+TEST(HazptrTest, cohort_retire_buffer_limit) {
+  constexpr uint8_t buffer_limits[] = {0, 2, 255};
+  hazptr_cleanup();
+  for (uint8_t buffer_limit : buffer_limits) {
+    SCOPED_TRACE(static_cast<int>(buffer_limit));
+    c_.clear();
+    hazptr_obj_cohort<std::atomic> cohort(
+        folly::hazptr_obj_cohort_options{.retire_buffer_limit = buffer_limit});
+    auto retire = [&] {
+      auto p = new Node<std::atomic>;
+      p->set_cohort_no_tag(&cohort);
+      p->retire();
+    };
+
+    for (int i = 0; i < buffer_limit; ++i) {
+      retire();
+    }
+    hazptr_cleanup();
+    EXPECT_EQ(c_.dtors(), 0);
+
+    retire();
+    hazptr_cleanup();
+    EXPECT_EQ(c_.dtors(), buffer_limit + 1);
+  }
+}
+
 TEST(HazptrTest, cohort_recursive_destruction) {
   cohort_recursive_destruction_test();
 }
