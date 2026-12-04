@@ -725,20 +725,7 @@ class ConcurrentSkipList<T, Comp, NodeAlloc, MAX_HEIGHT>::Skipper {
 
   Skipper(const Accessor& accessor) : accessor_(accessor) { init(); }
 
-  void init() {
-    // need to cache the head node
-    NodeType* head_node = head();
-    headHeight_ = head_node->height();
-    for (int i = 0; i < headHeight_; ++i) {
-      preds_[i] = head_node;
-      succs_[i] = head_node->skip(i);
-    }
-    int max_layer = maxLayer();
-    for (int i = 0; i < max_layer; ++i) {
-      hints_[i] = uint8_t(i + 1);
-    }
-    hints_[max_layer] = max_layer;
-  }
+  void init() { initFromHead(head()); }
 
   // advance to the next node in the list.
   Skipper& operator++() {
@@ -800,23 +787,47 @@ class ConcurrentSkipList<T, Comp, NodeAlloc, MAX_HEIGHT>::Skipper {
     }
     hints_[layer] = lyr; // update the hint
 
-    int foundLayer = SkipListType::findInsertionPoint(
-        preds_[lyr], lyr, data, preds_, succs_);
+    NodeType* pred = preds_[lyr];
+    if (pred == cachedHead_) {
+      // a retired head's links stop tracking insertions after head growth
+      if (NodeType* currentHead = head(); currentHead != pred) {
+        initFromHead(currentHead);
+        pred = currentHead;
+        lyr = maxLayer();
+      }
+    }
+    int foundLayer =
+        SkipListType::findInsertionPoint(pred, lyr, data, preds_, succs_);
     if (foundLayer < 0) {
       return false;
     }
 
     DCHECK(succs_[0] != nullptr)
-        << "lyr=" << lyr << "; max_layer=" << max_layer;
+        << "lyr=" << lyr << "; max_layer=" << maxLayer();
     return !succs_[0]->markedForRemoval();
   }
 
  private:
+  void initFromHead(NodeType* headNode) {
+    cachedHead_ = headNode;
+    headHeight_ = headNode->height();
+    for (int i = 0; i < headHeight_; ++i) {
+      preds_[i] = headNode;
+      succs_[i] = headNode->skip(i);
+    }
+    int max_layer = maxLayer();
+    for (int i = 0; i < max_layer; ++i) {
+      hints_[i] = uint8_t(i + 1);
+    }
+    hints_[max_layer] = max_layer;
+  }
+
   NodeType* head() const {
     return accessor_.skiplist()->head_.load(std::memory_order_acquire);
   }
 
   Accessor accessor_;
+  const NodeType* cachedHead_;
   int headHeight_;
   NodeType *succs_[MAX_HEIGHT], *preds_[MAX_HEIGHT];
   uint8_t hints_[MAX_HEIGHT];

@@ -418,6 +418,49 @@ TEST(ConcurrentSkipList, ConcurrentAccess) {
   testConcurrentAccess(1000000, 100000, kMaxValue);
 }
 
+struct ComparisonCountingLess {
+  static inline size_t comparisons = 0;
+
+  bool operator()(int lhs, int rhs) const {
+    ++comparisons;
+    return lhs < rhs;
+  }
+};
+
+TEST(ConcurrentSkipList, SkipperSeekAfterHeadGrowth) {
+  using List = ConcurrentSkipList<int, ComparisonCountingLess>;
+  constexpr int kKeys = 1024;
+  auto list = List::create(1);
+  list.add(0);
+  list.add(2 * kKeys);
+  list.add(2 * kKeys + 1);
+  List::Skipper stale(list);
+  ASSERT_EQ(1, stale.maxLayer());
+
+  // retire the two-level head before populating its missing key range
+  for (int i = 2; i < 16; ++i) {
+    list.add(2 * kKeys + i);
+  }
+  for (int key = 1; key <= kKeys; ++key) {
+    list.add(key);
+  }
+  List::Skipper fresh(list);
+  ASSERT_GT(fresh.maxLayer(), stale.maxLayer());
+
+  auto seek = [](List::Skipper& skipper) {
+    for (int key = 1; key <= kKeys; ++key) {
+      ASSERT_TRUE(skipper.to(key)) << key;
+      EXPECT_EQ(key, *skipper);
+    }
+  };
+  ComparisonCountingLess::comparisons = 0;
+  ASSERT_NO_FATAL_FAILURE(seek(fresh));
+  auto fresh_comparisons = ComparisonCountingLess::comparisons;
+  ComparisonCountingLess::comparisons = 0;
+  ASSERT_NO_FATAL_FAILURE(seek(stale));
+  EXPECT_LE(ComparisonCountingLess::comparisons, 2 * fresh_comparisons);
+}
+
 struct NonTrivialValue {
   static std::atomic<int> InstanceCounter;
   static const int kBadPayLoad;
