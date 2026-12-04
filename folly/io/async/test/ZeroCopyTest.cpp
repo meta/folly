@@ -519,7 +519,8 @@ TEST(ZeroCopyStateTransferTest, TransferLetsNewSocketReapCompletion) {
   // were in flight at handoff time. An empty IOBuf keeps buffered-bytes
   // accounting at zero so the move is exercised without a real write.
   CountingReleaseCb cb;
-  src->addZeroCopyBuf(std::make_unique<folly::IOBuf>(), &cb);
+  src->addZeroCopyBuf(
+      std::make_unique<folly::IOBuf>(), &cb, /*allocatedBytes=*/0);
 
   dst->moveZeroCopyStateFrom(*src);
 

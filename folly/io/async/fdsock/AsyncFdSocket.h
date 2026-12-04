@@ -181,8 +181,11 @@ class AsyncFdSocket : public AsyncSocket {
   void swapFdReadStateWith(AsyncFdSocket* other);
 
  protected:
+  using AsyncSocket::releaseIOBuf;
   void releaseIOBuf(
-      std::unique_ptr<folly::IOBuf>, ReleaseIOBufCallback*) override;
+      std::unique_ptr<folly::IOBuf>,
+      ReleaseIOBufCallback*,
+      size_t allocatedBytes) override;
 
  private:
   class FdSendMsgParamsCallback : public SendMsgParamsCallback {

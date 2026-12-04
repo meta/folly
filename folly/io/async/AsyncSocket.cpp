@@ -256,6 +256,7 @@ class AsyncSocket::BytesWriteRequest : public AsyncSocket::WriteRequest {
       uint32_t partialWritten,
       uint32_t bytesWritten,
       unique_ptr<IOBuf>&& ioBuf,
+      size_t allocatedBytes,
       WriteFlags flags) {
     assert(opCount > 0);
     // Since we put a variable size iovec array at the end
@@ -281,15 +282,18 @@ class AsyncSocket::BytesWriteRequest : public AsyncSocket::WriteRequest {
         partialWritten,
         bytesWritten,
         std::move(ioBuf),
+        allocatedBytes,
         flags);
   }
 
   void destroy() override {
     auto* FOLLY_NONNULL socket = CHECK_NOTNULL(socket_);
     if (ioBuf_ && socket->containsZeroCopyBuf(ioBuf_.get())) {
-      socket->setZeroCopyBuf(std::move(ioBuf_), releaseIOBufCallback_);
+      socket->setZeroCopyBuf(
+          std::move(ioBuf_), releaseIOBufCallback_, allocatedBytes_);
     } else {
-      socket->releaseIOBuf(std::move(ioBuf_), releaseIOBufCallback_);
+      socket->releaseIOBuf(
+          std::move(ioBuf_), releaseIOBufCallback_, allocatedBytes_);
     }
     this->~BytesWriteRequest();
     free(this);
@@ -314,7 +318,9 @@ class AsyncSocket::BytesWriteRequest : public AsyncSocket::WriteRequest {
     if (bytesWritten_) {
       if (socket_->isZeroCopyRequest(writeFlags)) {
         if (isComplete()) {
-          socket_->addZeroCopyBuf(std::move(ioBuf_), releaseIOBufCallback_);
+          socket_->addZeroCopyBuf(
+              std::move(ioBuf_), releaseIOBufCallback_, allocatedBytes_);
+          allocatedBytes_ = 0;
         } else {
           socket_->addZeroCopyBuf(ioBuf_.get());
         }
@@ -323,7 +329,9 @@ class AsyncSocket::BytesWriteRequest : public AsyncSocket::WriteRequest {
         // with zero copy but not the last one
         if (isComplete() && zeroCopyRequest_ &&
             socket_->containsZeroCopyBuf(ioBuf_.get())) {
-          socket_->setZeroCopyBuf(std::move(ioBuf_), releaseIOBufCallback_);
+          socket_->setZeroCopyBuf(
+              std::move(ioBuf_), releaseIOBufCallback_, allocatedBytes_);
+          allocatedBytes_ = 0;
         }
       }
     }
@@ -349,7 +357,12 @@ class AsyncSocket::BytesWriteRequest : public AsyncSocket::WriteRequest {
         for (uint32_t i = opsWritten_; i != 0; --i) {
           assert(ioBuf_);
           auto next = ioBuf_->pop();
-          socket_->releaseIOBuf(std::move(ioBuf_), releaseIOBufCallback_);
+          // `pop()` left `ioBuf_` alone in its chain.
+          const size_t bufBytes = ioBuf_->capacity();
+          DCHECK_GE(allocatedBytes_, bufBytes);
+          allocatedBytes_ -= bufBytes;
+          socket_->releaseIOBuf(
+              std::move(ioBuf_), releaseIOBufCallback_, bufBytes);
           ioBuf_ = std::move(next);
         }
       }
@@ -376,12 +389,14 @@ class AsyncSocket::BytesWriteRequest : public AsyncSocket::WriteRequest {
       uint32_t partialBytes,
       uint32_t bytesWritten,
       unique_ptr<IOBuf>&& ioBuf,
+      size_t allocatedBytes,
       WriteFlags flags)
       : AsyncSocket::WriteRequest(socket, callbackWithState),
         opCount_(opCount),
         opIndex_(0),
         flags_(flags),
         ioBuf_(std::move(ioBuf)),
+        allocatedBytes_(allocatedBytes),
         opsWritten_(0),
         partialBytes_(partialBytes),
         bytesWritten_(bytesWritten) {
@@ -408,6 +423,9 @@ class AsyncSocket::BytesWriteRequest : public AsyncSocket::WriteRequest {
   bool zeroCopyRequest_{
       false}; ///< if we sent any part of the ioBuf_ with zerocopy
   unique_ptr<IOBuf> ioBuf_; ///< underlying IOBuf, or nullptr if N/A
+  // Chain capacity of `ioBuf_`, as accounted in the socket's
+  // `allocatedBytesBuffered_`.
+  size_t allocatedBytes_;
 
   // for consume(), how much we wrote on the last write
   uint32_t opsWritten_; ///< complete ops written
@@ -1706,7 +1724,9 @@ void AsyncSocket::adjustZeroCopyFlags(folly::WriteFlags& flags) {
 }
 
 void AsyncSocket::addZeroCopyBuf(
-    std::unique_ptr<folly::IOBuf>&& buf, ReleaseIOBufCallback* cb) {
+    std::unique_ptr<folly::IOBuf>&& buf,
+    ReleaseIOBufCallback* cb,
+    size_t allocatedBytes) {
   uint32_t id = getNextZeroCopyBufId();
   folly::IOBuf* ptr = buf.get();
 
@@ -1716,6 +1736,7 @@ void AsyncSocket::addZeroCopyBuf(
   CHECK(p.buf_.get() == nullptr);
   p.buf_ = std::move(buf);
   p.cb_ = cb;
+  p.allocatedBytes_ = allocatedBytes;
 }
 
 void AsyncSocket::addZeroCopyBuf(folly::IOBuf* ptr) {
@@ -1732,7 +1753,10 @@ void AsyncSocket::releaseZeroCopyBuf(uint32_t id) {
   auto iter1 = idZeroCopyBufInfoMap_.find(ptr);
   CHECK(iter1 != idZeroCopyBufInfoMap_.end());
   if (0 == --iter1->second.count_) {
-    releaseIOBuf(std::move(iter1->second.buf_), iter1->second.cb_);
+    releaseIOBuf(
+        std::move(iter1->second.buf_),
+        iter1->second.cb_,
+        iter1->second.allocatedBytes_);
     idZeroCopyBufInfoMap_.erase(iter1);
   }
 
@@ -1767,7 +1791,7 @@ void AsyncSocket::moveZeroCopyStateFrom(AsyncSocket& other) {
   // consistent (mirrors detachIOBuf, which runs when a completion is reaped).
   for (const auto& [ptr, info] : other.idZeroCopyBufInfoMap_) {
     if (info.buf_) {
-      const size_t bytes = info.buf_->computeChainCapacity();
+      const size_t bytes = info.allocatedBytes_;
       DCHECK_GE(other.allocatedBytesBuffered_, bytes);
       other.allocatedBytesBuffered_ -= bytes;
       allocatedBytesBuffered_ += bytes;
@@ -1835,7 +1859,9 @@ void AsyncSocket::forceReleaseZeroCopyBufs() {
 }
 
 void AsyncSocket::setZeroCopyBuf(
-    std::unique_ptr<folly::IOBuf>&& buf, ReleaseIOBufCallback* cb) {
+    std::unique_ptr<folly::IOBuf>&& buf,
+    ReleaseIOBufCallback* cb,
+    size_t allocatedBytes) {
   folly::IOBuf* ptr = buf.get();
   auto iter = idZeroCopyBufInfoMap_.find(ptr);
   CHECK(iter != idZeroCopyBufInfoMap_.end());
@@ -1844,6 +1870,7 @@ void AsyncSocket::setZeroCopyBuf(
 
   p.buf_ = std::move(buf);
   p.cb_ = cb;
+  p.allocatedBytes_ = allocatedBytes;
 }
 
 bool AsyncSocket::containsZeroCopyBuf(folly::IOBuf* ptr) {
@@ -1887,17 +1914,28 @@ void AsyncSocket::processZeroCopyMsg(const cmsghdr& cmsg) {
 }
 
 void AsyncSocket::detachIOBuf(const folly::IOBuf& buf) {
-  size_t bytes = buf.computeChainCapacity();
+  detachIOBufBytes(buf.computeChainCapacity());
+}
+
+void AsyncSocket::detachIOBufBytes(size_t bytes) {
   DCHECK_GE(allocatedBytesBuffered_, bytes);
   allocatedBytesBuffered_ -= bytes;
 }
 
 void AsyncSocket::releaseIOBuf(
     std::unique_ptr<folly::IOBuf> buf, ReleaseIOBufCallback* callback) {
+  const size_t allocatedBytes = buf ? buf->computeChainCapacity() : 0;
+  releaseIOBuf(std::move(buf), callback, allocatedBytes);
+}
+
+void AsyncSocket::releaseIOBuf(
+    std::unique_ptr<folly::IOBuf> buf,
+    ReleaseIOBufCallback* callback,
+    size_t allocatedBytes) {
   if (!buf) {
     return;
   }
-  detachIOBuf(*buf);
+  detachIOBufBytes(allocatedBytes);
   if (callback) {
     callback->releaseIOBuf(std::move(buf));
   }
@@ -2195,13 +2233,18 @@ void AsyncSocket::writeImpl(
   auto* releaseIOBufCallback =
       callback ? callback->getReleaseIOBufCallback() : nullptr;
 
+  // Chain capacity of the part of `ioBuf` still owned here, as accounted in
+  // `allocatedBytesBuffered_`.
+  size_t allocatedBytes = 0;
+
   SCOPE_EXIT {
-    releaseIOBuf(std::move(ioBuf), releaseIOBufCallback);
+    releaseIOBuf(std::move(ioBuf), releaseIOBufCallback, allocatedBytes);
   };
 
   totalAppBytesScheduledForWrite_ += totalBytes;
   if (ioBuf) {
-    allocatedBytesBuffered_ += ioBuf->computeChainCapacity();
+    allocatedBytes = ioBuf->computeChainCapacity();
+    allocatedBytesBuffered_ += allocatedBytes;
   }
 
   if (shutdownFlags_ & (SHUT_WRITE | SHUT_WRITE_PENDING)) {
@@ -2272,9 +2315,11 @@ void AsyncSocket::writeImpl(
         } else if (countWritten == count) {
           // done, add the whole buffer
           if (countWritten && isZeroCopyRequest(flags)) {
-            addZeroCopyBuf(std::move(ioBuf), releaseIOBufCallback);
+            addZeroCopyBuf(
+                std::move(ioBuf), releaseIOBufCallback, allocatedBytes);
           } else {
-            releaseIOBuf(std::move(ioBuf), releaseIOBufCallback);
+            releaseIOBuf(
+                std::move(ioBuf), releaseIOBufCallback, allocatedBytes);
           }
 
           // We successfully wrote everything.
@@ -2315,6 +2360,7 @@ void AsyncSocket::writeImpl(
           partialWritten,
           uint32_t(bytesWritten),
           std::move(ioBuf),
+          allocatedBytes,
           flags);
     } catch (const std::exception& ex) {
       // we mainly expect to catch std::bad_alloc here
@@ -2337,7 +2383,11 @@ void AsyncSocket::writeImpl(
       for (uint32_t i = countWritten; i != 0; --i) {
         assert(ioBuf);
         auto next = ioBuf->pop();
-        releaseIOBuf(std::move(ioBuf), cb);
+        // `pop()` left `ioBuf` alone in its chain.
+        const size_t bufBytes = ioBuf->capacity();
+        DCHECK_GE(allocatedBytes, bufBytes);
+        allocatedBytes -= bufBytes;
+        releaseIOBuf(std::move(ioBuf), cb, bufBytes);
         ioBuf = std::move(next);
       }
     }

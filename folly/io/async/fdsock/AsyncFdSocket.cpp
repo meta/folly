@@ -170,9 +170,11 @@ void AsyncFdSocket::swapFdReadStateWith(AsyncFdSocket* other) {
 }
 
 void AsyncFdSocket::releaseIOBuf(
-    std::unique_ptr<folly::IOBuf> buf, ReleaseIOBufCallback* callback) {
+    std::unique_ptr<folly::IOBuf> buf,
+    ReleaseIOBufCallback* callback,
+    size_t allocatedBytes) {
   sendMsgCob_.destroyFdsForWriteTag(WriteRequestTag{buf.get()});
-  AsyncSocket::releaseIOBuf(std::move(buf), callback);
+  AsyncSocket::releaseIOBuf(std::move(buf), callback, allocatedBytes);
 }
 
 std::pair<

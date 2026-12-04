@@ -1919,10 +1919,14 @@ class AsyncSocket
   uint32_t getNextZeroCopyBufId() { return zeroCopyBufId_++; }
   void adjustZeroCopyFlags(folly::WriteFlags& flags);
   void addZeroCopyBuf(
-      std::unique_ptr<folly::IOBuf>&& buf, ReleaseIOBufCallback* cb);
+      std::unique_ptr<folly::IOBuf>&& buf,
+      ReleaseIOBufCallback* cb,
+      size_t allocatedBytes);
   void addZeroCopyBuf(folly::IOBuf* ptr);
   void setZeroCopyBuf(
-      std::unique_ptr<folly::IOBuf>&& buf, ReleaseIOBufCallback* cb);
+      std::unique_ptr<folly::IOBuf>&& buf,
+      ReleaseIOBufCallback* cb,
+      size_t allocatedBytes);
   bool containsZeroCopyBuf(folly::IOBuf* ptr);
   void releaseZeroCopyBuf(uint32_t id);
 
@@ -1934,7 +1938,14 @@ class AsyncSocket
   void releaseIOBuf(
       std::unique_ptr<folly::IOBuf> buf,
       ReleaseIOBufCallback* callback) override;
+  // `allocatedBytes` is the chain capacity of `buf`, as accounted in
+  // `allocatedBytesBuffered_`.
+  virtual void releaseIOBuf(
+      std::unique_ptr<folly::IOBuf> buf,
+      ReleaseIOBufCallback* callback,
+      size_t allocatedBytes);
   void detachIOBuf(const folly::IOBuf& buf) override;
+  void detachIOBufBytes(size_t bytes);
 
   ReadCode processZeroCopyRead();
   ReadCode processNormalRead();
@@ -2011,6 +2022,8 @@ class AsyncSocket
     uint32_t count_{0};
     ReleaseIOBufCallback* cb_{nullptr};
     std::unique_ptr<folly::IOBuf> buf_;
+    // Chain capacity of `buf_`, as accounted in `allocatedBytesBuffered_`.
+    size_t allocatedBytes_{0};
   };
 
   std::unordered_map<uint32_t, folly::IOBuf*> idZeroCopyBufPtrMap_;
