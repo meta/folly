@@ -2016,7 +2016,6 @@ fb_dirsync_cpp_library(
 
 fb_dirsync_cpp_library(
     name = "micro_spin_lock",
-    headers = ["MicroSpinLock.h"],
     use_raw_headers = True,
     exported_deps = ["//folly/synchronization:micro_spin_lock"],
 )

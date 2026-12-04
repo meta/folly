@@ -139,7 +139,7 @@ Wrappers around [`__builtin_expect`](http://gcc.gnu.org/onlinedocs/gcc/Other-Bui
 
 Memory allocation helpers, particularly when using jemalloc.
 
-#### `MicroSpinLock.h`
+#### `synchronization/MicroSpinLock.h`
 
 A really, *really* small spinlock for fine-grained locking of lots of teeny-tiny data.
 

@@ -823,7 +823,6 @@ folly_add_library(
 
 folly_add_library(
   NAME micro_spin_lock
-  HEADERS MicroSpinLock.h
   EXPORTED_DEPS folly_synchronization_micro_spin_lock
 )
 
