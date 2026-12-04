@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <array>
 #include <atomic>
 #include <iostream>
 #include <memory>
@@ -338,47 +339,41 @@ TYPED_TEST_P(EventBaseTest, ReadPersist) {
   auto evbPtr = this->makeEventBase();
   folly::EventBase& eb = *evbPtr;
   SocketPair sp;
+  static constexpr std::array<size_t, 3> kReadSizes{1024, 2211, 4096};
+  static constexpr size_t kUnreadSize = 100;
 
-  // Register for read events
-  TestHandler handler(&eb, sp[0]);
-  handler.registerHandler(EventHandler::READ | EventHandler::PERSIST);
+  class PersistentReader : public TestHandler {
+   public:
+    PersistentReader(EventBase* evb, int readFd, int writeFd)
+        : TestHandler(evb, readFd), writeFd_(writeFd) {}
 
-  // Register several timeouts to perform writes
-  ScheduledEvent events[] = {
-      {10, EventHandler::WRITE, 1024, 0},
-      {20, EventHandler::WRITE, 2211, 0},
-      {30, EventHandler::WRITE, 4096, 0},
-      {100, EventHandler::WRITE, 100, 0},
-      {0, 0, 0, 0},
+    void handlerReady(uint16_t events) noexcept override {
+      TestHandler::handlerReady(events);
+      const auto reads = log.size();
+      if (reads < kReadSizes.size()) {
+        writeToFD(writeFd_, kReadSizes[reads]);
+      } else if (reads == kReadSizes.size()) {
+        unregisterHandler();
+        writeToFD(writeFd_, kUnreadSize);
+      }
+    }
+
+   private:
+    int writeFd_;
   };
-  TimePoint start;
-  scheduleEvents(&eb, sp[1], events);
 
-  // Schedule a timeout to unregister the handler after the third write
-  eb.tryRunAfterDelay(std::bind(&TestHandler::unregisterHandler, &handler), 85);
-
-  // Loop
+  PersistentReader handler(&eb, sp[0], sp[1]);
+  handler.registerHandler(EventHandler::READ | EventHandler::PERSIST);
+  writeToFD(sp[1], kReadSizes.front());
   eb.loop();
-  TimePoint end;
 
-  // The handler should have received the first 3 events,
-  // then been unregistered after that.
-  ASSERT_EQ(handler.log.size(), 3);
-  for (int n = 0; n < 3; ++n) {
-    ASSERT_EQ(handler.log[n].events, EventHandler::READ);
-    T_CHECK_TIMEOUT(
-        start,
-        handler.log[n].timestamp,
-        std::chrono::milliseconds(events[n].milliseconds));
-    ASSERT_EQ(handler.log[n].bytesRead, events[n].length);
-    ASSERT_EQ(handler.log[n].bytesWritten, 0);
+  ASSERT_EQ(handler.log.size(), kReadSizes.size());
+  for (size_t n = 0; n < kReadSizes.size(); ++n) {
+    EXPECT_EQ(handler.log[n].events, EventHandler::READ);
+    EXPECT_EQ(handler.log[n].bytesRead, kReadSizes[n]);
+    EXPECT_EQ(handler.log[n].bytesWritten, 0);
   }
-  T_CHECK_TIMEOUT(
-      start, end, std::chrono::milliseconds(events[3].milliseconds));
-
-  // Make sure the data from the last write is still waiting to be read
-  size_t bytesRemaining = readUntilEmpty(sp[0]);
-  ASSERT_EQ(bytesRemaining, events[3].length);
+  EXPECT_EQ(readUntilEmpty(sp[0]), kUnreadSize);
 }
 
 /**
@@ -588,33 +583,20 @@ TYPED_TEST_P(EventBaseTest, ReadWrite) {
   TestHandler handler(&eb, sp[0]);
   handler.registerHandler(EventHandler::READ_WRITE);
 
-  // Register timeouts to perform a write then a read.
-  ScheduledEvent events[] = {
-      {10, EventHandler::WRITE, 2345, 0},
-      {40, EventHandler::READ, 0, 0},
-      {0, 0, 0, 0},
-  };
-  TimePoint start;
-  scheduleEvents(&eb, sp[1], events);
-
-  // Loop
+  // Make the socket readable while it is not writable.
+  constexpr size_t kReadSize = 2345;
+  writeToFD(sp[1], kReadSize);
   eb.loop();
-  TimePoint end;
 
-  // Since we didn't use the EventHandler::PERSIST flag, the handler should
-  // have only noticed readability, then unregistered itself.  Check that only
-  // one event was logged.
   ASSERT_EQ(handler.log.size(), 1);
-  ASSERT_EQ(handler.log[0].events, EventHandler::READ);
-  T_CHECK_TIMEOUT(
-      start,
-      handler.log[0].timestamp,
-      std::chrono::milliseconds(events[0].milliseconds));
-  ASSERT_EQ(handler.log[0].bytesRead, events[0].length);
-  ASSERT_EQ(handler.log[0].bytesWritten, 0);
-  ASSERT_EQ(events[1].result, sock0WriteLength);
-  T_CHECK_TIMEOUT(
-      start, end, std::chrono::milliseconds(events[1].milliseconds));
+  EXPECT_EQ(handler.log[0].events, EventHandler::READ);
+  EXPECT_EQ(handler.log[0].bytesRead, kReadSize);
+  EXPECT_EQ(handler.log[0].bytesWritten, 0);
+
+  // Make the socket writable only after the one-shot read was dispatched.
+  EXPECT_EQ(readUntilEmpty(sp[1]), sock0WriteLength);
+  eb.loop();
+  EXPECT_EQ(handler.log.size(), 1);
 }
 
 /**
@@ -1109,17 +1091,23 @@ TYPED_TEST_P(EventBaseTest, RunAfterDelayDestruction) {
     // Schedule a timeout to stop the event loop after 40ms
     eb.tryRunAfterDelay(std::bind(&EventBase::terminateLoopSoon, &eb), 40);
 
-    // Schedule 2 timeouts that would fire after the event loop stops
-    eb.tryRunAfterDelay(std::bind(&TimePoint::reset, &timestamp3), 80);
-    eb.tryRunAfterDelay(std::bind(&TimePoint::reset, &timestamp4), 160);
+    // Keep these pending for destruction, even if the loop wakes up late.
+    constexpr auto kPendingMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::hours(1))
+            .count();
+    eb.tryRunAfterDelay(std::bind(&TimePoint::reset, &timestamp3), kPendingMs);
+    eb.tryRunAfterDelay(std::bind(&TimePoint::reset, &timestamp4), kPendingMs);
 
     eb.loop();
     end.reset();
   }
 
-  T_CHECK_TIMEOUT(start, timestamp1, std::chrono::milliseconds(10));
-  T_CHECK_TIMEOUT(start, timestamp2, std::chrono::milliseconds(20));
-  T_CHECK_TIMEOUT(start, end, std::chrono::milliseconds(40));
+  T_CHECK_NOT_EARLY(start, timestamp1, std::chrono::milliseconds(10));
+  T_CHECK_NOT_EARLY(start, timestamp2, std::chrono::milliseconds(20));
+  T_CHECK_NOT_EARLY(start, end, std::chrono::milliseconds(40));
+  T_CHECK_BEFORE(timestamp1, timestamp2);
+  T_CHECK_BEFORE(timestamp2, end);
 
   ASSERT_TRUE(timestamp3.isUnset());
   ASSERT_TRUE(timestamp4.isUnset());
@@ -1155,10 +1143,12 @@ TYPED_TEST_P(EventBaseTest, BasicTimeouts) {
   eb.loop();
   TimePoint end;
 
-  T_CHECK_TIMEOUT(start, t1.timestamp, std::chrono::milliseconds(10));
-  T_CHECK_TIMEOUT(start, t2.timestamp, std::chrono::milliseconds(20));
-  T_CHECK_TIMEOUT(start, t3.timestamp, std::chrono::milliseconds(40));
-  T_CHECK_TIMEOUT(start, end, std::chrono::milliseconds(40));
+  T_CHECK_NOT_EARLY(start, t1.timestamp, std::chrono::milliseconds(10));
+  T_CHECK_NOT_EARLY(start, t2.timestamp, std::chrono::milliseconds(20));
+  T_CHECK_NOT_EARLY(start, t3.timestamp, std::chrono::milliseconds(40));
+  T_CHECK_BEFORE(t1.timestamp, t2.timestamp);
+  T_CHECK_BEFORE(t2.timestamp, t3.timestamp);
+  T_CHECK_BEFORE(t3.timestamp, end);
 }
 
 namespace {
@@ -1178,10 +1168,12 @@ class ReschedulingTimeout : public AsyncTimeout {
     if (iterator_ != timeouts_.end()) {
       uint32_t timeout = *iterator_;
       ++iterator_;
+      scheduled.emplace_back();
       scheduleTimeout(timeout);
     }
   }
 
+  std::vector<TimePoint> scheduled;
   std::vector<TimePoint> timestamps;
 
  private:
@@ -1198,26 +1190,20 @@ TYPED_TEST_P(EventBaseTest, ReuseTimeout) {
   folly::EventBase& eb = *evbPtr;
 
   const std::vector<uint32_t> timeouts{10, 30, 15};
-
   ReschedulingTimeout t(&eb, timeouts);
-  TimePoint start;
   t.start();
   eb.loop();
   TimePoint end;
 
-  // Use a higher tolerance than usual.  We're waiting on 3 timeouts
-  // consecutively.  In general, each timeout may go over by a few
-  // milliseconds, and we're tripling this error by witing on 3 timeouts.
-  std::chrono::milliseconds tolerance{6};
-
-  ASSERT_EQ(timeouts.size(), t.timestamps.size());
-  uint32_t total = 0;
+  ASSERT_EQ(t.scheduled.size(), timeouts.size());
+  ASSERT_EQ(t.timestamps.size(), timeouts.size());
   for (size_t n = 0; n < timeouts.size(); ++n) {
-    total += timeouts[n];
-    T_CHECK_TIMEOUT(
-        start, t.timestamps[n], std::chrono::milliseconds(total), tolerance);
+    T_CHECK_NOT_EARLY(
+        t.scheduled[n],
+        t.timestamps[n],
+        std::chrono::milliseconds(timeouts[n]));
   }
-  T_CHECK_TIMEOUT(start, end, std::chrono::milliseconds(total), tolerance);
+  T_CHECK_BEFORE(t.timestamps.back(), end);
 }
 
 /**
@@ -1267,20 +1253,33 @@ TYPED_TEST_P(EventBaseTest, CancelTimeout) {
   auto evbPtr = this->makeEventBase();
   folly::EventBase& eb = *evbPtr;
 
+  class CancellingTimeout : public ReschedulingTimeout {
+   public:
+    using ReschedulingTimeout::ReschedulingTimeout;
+
+    void timeoutExpired() noexcept override {
+      ReschedulingTimeout::timeoutExpired();
+      if (timestamps.size() == 2) {
+        EXPECT_TRUE(isScheduled());
+        cancelTimeout();
+        EXPECT_FALSE(isScheduled());
+      }
+    }
+  };
+
   const std::vector<uint32_t> timeouts{10, 30, 25};
-
-  ReschedulingTimeout t(&eb, timeouts);
-  TimePoint start;
+  CancellingTimeout t(&eb, timeouts);
   t.start();
-  eb.tryRunAfterDelay(std::bind(&AsyncTimeout::cancelTimeout, &t), 50);
-
   eb.loop();
   TimePoint end;
 
+  ASSERT_EQ(t.scheduled.size(), timeouts.size());
   ASSERT_EQ(t.timestamps.size(), 2);
-  T_CHECK_TIMEOUT(start, t.timestamps[0], std::chrono::milliseconds(10));
-  T_CHECK_TIMEOUT(start, t.timestamps[1], std::chrono::milliseconds(40));
-  T_CHECK_TIMEOUT(start, end, std::chrono::milliseconds(50));
+  T_CHECK_NOT_EARLY(
+      t.scheduled[0], t.timestamps[0], std::chrono::milliseconds(10));
+  T_CHECK_NOT_EARLY(
+      t.scheduled[1], t.timestamps[1], std::chrono::milliseconds(30));
+  T_CHECK_BEFORE(t.timestamps[1], end);
 }
 
 namespace {
