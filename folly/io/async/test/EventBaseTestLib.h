@@ -1197,10 +1197,7 @@ TYPED_TEST_P(EventBaseTest, ReuseTimeout) {
   auto evbPtr = this->makeEventBase();
   folly::EventBase& eb = *evbPtr;
 
-  std::vector<uint32_t> timeouts;
-  timeouts.push_back(10);
-  timeouts.push_back(30);
-  timeouts.push_back(15);
+  const std::vector<uint32_t> timeouts{10, 30, 15};
 
   ReschedulingTimeout t(&eb, timeouts);
   TimePoint start;
@@ -1270,10 +1267,7 @@ TYPED_TEST_P(EventBaseTest, CancelTimeout) {
   auto evbPtr = this->makeEventBase();
   folly::EventBase& eb = *evbPtr;
 
-  std::vector<uint32_t> timeouts;
-  timeouts.push_back(10);
-  timeouts.push_back(30);
-  timeouts.push_back(25);
+  const std::vector<uint32_t> timeouts{10, 30, 25};
 
   ReschedulingTimeout t(&eb, timeouts);
   TimePoint start;
