@@ -530,7 +530,6 @@ fb_dirsync_cpp_library(
     headers = [
         "DynamicConverter.h",
         "dynamic.h",
-        "dynamic-inl.h",
         "json.h",
     ],
     apple_sdks = DEFAULT_APPLE_SDKS + (WATCHOS,),
@@ -1925,10 +1924,10 @@ fb_dirsync_cpp_library(
     ],
     use_raw_headers = True,
     deps = [
+        ":memory",
         ":optional",
         "//folly:scope_guard",
         "//folly/lang:new",
-        "//folly/portability:memory",
         "//folly/synchronization/detail:sleeper",
     ],
     exported_deps = [
@@ -2000,7 +1999,6 @@ fb_dirsync_cpp_library(
 
 fb_dirsync_cpp_library(
     name = "rw_spin_lock",
-    headers = ["RWSpinLock.h"],
     use_raw_headers = True,
     exported_deps = ["//folly/synchronization:rw_spin_lock"],
 )
@@ -2371,9 +2369,6 @@ fb_dirsync_cpp_library(
 
 fb_dirsync_cpp_library(
     name = "json_patch",
-    headers = [
-        "json_patch.h",
-    ],
     exported_deps = [
         "//folly/json:json_patch",
     ],

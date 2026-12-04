@@ -19,7 +19,7 @@
 #include <string_view>
 
 #include <folly/json/json.h>
-#include <folly/json_patch.h>
+#include <folly/json/json_patch.h>
 #include <folly/json_pointer.h>
 #include <folly/portability/GMock.h>
 #include <folly/portability/GTest.h>

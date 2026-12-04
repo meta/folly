@@ -37,7 +37,6 @@
 #include <folly/fibers/Baton.h>
 #endif
 #include <folly/functional/Invoke.h>
-#include <folly/futures/Portability.h>
 #include <folly/futures/Promise.h>
 #include <folly/futures/detail/Types.h>
 #include <folly/lang/Exception.h>

@@ -69,7 +69,6 @@ fb_dirsync_cpp_library(
         "//folly/system:thread_name",
     ],
     exported_deps = [
-        ":portability",
         "//folly:chrono",
         "//folly:optional",
         "//folly:portability",
@@ -146,7 +145,6 @@ fb_dirsync_cpp_library(
 
 fb_dirsync_cpp_library(
     name = "portability",
-    headers = ["Portability.h"],
     use_raw_headers = True,
     exported_deps = [
         "//folly:portability",

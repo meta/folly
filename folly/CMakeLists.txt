@@ -150,8 +150,8 @@ folly_add_library(
     CancellationToken.h
   DEPS
     folly_lang_new
+    folly_memory
     folly_optional
-    folly_portability_memory
     folly_scope_guard
     folly_synchronization_detail_sleeper
   EXPORTED_DEPS
@@ -336,7 +336,6 @@ folly_add_library(
   NAME dynamic
   HEADERS
     DynamicConverter.h
-    dynamic-inl.h
     dynamic.h
     json.h
   DEPS
@@ -637,7 +636,6 @@ folly_add_library(
 
 folly_add_library(
   NAME json_patch
-  HEADERS json_patch.h
   EXPORTED_DEPS folly_json_json_patch
 )
 
@@ -1061,7 +1059,6 @@ folly_add_library(
 
 folly_add_library(
   NAME rw_spin_lock
-  HEADERS RWSpinLock.h
   EXPORTED_DEPS folly_synchronization_rw_spin_lock
 )
 

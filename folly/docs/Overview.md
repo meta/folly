@@ -179,7 +179,7 @@ Defines only one function---`randomNumberSeed()`.
 
 Range facility and the `StringPiece` specialization.
 
-#### `RWSpinLock.h`
+#### `synchronization/RWSpinLock.h`
 
 Fast and compact reader-writer spin lock.
 

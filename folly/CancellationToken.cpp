@@ -15,10 +15,10 @@
  */
 
 #include <folly/CancellationToken.h>
+#include <folly/Memory.h>
 #include <folly/Optional.h>
 #include <folly/ScopeGuard.h>
 #include <folly/lang/New.h>
-#include <folly/portability/Memory.h>
 #include <folly/synchronization/detail/Sleeper.h>
 
 #include <glog/logging.h>

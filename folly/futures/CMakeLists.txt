@@ -75,7 +75,6 @@ folly_add_library(
     folly_fibers_core
     folly_functional_invoke
     folly_futures_detail_core
-    folly_futures_portability
     folly_io_async_async_base
     folly_lang_exception
     folly_lang_pretty
@@ -123,7 +122,6 @@ folly_add_library(
 
 folly_add_library(
   NAME portability
-  HEADERS Portability.h
   EXPORTED_DEPS folly_portability
 )
 
