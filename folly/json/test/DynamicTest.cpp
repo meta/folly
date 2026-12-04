@@ -841,6 +841,12 @@ TEST(Dynamic, ComparisonOperatorsForNumericallyEqualIntAndDoubles) {
   }
 }
 
+#if defined(__GLIBCXX__)
+// Both dynamic hashers keep their libstdc++ hash cache.
+static_assert(!std::__is_fast_hash<std::hash<dynamic>>::value);
+static_assert(!std::__is_fast_hash<folly::detail::DynamicHasher>::value);
+#endif
+
 TEST(Dynamic, HashDoesNotThrow) {
   for (const auto& value : getUniqueOrderedValuesForAllTypes()) {
     EXPECT_NO_THROW(std::hash<dynamic>()(value)) << value;

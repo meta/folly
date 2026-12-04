@@ -18,7 +18,10 @@
 
 #include <stdint.h>
 
+#include <memory>
 #include <random>
+#include <string>
+#include <string_view>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -1100,3 +1103,47 @@ TEST(Hash, cstring_view_hasher_consistency) {
 
   EXPECT_EQ(hash1, hash2);
 }
+
+#if defined(__GLIBCXX__)
+namespace {
+struct FastHashKey {};
+struct SlowHashKey {};
+} // namespace
+
+namespace folly {
+template <>
+struct hasher<FastHashKey> {
+  using folly_libstdcxx_is_fast_hash = std::true_type;
+  [[maybe_unused]] size_t operator()(FastHashKey const&) const noexcept {
+    return 0;
+  }
+};
+template <>
+struct hasher<SlowHashKey> {
+  using folly_libstdcxx_is_fast_hash = std::false_type;
+  [[maybe_unused]] size_t operator()(SlowHashKey const&) const noexcept {
+    return 0;
+  }
+};
+} // namespace folly
+
+// A folly::hasher's folly_libstdcxx_is_fast_hash decides whether libstdc++'s
+// unordered containers cache its hashes; without one, libstdc++'s default
+// stands.
+namespace {
+template <typename T>
+constexpr bool libstdcxx_fast_hash_v =
+    std::__is_fast_hash<folly::hasher<T>>::value;
+static_assert(libstdcxx_fast_hash_v<FastHashKey>);
+static_assert(!libstdcxx_fast_hash_v<SlowHashKey>);
+static_assert(libstdcxx_fast_hash_v<int>);
+static_assert(!libstdcxx_fast_hash_v<std::pair<int, uint64_t>>);
+static_assert(!libstdcxx_fast_hash_v<std::tuple<int, uint64_t>>);
+static_assert(!libstdcxx_fast_hash_v<std::string>);
+static_assert(!libstdcxx_fast_hash_v<std::string_view>);
+static_assert(!libstdcxx_fast_hash_v<folly::cstring_view>);
+static_assert(!libstdcxx_fast_hash_v<int*>);
+static_assert(!libstdcxx_fast_hash_v<std::unique_ptr<int>>);
+static_assert(!libstdcxx_fast_hash_v<std::shared_ptr<int>>);
+} // namespace
+#endif

@@ -76,6 +76,17 @@ struct DynamicKeyEqual {
 } // namespace detail
 } // namespace folly
 
+#if defined(__GLIBCXX__)
+namespace std {
+// Both dynamic hashers are marked slow, so libstdc++ containers keep caching
+// their hashes; see the __is_fast_hash comment in folly/hash/Hash.h.
+template <>
+struct __is_fast_hash<hash<::folly::dynamic>> : false_type {};
+template <>
+struct __is_fast_hash<::folly::detail::DynamicHasher> : false_type {};
+} // namespace std
+#endif
+
 //////////////////////////////////////////////////////////////////////
 
 /* clang-format off */

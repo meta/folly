@@ -490,6 +490,7 @@ struct hasher<double> : detail::float_hasher<double> {};
 template <>
 struct hasher<std::string> {
   using folly_is_avalanching = std::true_type;
+  using folly_libstdcxx_is_fast_hash = std::false_type;
 
   size_t operator()(const std::string& key) const {
     return static_cast<size_t>(
@@ -502,6 +503,7 @@ struct IsAvalanchingHasher<hasher<std::string>, K> : std::true_type {};
 template <>
 struct hasher<std::string_view> {
   using folly_is_avalanching = std::true_type;
+  using folly_libstdcxx_is_fast_hash = std::false_type;
 
   size_t operator()(const std::string_view& key) const {
     return static_cast<size_t>(
@@ -545,6 +547,7 @@ inline constexpr hash_one_fn hash_one{};
 template <typename T1, typename T2>
 struct hasher<std::pair<T1, T2>> {
   using folly_is_avalanching = std::true_type;
+  using folly_libstdcxx_is_fast_hash = std::false_type;
 
   size_t operator()(const std::pair<T1, T2>& key) const {
     return hash::detail::hash_sequence(detail::hash_one, key.first, key.second);
@@ -553,6 +556,7 @@ struct hasher<std::pair<T1, T2>> {
 
 template <typename... Ts>
 struct hasher<std::tuple<Ts...>> {
+  using folly_libstdcxx_is_fast_hash = std::false_type;
   size_t operator()(const std::tuple<Ts...>& key) const {
     return hash::detail::hash_tuple(detail::hash_one, key);
   }
@@ -561,6 +565,7 @@ struct hasher<std::tuple<Ts...>> {
 template <typename T>
 struct hasher<T*> {
   using folly_is_avalanching = hasher<std::uintptr_t>::folly_is_avalanching;
+  using folly_libstdcxx_is_fast_hash = std::false_type;
 
   size_t operator()(T* key) const {
     auto val = std::bit_cast<std::uintptr_t>(key);
@@ -571,6 +576,7 @@ struct hasher<T*> {
 template <typename T>
 struct hasher<std::unique_ptr<T>> {
   using folly_is_avalanching = typename hasher<T*>::folly_is_avalanching;
+  using folly_libstdcxx_is_fast_hash = std::false_type;
 
   size_t operator()(const std::unique_ptr<T>& key) const {
     return hasher<T*>{}(key.get());
@@ -580,6 +586,7 @@ struct hasher<std::unique_ptr<T>> {
 template <typename T>
 struct hasher<std::shared_ptr<T>> {
   using folly_is_avalanching = typename hasher<T*>::folly_is_avalanching;
+  using folly_libstdcxx_is_fast_hash = std::false_type;
 
   size_t operator()(const std::shared_ptr<T>& key) const {
     return hasher<T*>{}(key.get());
@@ -800,10 +807,43 @@ struct TupleHasher<0, Ts...> {
   }
 };
 
+namespace detail {
+template <typename Hasher>
+using detect_folly_libstdcxx_is_fast_hash =
+    typename Hasher::folly_libstdcxx_is_fast_hash;
+
+// A hasher's `folly_libstdcxx_is_fast_hash`, or true_type (libstdc++'s
+// default) when it has none.
+template <typename Hasher>
+using libstdcxx_is_fast_hash_t =
+    detected_or_t<std::true_type, detect_folly_libstdcxx_is_fast_hash, Hasher>;
+} // namespace detail
+
 } // namespace folly
 
 // Custom hash functions.
 namespace std {
+#if defined(__GLIBCXX__)
+// Sometimes hashing can be slow. Rehashing a hash table needs the hash of
+// every element, so slow hashing makes it slow too.
+// libstdc++'s hash-table containers can cache each element's hash alongside
+// it. They cache if they must or if it pays: if the hasher is fallible or
+// slow. A fallible hasher, one that is not noexcept, could throw during a
+// rehash and leave the container corrupt, so its hashes must be cached. A
+// slow hasher's hashes are worth caching, since recomputing them costs more
+// than the memory. A hasher that is noexcept and fast is not cached: the
+// memory would outweigh the saving.
+// "Fast" is the opposite of slow and is the specializable libstdc++ trait
+// __is_fast_hash, true by default; libstdc++ marks some std::hash
+// specializations slow, such as std::hash<std::string>. A folly::hasher sets
+// it with the member type folly_libstdcxx_is_fast_hash. The string, pointer,
+// pair and tuple hashers set it to false: unlike libstdc++'s identity
+// std::hash<T*>, they mix their input, so caching their hashes is faster.
+template <typename T>
+struct __is_fast_hash<::folly::hasher<T>>
+    : ::folly::detail::libstdcxx_is_fast_hash_t<::folly::hasher<T>> {};
+#endif
+
 // Hash function for pairs. Requires default hash functions for both
 // items in the pair.
 template <typename T1, typename T2>
