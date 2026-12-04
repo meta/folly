@@ -84,6 +84,7 @@ fb_dirsync_cpp_library(
         ":stacktrace",
         "//folly:utility",
         "//folly/lang:exception",
+        "//folly/portability:pthread",
     ],
     exported_deps = [
         ":exception_tracer_callbacks",

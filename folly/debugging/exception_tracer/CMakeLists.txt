@@ -62,6 +62,7 @@ if (NOT FOLLY_NO_EXCEPTION_TRACER)
       folly_debugging_exception_tracer_exception_tracer_base
       folly_debugging_exception_tracer_stacktrace
       folly_lang_exception
+      folly_portability_pthread
       folly_utility
     EXPORTED_DEPS folly_debugging_exception_tracer_exception_tracer_callbacks
   )

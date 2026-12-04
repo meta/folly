@@ -23,6 +23,7 @@
 #include <folly/debugging/exception_tracer/ExceptionTracerLib.h>
 #include <folly/debugging/exception_tracer/StackTrace.h>
 #include <folly/lang/Exception.h>
+#include <folly/portability/PThread.h>
 
 #if FOLLY_HAVE_ELF && FOLLY_HAVE_DWARF
 
@@ -38,11 +39,25 @@ thread_local bool invalid;
 
 thread_local StackTraceStack uncaughtExceptions;
 thread_local StackTraceStack caughtExceptions;
+thread_local bool threadCleanupRegistered;
+
+pthread_key_t threadCleanupKey;
+bool threadCleanupKeyValid = false;
 
 // StackTraceStack should be usable as thread_local for the entire lifetime of
 // a thread, and not just up until thread_local variables are destroyed
 static_assert(std::is_trivially_destructible_v<StackTraceStack>);
 static_assert(folly::is_constexpr_default_constructible_v<StackTraceStack>);
+
+// Runs during pthread TSD teardown (after C++ thread_local destructors) so the
+// stacks stay usable if a thread_local destructor throws while still freeing
+// orphaned nodes when a thread exits after catch hooks bypass --wrap.
+void cleanupThreadStacks(void*) {
+  threadCleanupRegistered = false;
+  uncaughtExceptions.clear();
+  caughtExceptions.clear();
+  invalid = false;
+}
 
 } // namespace
 
@@ -119,6 +134,10 @@ void addActiveException() {
       uncaughtExceptions.clear();
       caughtExceptions.clear();
       invalid = true;
+    } else if (threadCleanupKeyValid && !threadCleanupRegistered) {
+      if (pthread_setspecific(threadCleanupKey, &uncaughtExceptions) == 0) {
+        threadCleanupRegistered = true;
+      }
     }
   }
 }
@@ -136,6 +155,9 @@ void moveTopException(StackTraceStack& from, StackTraceStack& to) {
 
 struct Initializer {
   Initializer() {
+    threadCleanupKeyValid =
+        pthread_key_create(&threadCleanupKey, &cleanupThreadStacks) == 0;
+
     registerCxaThrowCallback(
         *+[](void*, std::type_info*, void (**)(void*)) noexcept {
           addActiveException();
