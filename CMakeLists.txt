@@ -365,7 +365,7 @@ endif ()
 if (TARGET folly_testing_test_util)
   target_compile_definitions(
     folly_testing_test_util
-    INTERFACE FOLLY_CERTS_DIR="${FOLLY_DIR}/io/async/test/certs"
+    INTERFACE FOLLY_CERTS_DIR="${FOLLY_DIR}/io/async/testing/certs"
   )
 endif ()
 
@@ -382,7 +382,7 @@ add_library(
 add_library(Folly::folly_test_util ALIAS folly_test_util)
 target_compile_definitions(
   folly_test_util
-  PUBLIC FOLLY_CERTS_DIR="${FOLLY_DIR}/io/async/test/certs"
+  PUBLIC FOLLY_CERTS_DIR="${FOLLY_DIR}/io/async/testing/certs"
 )
 set_property(TARGET folly_test_util PROPERTY VERSION ${PACKAGE_VERSION})
 target_link_libraries(folly_test_util PUBLIC folly ${LIBGMOCK_LIBRARIES})
@@ -2165,7 +2165,7 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
       TEST
       io_async_ssl_session_test
       CONTENT_DIR
-      certs/
+      ../testing/certs/
       SOURCES
       SSLSessionTest.cpp
       DIRECTORY

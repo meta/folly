@@ -22,7 +22,7 @@
 namespace folly::test {
 
 #if !defined(FOLLY_CERTS_DIR)
-#define FOLLY_CERTS_DIR "folly/io/async/test/certs"
+#define FOLLY_CERTS_DIR "folly/io/async/testing/certs"
 #endif
 
 const char* kTestCert = FOLLY_CERTS_DIR "/tests-cert.pem";
