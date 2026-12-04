@@ -285,6 +285,19 @@ CacheLocality CacheLocality::readFromSysfsTree(
     throw std::runtime_error("unable to load cache sharing info");
   }
 
+  // A missing cache directory may belong to an offline CPU in the middle of
+  // the range. The dense locality table cannot represent the remaining CPUs.
+  std::ifstream online(subroot / "online");
+  std::string cpuList;
+  if (std::getline(online, cpuList)) {
+    auto lastSeparator = cpuList.find_last_of("-,");
+    auto lastCpu = parseLeadingNumber(cpuList.substr(
+        lastSeparator == std::string::npos ? 0 : lastSeparator + 1));
+    if (lastCpu >= equivClassesByCpu.size()) {
+      throw std::runtime_error("incomplete cache sharing info for online CPUs");
+    }
+  }
+
   return CacheLocality{std::move(equivClassesByCpu)};
 
 #endif
