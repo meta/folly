@@ -2156,7 +2156,7 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
       io_async_async_test
       BROKEN
       CONTENT_DIR
-      certs/
+      ../testing/certs/
       HEADERS
       AsyncSocketTest.h
       AsyncSSLSocketTest.h
