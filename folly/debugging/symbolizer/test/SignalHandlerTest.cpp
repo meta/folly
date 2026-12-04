@@ -26,8 +26,12 @@
 #include <folly/coro/Task.h>
 #include <folly/executors/IOThreadPoolExecutor.h>
 #include <folly/portability/GTest.h>
+#include <folly/portability/SysSyscall.h>
+#include <folly/portability/Unistd.h>
 
 #include <glog/logging.h>
+
+#include <signal.h>
 
 #include <array>
 #include <memory>
@@ -80,6 +84,17 @@ FOLLY_NOINLINE folly::coro::Task<void> co_funcB() {
 FOLLY_NOINLINE folly::coro::Task<void> co_funcA() {
   co_await co_funcB();
 }
+
+#if defined(__linux__) && defined(BUS_MCEERR_AR) && defined(BUS_MCEERR_AO)
+// A thread may queue a signal with a positive si_code to itself, which lets us
+// emulate the kernel delivering a machine check SIGBUS.
+void raiseSigbusWithCode(int code) {
+  siginfo_t info{};
+  info.si_signo = SIGBUS;
+  info.si_code = code;
+  syscall(SYS_rt_tgsigqueueinfo, getpid(), syscall(SYS_gettid), SIGBUS, &info);
+}
+#endif
 
 } // namespace
 
@@ -138,6 +153,30 @@ TEST(SignalHandler, GenericSICode) {
           "Callback2\n"
           ".*");
 }
+
+#if defined(__linux__) && defined(BUS_MCEERR_AR) && defined(BUS_MCEERR_AO)
+TEST(SignalHandler, HardwareMemoryErrorActionRequiredSICode) {
+  installFatalSignalHandler();
+
+  EXPECT_DEATH(
+      raiseSigbusWithCode(BUS_MCEERR_AR),
+      "\\*\\*\\* Signal 7 \\(SIGBUS\\) \\(0x[a-f0-9]+\\) received by PID [0-9]+ "
+      "\\(pthread TID 0x[0-9a-f]+\\) \\(linux TID [0-9]+\\) "
+      "\\(code: hardware memory error: action required\\), "
+      "stack trace: \\*\\*\\*\n");
+}
+
+TEST(SignalHandler, HardwareMemoryErrorActionOptionalSICode) {
+  installFatalSignalHandler();
+
+  EXPECT_DEATH(
+      raiseSigbusWithCode(BUS_MCEERR_AO),
+      "\\*\\*\\* Signal 7 \\(SIGBUS\\) \\(0x[a-f0-9]+\\) received by PID [0-9]+ "
+      "\\(pthread TID 0x[0-9a-f]+\\) \\(linux TID [0-9]+\\) "
+      "\\(code: hardware memory error: action optional\\), "
+      "stack trace: \\*\\*\\*\n");
+}
+#endif
 
 TEST(SignalHandler, AsyncStackTraceSimple) {
   addFatalSignalCallback(callback1);

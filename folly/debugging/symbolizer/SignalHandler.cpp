@@ -403,8 +403,14 @@ const char* sigbus_reason(int si_code) {
       return "nonexistent physical address";
     case BUS_OBJERR:
       return "object-specific hardware error";
-
-      // MCEERR_AR and MCEERR_AO: in sigaction(2) but not in headers.
+#ifdef BUS_MCEERR_AR
+    case BUS_MCEERR_AR:
+      return "hardware memory error: action required";
+#endif
+#ifdef BUS_MCEERR_AO
+    case BUS_MCEERR_AO:
+      return "hardware memory error: action optional";
+#endif
 
     default:
       return generic_sicode_reason(si_code);

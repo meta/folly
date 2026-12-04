@@ -180,6 +180,7 @@ folly_add_library(
     folly_portability
     folly_portability_sys_mman
     folly_portability_sys_syscall
+    folly_range
     folly_scope_guard
     folly_small_vector
     folly_tracing_async_stack

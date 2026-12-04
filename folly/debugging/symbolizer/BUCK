@@ -189,6 +189,7 @@ fb_dirsync_cpp_library(
         "//folly:indestructible",
         "//folly:memory",
         "//folly:portability",
+        "//folly:range",
         "//folly:scope_guard",
         "//folly:small_vector",
         "//folly/debugging/symbolizer/detail:debug",

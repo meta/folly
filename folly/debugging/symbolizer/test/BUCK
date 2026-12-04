@@ -340,6 +340,8 @@ fb_dirsync_cpp_unittest(
         "//folly/debugging/symbolizer:symbolizer",
         "//folly/executors:io_thread_pool_executor",
         "//folly/portability:gtest",
+        "//folly/portability:sys_syscall",
+        "//folly/portability:unistd",
     ],
 )
 
