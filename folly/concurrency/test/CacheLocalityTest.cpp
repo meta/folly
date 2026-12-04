@@ -28,6 +28,7 @@
 #include <folly/portability/SysResource.h>
 #include <folly/portability/Unistd.h>
 #include <folly/system/ThreadId.h>
+#include <folly/system/os/linux/glibc/rseq.h>
 #include <folly/test/TestUtils.h>
 #include <folly/testing/TestUtil.h>
 
@@ -1107,9 +1108,9 @@ TEST(Getcpu, VdsoGetcpu) {
 }
 #endif
 
+#if FOLLY_DETAIL_LINUX_GLIBC_RSEQ_HAS_HEADER
 TEST(Getcpu, RseqGetcpu) {
   Getcpu::Func func = Getcpu::resolveRseqFunc();
-  SKIP_IF(func == nullptr);
 
   unsigned cpu = 0;
   unsigned node = 0xdeadbeef;
@@ -1117,6 +1118,7 @@ TEST(Getcpu, RseqGetcpu) {
   EXPECT_LT(cpu, detail::AccessSpreaderBase::kMaxCpus);
   EXPECT_EQ(0xdeadbeef, node);
 }
+#endif
 
 TEST(ThreadId, SimpleTls) {
   EXPECT_EQ(folly::get_unique_thread_id(), SequentialThreadId::get());
