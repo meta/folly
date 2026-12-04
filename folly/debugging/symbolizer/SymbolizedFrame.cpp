@@ -114,13 +114,13 @@ void Path::toString(std::string& dest) const {
     dest.append(baseDir_.begin(), baseDir_.end());
   }
   if (!subDir_.empty()) {
-    if (!dest.empty() && dest.back() != '/') {
+    if (dest.size() > initialSize && dest.back() != '/') {
       dest.push_back('/');
     }
     dest.append(subDir_.begin(), subDir_.end());
   }
   if (!file_.empty()) {
-    if (!dest.empty() && dest.back() != '/') {
+    if (dest.size() > initialSize && dest.back() != '/') {
       dest.push_back('/');
     }
     dest.append(file_.begin(), file_.end());

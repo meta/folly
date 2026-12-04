@@ -41,6 +41,11 @@ void checkPath(
 
   EXPECT_EQ(expectedPath, path.toString());
 
+  // Check appending to a non-empty string.
+  std::string appended = "at ";
+  path.toString(appended);
+  EXPECT_EQ("at " + expectedPath, appended);
+
   // Check the `toBuffer` function.
   char buf[1024];
   size_t len;
