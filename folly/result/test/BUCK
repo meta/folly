@@ -162,6 +162,24 @@ fb_dirsync_cpp_unittest(
     ],
 )
 
+# `result_test` built as C++23, whose constant evaluation rules (P2280) can
+# change runtime behavior that C++20 builds never see.
+# TODO(T301760058): Remove once fbcode builds as C++23 by default.
+fb_dirsync_cpp_unittest(
+    name = "result_cxx23_test",
+    srcs = ["result_test.cpp"],
+    # @lint-ignore BUCKLINT[cxx_language_standard] Linux-only test of C++23 behavior.
+    compiler_flags = ["-std=gnu++23"],
+    deps = [
+        ":common",
+        "//folly/coro:gtest_helpers",
+        "//folly/coro:traits",
+        "//folly/coro/safe:now_task",
+        "//folly/result:gtest_helpers",
+        "//folly/result:or_unwind_epitaph",
+    ],
+)
+
 fb_dirsync_cpp_unittest(
     name = "rich_error_code_bench",
     srcs = ["rich_error_code_bench.cpp"],

@@ -332,6 +332,12 @@ class rich_exception_ptr_packed_storage
       // Consteval code paths cannot get bit-level access to pointers, so we
       // must assume 0.  `rich_exception_ptr_separate_storage::get_bits` and
       // `rich_exception_ptr_packed_storage::apply_bits...` assert this.
+      //
+      // Still read the data (consteval states store `immortal_storage_`):
+      // since C++23 (P2280), a trial constant evaluation of a runtime object,
+      // like the initializer of `const bool b = res.has_value()`, can reach
+      // here without reading `*this`, and would wrongly fold to 0 bits.
+      [[maybe_unused]] const auto* storage = data_.immortal_storage_;
       return static_cast<bits_t>(0);
     }
     return static_cast<bits_t>(data_.uintptr_ & 0x7);
