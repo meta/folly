@@ -93,6 +93,8 @@ class EventCount {
 
   void notify() noexcept;
   void notifyAll() noexcept;
+  // Wake up to maxWaiters blocked waiters. maxWaiters must be positive.
+  void notifyAtMost(int maxWaiters) noexcept;
   Key prepareWait() noexcept;
   void cancelWait() noexcept;
   void wait(Key key) noexcept;
@@ -105,7 +107,6 @@ class EventCount {
   void await(Condition condition);
 
  private:
-  void doNotify(int n) noexcept;
   EventCount(const EventCount&) = delete;
   EventCount(EventCount&&) = delete;
   EventCount& operator=(const EventCount&) = delete;
@@ -132,18 +133,20 @@ class EventCount {
 };
 
 inline void EventCount::notify() noexcept {
-  doNotify(1);
+  notifyAtMost(1);
 }
 
 inline void EventCount::notifyAll() noexcept {
-  doNotify(INT_MAX);
+  notifyAtMost(INT_MAX);
 }
 
-inline void EventCount::doNotify(int n) noexcept {
+inline void EventCount::notifyAtMost(int maxWaiters) noexcept {
+  DCHECK_GT(maxWaiters, 0);
   uint64_t prev = val_.fetch_add(kAddEpoch, std::memory_order_acq_rel);
   if (prev & kWaiterMask) [[unlikely]] {
     detail::futexWake(
-        reinterpret_cast<detail::Futex<std::atomic>*>(&val_) + kEpochOffset, n);
+        reinterpret_cast<detail::Futex<std::atomic>*>(&val_) + kEpochOffset,
+        maxWaiters);
   }
 }
 

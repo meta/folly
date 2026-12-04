@@ -74,6 +74,17 @@ void randomPartition(
 
 } // namespace
 
+TEST(EventCount, CountedNotifyInvalidatesPreparedWaits) {
+  EventCount event;
+  const auto first = event.prepareWait();
+  const auto second = event.prepareWait();
+
+  event.notifyAtMost(2);
+
+  event.wait(first);
+  event.wait(second);
+}
+
 TEST(EventCount, Simple) {
   // We're basically testing for no deadlock.
   static const size_t count = 300000;
