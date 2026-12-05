@@ -195,9 +195,13 @@
 /// Applies the preserve-most calling convention. `__has_cpp_attribute` alone
 /// is insufficient: clang accepts the attribute spelling on targets whose
 /// backend does not implement it (e.g. 32-bit ARM and x86), where it is then
-/// rejected. Enable it only on 64-bit x86 and ARM targets.
-#if __has_cpp_attribute(clang::preserve_most) && \
-    (defined(__x86_64__) || defined(__aarch64__))
+/// rejected. Enable it only on 64-bit x86 and ARM targets, excluding GPU
+/// device compilations, which define the host arch macros (CUDA defines
+/// `__x86_64__` alongside `__CUDA_ARCH__`) for backends without support.
+#if __has_cpp_attribute(clang::preserve_most) &&                   \
+    (defined(__x86_64__) || defined(__aarch64__)) &&               \
+    !defined(__CUDA_ARCH__) && !defined(__HIP_DEVICE_COMPILE__) && \
+    !defined(__AMDGCN__) && !defined(__NVPTX__)
 #define FOLLY_ATTR_CLANG_PRESERVE_MOST clang::preserve_most
 #else
 #define FOLLY_ATTR_CLANG_PRESERVE_MOST
@@ -208,9 +212,12 @@
 /// Applies the preserve-all calling convention. Same caveat as preserve-most
 /// above: `__has_cpp_attribute` alone is insufficient, since clang accepts
 /// the attribute spelling on targets whose backend does not implement it,
-/// where it is then rejected. Enable it only on 64-bit x86 and ARM targets.
-#if __has_cpp_attribute(clang::preserve_all) && \
-    (defined(__x86_64__) || defined(__aarch64__))
+/// where it is then rejected. Enable it only on 64-bit x86 and ARM targets,
+/// excluding GPU device compilations as above.
+#if __has_cpp_attribute(clang::preserve_all) &&                    \
+    (defined(__x86_64__) || defined(__aarch64__)) &&               \
+    !defined(__CUDA_ARCH__) && !defined(__HIP_DEVICE_COMPILE__) && \
+    !defined(__AMDGCN__) && !defined(__NVPTX__)
 #define FOLLY_ATTR_CLANG_PRESERVE_ALL clang::preserve_all
 #else
 #define FOLLY_ATTR_CLANG_PRESERVE_ALL
