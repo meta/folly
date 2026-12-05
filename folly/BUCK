@@ -2145,8 +2145,8 @@ fb_dirsync_cpp_library(
     headers = ["PackedSyncPtr.h"],
     use_raw_headers = True,
     exported_deps = [
-        "fbsource//third-party/glog:glog",
         ":portability",
+        "//folly/lang:safe_assert",
         "//folly/synchronization:small_locks",
     ],
 )

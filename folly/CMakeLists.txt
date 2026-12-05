@@ -947,7 +947,7 @@ folly_add_library(
   NAME packed_sync_ptr
   HEADERS PackedSyncPtr.h
   EXPORTED_DEPS
-    ${GLOG_LIBRARIES}
+    folly_lang_safe_assert
     folly_portability
     folly_synchronization_small_locks
 )

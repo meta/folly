@@ -16,11 +16,11 @@
 
 #pragma once
 
+#include <ostream>
 #include <type_traits>
 
-#include <glog/logging.h>
-
 #include <folly/Portability.h>
+#include <folly/lang/SafeAssert.h>
 #include <folly/synchronization/SmallLocks.h>
 
 #if FOLLY_X64 || FOLLY_PPC64 || FOLLY_AARCH64
@@ -77,7 +77,7 @@ class PackedSyncPtr {
    */
   void init(T* initialPtr = nullptr, uint16_t initialExtra = 0) {
     auto intPtr = reinterpret_cast<uintptr_t>(initialPtr);
-    CHECK(!(intPtr >> 48));
+    FOLLY_SAFE_CHECK(!(intPtr >> 48));
     data_.init(intPtr << 16);
     setExtra(initialExtra);
   }
@@ -89,7 +89,7 @@ class PackedSyncPtr {
    */
   void set(T* t) {
     auto intPtr = reinterpret_cast<uintptr_t>(t);
-    CHECK(!(intPtr >> 48));
+    FOLLY_SAFE_CHECK(!(intPtr >> 48));
     data_.setData((intPtr << 16) | uintptr_t(extra()));
   }
 
@@ -125,7 +125,7 @@ class PackedSyncPtr {
    * Don't call this without holding the lock.
    */
   void setExtra(uint16_t extra) {
-    CHECK(!(extra & 0x8000));
+    FOLLY_SAFE_CHECK(!(extra & 0x8000));
     auto ptr = data_.getData();
     data_.setData(uintptr_t(extra) | (ptr & (-1ull << 16)));
   }
