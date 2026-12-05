@@ -1459,8 +1459,21 @@ class basic_fbstring {
     return begin() + pos;
   }
 
+  iterator erase(const_iterator position) {
+    const size_type pos(position - cbegin());
+    enforce<std::out_of_range>(pos <= size(), "");
+    erase(pos, 1);
+    return begin() + pos;
+  }
+
   iterator erase(iterator first, iterator last) {
     const size_type pos(first - begin());
+    erase(pos, last - first);
+    return begin() + pos;
+  }
+
+  iterator erase(const_iterator first, const_iterator last) {
+    const size_type pos(first - cbegin());
     erase(pos, last - first);
     return begin() + pos;
   }
@@ -1490,6 +1503,27 @@ class basic_fbstring {
     return replace(pos, n1, s, traitsLength(s));
   }
 
+  template <typename StringViewLike>
+    requires is_string_view_like_v<StringViewLike>
+  basic_fbstring& replace(
+      size_type pos1, size_type n1, const StringViewLike& view) {
+    string_view_type sv = view;
+    return replace(pos1, n1, sv.data(), sv.size());
+  }
+
+  template <typename StringViewLike>
+    requires is_string_view_like_v<StringViewLike>
+  basic_fbstring& replace(
+      size_type pos1,
+      size_type n1,
+      const StringViewLike& view,
+      size_type pos2,
+      size_type n2 = npos) {
+    string_view_type sv = view;
+    enforce<std::out_of_range>(pos2 <= sv.size(), "");
+    return replace(pos1, n1, sv.data() + pos2, std::min(n2, sv.size() - pos2));
+  }
+
   // Replaces at most n1 chars of *this, starting with pos, with n2
   // occurrences of c
   //
@@ -1498,6 +1532,7 @@ class basic_fbstring {
   // Replaces at most n1 chars of *this, starting with pos, with at
   // most n2 chars of str.  str must have at least n2 chars.
   template <class StrOrLength, class NumOrChar>
+    requires(!is_string_view_like_v<StrOrLength>)
   basic_fbstring& replace(
       size_type pos, size_type n1, StrOrLength s_or_n2, NumOrChar n_or_c) {
     Invariant checker(*this);
@@ -1514,6 +1549,33 @@ class basic_fbstring {
 
   basic_fbstring& replace(iterator i1, iterator i2, const value_type* s) {
     return replace(i1, i2, s, traitsLength(s));
+  }
+
+  basic_fbstring& replace(
+      const_iterator i1, const_iterator i2, const basic_fbstring& str) {
+    const size_type pos(i1 - cbegin());
+    return replace(pos, i2 - i1, str.data(), str.size());
+  }
+
+  basic_fbstring& replace(
+      const_iterator i1, const_iterator i2, const value_type* s) {
+    const size_type pos(i1 - cbegin());
+    return replace(pos, i2 - i1, s, traitsLength(s));
+  }
+
+  basic_fbstring& replace(
+      const_iterator i1, const_iterator i2, const value_type* s, size_type n) {
+    const size_type pos(i1 - cbegin());
+    return replace(pos, i2 - i1, s, n);
+  }
+
+  template <typename StringViewLike>
+    requires is_string_view_like_v<StringViewLike>
+  basic_fbstring& replace(
+      const_iterator i1, const_iterator i2, const StringViewLike& view) {
+    string_view_type sv = view;
+    const size_type pos(i1 - cbegin());
+    return replace(pos, i2 - i1, sv.data(), sv.size());
   }
 
  private:
@@ -1547,6 +1609,20 @@ class basic_fbstring {
       replaceRange(i1, i2, first_or_n_or_s, last_or_c_or_n);
       return *this;
     }
+  }
+
+  template <class T1, class T2>
+    requires(
+        !std::numeric_limits<T1>::is_specialized ||
+        std::numeric_limits<T2>::is_specialized)
+  basic_fbstring& replace(
+      const_iterator i1,
+      const_iterator i2,
+      T1 first_or_n_or_s,
+      T2 last_or_c_or_n) {
+    const size_type pos(i1 - cbegin());
+    const size_type n(i2 - i1);
+    return replace(pos, n, first_or_n_or_s, last_or_c_or_n);
   }
 
   size_type copy(value_type* s, size_type n, size_type pos = 0) const {
@@ -1584,6 +1660,13 @@ class basic_fbstring {
     return find(&c, pos, 1);
   }
 
+  template <typename StringViewLike>
+    requires is_string_view_like_v<StringViewLike>
+  size_type find(const StringViewLike& view, size_type pos = 0) const {
+    string_view_type sv = view;
+    return find(sv.data(), pos, sv.size());
+  }
+
   size_type rfind(const basic_fbstring& str, size_type pos = npos) const {
     return rfind(str.data(), pos, str.length());
   }
@@ -1596,6 +1679,13 @@ class basic_fbstring {
 
   size_type rfind(value_type c, size_type pos = npos) const {
     return rfind(&c, pos, 1);
+  }
+
+  template <typename StringViewLike>
+    requires is_string_view_like_v<StringViewLike>
+  size_type rfind(const StringViewLike& view, size_type pos = npos) const {
+    string_view_type sv = view;
+    return rfind(sv.data(), pos, sv.size());
   }
 
   size_type find_first_of(const basic_fbstring& str, size_type pos = 0) const {
@@ -1613,6 +1703,13 @@ class basic_fbstring {
     return find_first_of(&c, pos, 1);
   }
 
+  template <typename StringViewLike>
+    requires is_string_view_like_v<StringViewLike>
+  size_type find_first_of(const StringViewLike& view, size_type pos = 0) const {
+    string_view_type sv = view;
+    return find_first_of(sv.data(), pos, sv.size());
+  }
+
   size_type find_last_of(
       const basic_fbstring& str, size_type pos = npos) const {
     return find_last_of(str.data(), pos, str.length());
@@ -1626,6 +1723,14 @@ class basic_fbstring {
 
   size_type find_last_of(value_type c, size_type pos = npos) const {
     return find_last_of(&c, pos, 1);
+  }
+
+  template <typename StringViewLike>
+    requires is_string_view_like_v<StringViewLike>
+  size_type find_last_of(
+      const StringViewLike& view, size_type pos = npos) const {
+    string_view_type sv = view;
+    return find_last_of(sv.data(), pos, sv.size());
   }
 
   size_type find_first_not_of(
@@ -1644,6 +1749,14 @@ class basic_fbstring {
     return find_first_not_of(&c, pos, 1);
   }
 
+  template <typename StringViewLike>
+    requires is_string_view_like_v<StringViewLike>
+  size_type find_first_not_of(
+      const StringViewLike& view, size_type pos = 0) const {
+    string_view_type sv = view;
+    return find_first_not_of(sv.data(), pos, sv.size());
+  }
+
   size_type find_last_not_of(
       const basic_fbstring& str, size_type pos = npos) const {
     return find_last_not_of(str.data(), pos, str.length());
@@ -1660,6 +1773,14 @@ class basic_fbstring {
     return find_last_not_of(&c, pos, 1);
   }
 
+  template <typename StringViewLike>
+    requires is_string_view_like_v<StringViewLike>
+  size_type find_last_not_of(
+      const StringViewLike& view, size_type pos = npos) const {
+    string_view_type sv = view;
+    return find_last_not_of(sv.data(), pos, sv.size());
+  }
+
   basic_fbstring substr(size_type pos = 0, size_type n = npos) const& {
     enforce<std::out_of_range>(pos <= size(), "");
     return basic_fbstring(data() + pos, std::min(n, size() - pos));
@@ -1672,6 +1793,38 @@ class basic_fbstring {
       resize(n);
     }
     return std::move(*this);
+  }
+
+  template <typename StringViewLike>
+    requires is_string_view_like_v<StringViewLike>
+  bool starts_with(const StringViewLike& view) const noexcept(
+      std::is_nothrow_convertible_v<StringViewLike const&, string_view_type>) {
+    string_view_type sv = view;
+    return string_view_type(data(), size()).starts_with(sv);
+  }
+
+  bool starts_with(const value_type* s) const noexcept {
+    return starts_with(string_view_type(s));
+  }
+
+  bool starts_with(value_type c) const noexcept {
+    return !empty() && traits_type::eq(front(), c);
+  }
+
+  template <typename StringViewLike>
+    requires is_string_view_like_v<StringViewLike>
+  bool ends_with(const StringViewLike& view) const noexcept(
+      std::is_nothrow_convertible_v<StringViewLike const&, string_view_type>) {
+    string_view_type sv = view;
+    return string_view_type(data(), size()).ends_with(sv);
+  }
+
+  bool ends_with(const value_type* s) const noexcept {
+    return ends_with(string_view_type(s));
+  }
+
+  bool ends_with(value_type c) const noexcept {
+    return !empty() && traits_type::eq(back(), c);
   }
 
   int compare(const basic_fbstring& str) const {

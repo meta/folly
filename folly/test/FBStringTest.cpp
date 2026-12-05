@@ -1939,6 +1939,189 @@ TEST(FBString, convertToStringView) {
   EXPECT_EQ(sv2, "bar");
 }
 
+TEST(FBString, findFromStringView) {
+  folly::fbstring test("barfoobarfoo");
+  std::string control("barfoobarfoo");
+  std::string_view sv = "bar";
+  EXPECT_EQ(test.find(sv, 1), control.find(sv, 1));
+  EXPECT_EQ(test.find(sv), control.find(sv));
+  using sv_type = std::basic_string_view<char, custom_traits>;
+  folly::basic_fbstring<char, custom_traits> test2("barfoobarfoo");
+  std::basic_string<char, custom_traits> control2("barfoobarfoo");
+  sv_type sv2 = "bar";
+  EXPECT_EQ(test2.find(sv2), control2.find(sv2));
+}
+
+TEST(FBString, rfindFromStringView) {
+  folly::fbstring test("barfoobarfoo");
+  std::string control("barfoobarfoo");
+  std::string_view sv = "foo";
+  EXPECT_EQ(test.rfind(sv), control.rfind(sv));
+  EXPECT_EQ(test.rfind(sv, 1), control.rfind(sv, 1));
+}
+
+TEST(FBString, findFirstOfFromStringView) {
+  folly::fbstring test("barfoobarfoo");
+  std::string control("barfoobarfoo");
+  std::string_view sv = "ro";
+  EXPECT_EQ(test.find_first_of(sv), control.find_first_of(sv));
+  EXPECT_EQ(test.find_first_of(sv, 3), control.find_first_of(sv, 3));
+}
+
+TEST(FBString, findLastOfFromStringView) {
+  folly::fbstring test("barfoobarfoo");
+  std::string control("barfoobarfoo");
+  std::string_view sv = "far";
+  EXPECT_EQ(test.find_last_of(sv), control.find_last_of(sv));
+  EXPECT_EQ(test.find_last_of(sv, 8), control.find_last_of(sv, 8));
+}
+
+TEST(FBString, findFirstNotOfFromStringView) {
+  folly::fbstring test("barfoobarfoo");
+  std::string control("barfoobarfoo");
+  std::string_view sv = "a";
+  EXPECT_EQ(test.find_first_not_of(sv), control.find_first_not_of(sv));
+  EXPECT_EQ(test.find_first_not_of(sv, 7), control.find_first_not_of(sv, 7));
+}
+
+TEST(FBString, findLastNotOfFromStringView) {
+  folly::fbstring test("barfoobarfoo");
+  std::string control("barfoobarfoo");
+  std::string_view sv = "or";
+  EXPECT_EQ(test.find_last_not_of(sv), control.find_last_not_of(sv));
+}
+
+TEST(FBString, replaceFromStringView) {
+  {
+    folly::fbstring test("Am I a string?");
+    std::string control("Am I a string?");
+    std::string_view sv = "string_view";
+    EXPECT_EQ(test.replace(7, 6, sv), control.replace(7, 6, sv));
+  }
+  {
+    folly::fbstring test("We are a string");
+    std::string control("We are a string");
+    std::string_view sv = "string_view";
+    test.replace(
+        std::next(test.cbegin(), 9), test.cend(), sv.data(), sv.size());
+    control.replace(
+        std::next(control.cbegin(), 9), control.cend(), sv.data(), sv.size());
+    EXPECT_EQ(test, control);
+    test.replace(test.cbegin() + 9, test.cend(), sv);
+    control.replace(control.cbegin() + 9, control.cend(), sv);
+    EXPECT_EQ(test, control);
+  }
+  {
+    folly::fbstring test("key1=value1,key2=value2");
+    std::string control("key1=value1,key2=value2");
+    std::string_view sv = "key1=val1,key2=val2";
+    EXPECT_EQ(test.replace(5, 6, sv, 5, 4), control.replace(5, 6, sv, 5, 4));
+    using sv_type = std::basic_string_view<char, custom_traits>;
+    folly::basic_fbstring<char, custom_traits> test2("Am I a string?");
+    std::basic_string<char, custom_traits> control2("Am I a string?");
+    sv_type sv2 = "string_view";
+    EXPECT_EQ(test2.replace(7, 6, sv2), control2.replace(7, 6, sv2));
+  }
+}
+
+TEST(FBString, eraseWithConstIterator) {
+  folly::fbstring test("barfoobarfoo");
+  std::string control("barfoobarfoo");
+  test.erase(test.cbegin() + 3);
+  control.erase(control.cbegin() + 3);
+  EXPECT_EQ(test, control);
+  test.erase(test.cbegin(), test.cbegin() + 3);
+  control.erase(control.cbegin(), control.cbegin() + 3);
+  EXPECT_EQ(test, control);
+  // The const_iterator overloads must compute the offset before any mutable
+  // access unshares: erase from a shared large string.
+  folly::fbstring big(1000, 'x');
+  folly::fbstring shared = big;
+  shared.erase(shared.cbegin(), shared.cbegin() + 100);
+  EXPECT_EQ(shared.size(), 900U);
+  EXPECT_EQ(shared, folly::fbstring(900, 'x'));
+  shared.replace(shared.cbegin(), shared.cbegin() + 100, "y");
+  EXPECT_EQ(shared, "y" + folly::fbstring(800, 'x'));
+}
+
+TEST(FBString, startsWithStringView) {
+  folly::fbstring s("barfoobarfoo");
+  std::string control("barfoobarfoo");
+  constexpr std::string_view cases[] = {
+      "barb",
+      "bar",
+      "ba",
+      "b",
+      "",
+      "f",
+      "barfoobarfoo",
+      "barfoobarfoo1",
+  };
+  for (auto sv : cases) {
+    EXPECT_EQ(s.starts_with(sv), control.starts_with(sv));
+  }
+  EXPECT_TRUE(s.starts_with('b'));
+  EXPECT_FALSE(s.starts_with('f'));
+  EXPECT_TRUE(s.starts_with("bar"));
+  EXPECT_FALSE(s.starts_with("barfoobarfoo1"));
+  EXPECT_FALSE(s.starts_with("barfoobarfoo1barfoobarfoo1barfoobarfoo1"));
+}
+
+TEST(FBString, endsWithStringView) {
+  folly::fbstring s("barfoobarfoo");
+  std::string control("barfoobarfoo");
+  constexpr std::string_view cases[] = {
+      "ffoo",
+      "foo",
+      "oo",
+      "o",
+      "",
+      "f",
+      "barfoobarfoo",
+      "1barfoobarfoo",
+  };
+  for (auto sv : cases) {
+    EXPECT_EQ(s.ends_with(sv), control.ends_with(sv));
+  }
+  EXPECT_TRUE(s.ends_with('o'));
+  EXPECT_FALSE(s.ends_with('f'));
+  EXPECT_TRUE(s.ends_with("foo"));
+  EXPECT_FALSE(s.ends_with("1barfoobarfoo"));
+  EXPECT_FALSE(s.ends_with("1barfoobarfoo1barfoobarfoo1barfoobarfoo"));
+}
+
+struct ci_traits : public std::char_traits<char> {
+  static bool eq(char a, char b) noexcept { return lower(a) == lower(b); }
+  static bool lt(char a, char b) noexcept { return lower(a) < lower(b); }
+  static int compare(const char* a, const char* b, size_t n) {
+    for (size_t i = 0; i < n; ++i) {
+      if (!eq(a[i], b[i])) {
+        return lt(a[i], b[i]) ? -1 : 1;
+      }
+    }
+    return 0;
+  }
+
+ private:
+  static char lower(char c) noexcept {
+    return c >= 'A' && c <= 'Z' ? char(c + ('a' - 'A')) : c;
+  }
+};
+
+TEST(FBString, startsEndsWithTraits) {
+  using sv_type = std::basic_string_view<char, ci_traits>;
+  folly::basic_fbstring<char, ci_traits> s("barFOO");
+  // The char overloads must honor traits equality like the view overloads.
+  EXPECT_TRUE(s.starts_with('B'));
+  EXPECT_TRUE(s.ends_with('o'));
+  EXPECT_TRUE(s.starts_with(sv_type("bAr")));
+  EXPECT_TRUE(s.ends_with(sv_type("FOo")));
+  EXPECT_EQ(s.starts_with('B'), s.starts_with(sv_type("B")));
+  EXPECT_EQ(s.ends_with('O'), s.ends_with(sv_type("O")));
+  EXPECT_FALSE(s.starts_with('x'));
+  EXPECT_FALSE(s.ends_with('x'));
+}
+
 TEST(FBString, Format) {
   EXPECT_EQ("  foo", fmt::format("{:>5}", folly::fbstring("foo")));
 }
