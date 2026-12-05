@@ -1860,7 +1860,7 @@ class QueueAppender : public Writable<QueueAppender> {
     size_t remaining = len - copyLength;
     // Allocate more buffers as necessary
     while (remaining != 0) {
-      ensureSlow(growth_);
+      ensureSlow(std::max<size_t>(growth_, 1));
       auto avail = std::min(length(), remaining);
       memcpy(writableData(), buf, avail);
       queueCache_.appendUnsafe(avail);

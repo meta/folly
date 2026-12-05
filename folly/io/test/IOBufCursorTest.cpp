@@ -789,6 +789,13 @@ TEST(IOBuf, QueueAppenderPushAtMostFillBuffer) {
   EXPECT_EQ(sp, toString(*buf));
 }
 
+TEST(IOBuf, QueueAppenderPushAtMostZeroGrowth) {
+  folly::IOBufQueue queue;
+  QueueAppender appender{&queue, 0};
+  appender.pushAtMost(reinterpret_cast<const uint8_t*>("abc"), 3);
+  EXPECT_EQ("abc", toString(*queue.front()));
+}
+
 TEST(IOBuf, QueueAppenderInsertOwn) {
   auto buf = IOBuf::create(10);
   folly::IOBufQueue queue;
