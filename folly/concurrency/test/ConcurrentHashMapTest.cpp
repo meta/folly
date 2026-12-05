@@ -16,6 +16,7 @@
 
 #include <folly/concurrency/ConcurrentHashMap.h>
 
+#include <algorithm>
 #include <atomic>
 #include <limits>
 #include <memory>
@@ -416,6 +417,29 @@ TYPED_TEST_P(ConcurrentHashMapTest, EraseInIterateTest) {
   for (auto it = foomap.cbegin(); it != foomap.cend(); ++it) {
     EXPECT_GE(3, it->second);
   }
+}
+
+TYPED_TEST_P(ConcurrentHashMapTest, EraseInIterateSameBucketTest) {
+  struct ConstHash {
+    size_t operator()(uint64_t) const { return 0; }
+  };
+  CHM<uint64_t, uint64_t, ConstHash> foomap(3);
+  for (uint64_t k = 0; k < 4; ++k) {
+    foomap.insert(k, k);
+  }
+  std::vector<uint64_t> visited;
+  for (auto it = foomap.cbegin(); it != foomap.cend();) {
+    ASSERT_LT(visited.size(), 4);
+    visited.push_back(it->first);
+    if (visited.size() % 2 == 0) {
+      it = foomap.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  std::sort(visited.begin(), visited.end());
+  EXPECT_EQ((std::vector<uint64_t>{0, 1, 2, 3}), visited);
+  EXPECT_EQ(2, foomap.size());
 }
 
 TYPED_TEST_P(ConcurrentHashMapTest, AssignIfTest) {
@@ -1318,6 +1342,7 @@ REGISTER_TYPED_TEST_SUITE_P(
     EraseIfEqualTest,
     EraseIfTest,
     EraseInIterateTest,
+    EraseInIterateSameBucketTest,
     AssignIfTest,
     InsertOrAssignIfTest,
     EraseStressTest,

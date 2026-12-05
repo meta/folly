@@ -530,12 +530,13 @@ class alignas(64) BucketTable {
 
           if (iter) {
             iter->hazptrs_[0].reset_protection(buckets);
-            iter->setNode(
-                node->next_.load(std::memory_order_acquire),
-                buckets,
-                bcount,
-                idx);
-            iter->next();
+            if (next) {
+              iter->hazptrs_[1].reset_protection(next);
+              iter->setNode(next, buckets, bcount, idx);
+            } else {
+              iter->setNode(nullptr, buckets, bcount, idx + 1);
+              iter->next();
+            }
           }
           decSize();
           break;
