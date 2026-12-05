@@ -16,6 +16,8 @@
 
 #include <folly/lang/Ordering.h>
 
+#include <compare>
+
 #include <folly/portability/GTest.h>
 
 using namespace folly;
@@ -43,6 +45,22 @@ TEST_F(OrderingTest, to_ordering) {
   EXPECT_EQ(ordering::lt, to_ordering(-22));
   EXPECT_EQ(ordering::eq, to_ordering(0));
   EXPECT_EQ(ordering::gt, to_ordering(+44));
+}
+
+TEST_F(OrderingTest, to_ordering_category) {
+  EXPECT_EQ(std::weak_ordering::less, to_ordering<std::weak_ordering>(-22));
+  EXPECT_EQ(std::weak_ordering::equivalent, to_ordering<std::weak_ordering>(0));
+  EXPECT_EQ(std::weak_ordering::greater, to_ordering<std::weak_ordering>(+44));
+  EXPECT_EQ(std::strong_ordering::less, to_ordering<std::strong_ordering>(-22));
+  EXPECT_EQ(std::strong_ordering::equal, to_ordering<std::strong_ordering>(0));
+  EXPECT_EQ(
+      std::strong_ordering::greater, to_ordering<std::strong_ordering>(+44));
+  EXPECT_EQ(
+      std::partial_ordering::less, to_ordering<std::partial_ordering>(-22));
+  EXPECT_EQ(
+      std::partial_ordering::equivalent, to_ordering<std::partial_ordering>(0));
+  EXPECT_EQ(
+      std::partial_ordering::greater, to_ordering<std::partial_ordering>(+44));
 }
 
 TEST_F(OrderingTest, compare_equal_to) {

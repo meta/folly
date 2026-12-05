@@ -17,6 +17,7 @@
 #pragma once
 
 #include <compare>
+#include <concepts>
 #include <cstdint>
 #include <stdexcept>
 
@@ -29,6 +30,21 @@ enum class ordering : std::int8_t { lt = -1, eq = 0, gt = 1 };
 template <typename T>
 constexpr ordering to_ordering(T c) {
   return ordering(int(c < T(0)) * -1 + int(c > T(0)));
+}
+
+template <typename T>
+concept comparison_category = std::same_as<T, std::strong_ordering> ||
+    std::same_as<T, std::weak_ordering> ||
+    std::same_as<T, std::partial_ordering>;
+
+template <comparison_category Category, std::signed_integral T>
+constexpr Category to_ordering(T c) {
+  // clang-format off
+  return
+      c < 0 ? Category::less :
+      0 < c ? Category::greater :
+      Category::equivalent;
+  // clang-format on
 }
 
 namespace detail {
