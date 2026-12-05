@@ -453,6 +453,7 @@ folly_add_library(
     folly_lang_assume
     folly_lang_checked_math
     folly_lang_exception
+    folly_lang_ordering
     folly_likely
     folly_memory_malloc
     folly_portability

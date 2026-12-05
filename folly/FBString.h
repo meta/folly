@@ -43,6 +43,7 @@
 #include <folly/lang/Assume.h>
 #include <folly/lang/CheckedMath.h>
 #include <folly/lang/Exception.h>
+#include <folly/lang/Ordering.h>
 #include <folly/memory/Malloc.h>
 
 #include <compare>
@@ -1889,14 +1890,8 @@ class basic_fbstring {
 
  private:
   auto spaceship(const value_type* rhsData, size_type rhsSize) const {
-    auto c = compare(0, size(), rhsData, rhsSize);
-    if (c == 0) {
-      return std::strong_ordering::equal;
-    } else if (c < 0) {
-      return std::strong_ordering::less;
-    } else {
-      return std::strong_ordering::greater;
-    }
+    return to_ordering<std::strong_ordering>(
+        compare(0, size(), rhsData, rhsSize));
   }
 
   // Data
