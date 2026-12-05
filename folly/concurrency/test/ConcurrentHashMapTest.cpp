@@ -1253,6 +1253,8 @@ TYPED_TEST_P(ConcurrentHashMapTest, ValueMaybeThrowTryEmplaceSucc) {
   CHM<int, ValueMaybeThrow> map;
   EXPECT_THROW(map.try_emplace(0, 0), Wrong);
   EXPECT_FALSE(get_ptr(map, 0));
+  EXPECT_EQ(0, map.size());
+  EXPECT_TRUE(map.empty());
 }
 
 TYPED_TEST_P(ConcurrentHashMapTest, ValueMaybeThrowEmplace) {

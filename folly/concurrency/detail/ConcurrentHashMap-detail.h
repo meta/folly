@@ -842,7 +842,6 @@ class alignas(64) BucketTable {
     }
 
     // We found a slot to put the node.
-    incSize();
     if (!cur) {
       // InsertType::ANY
       // OR DOES_NOT_EXIST, but only in the try_emplace case
@@ -852,6 +851,7 @@ class alignas(64) BucketTable {
       cur = AllocNodeGuard<Node, Allocator>::make(
           Allocator(), cohort, std::forward<Args>(args)...);
     }
+    incSize();
     cur->next_.store(headnode, std::memory_order_relaxed);
     head->store(cur, std::memory_order_release);
     it.setNode(cur, buckets, bcount, idx);
