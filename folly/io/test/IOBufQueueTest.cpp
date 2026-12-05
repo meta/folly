@@ -636,6 +636,11 @@ TEST(IOBufQueue, TrimPack) {
   checkConsistency(queue);
 }
 
+TEST(IOBufQueue, PrependEmpty) {
+  folly::IOBufQueue queue;
+  EXPECT_THROW(queue.prepend(SCL("x")), std::overflow_error);
+}
+
 TEST(IOBufQueue, Prepend) {
   folly::IOBufQueue queue;
 

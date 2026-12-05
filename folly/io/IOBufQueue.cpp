@@ -141,10 +141,10 @@ void IOBufQueue::markPrepended(std::size_t n) {
 
 void IOBufQueue::prepend(const void* buf, std::size_t n) {
   // We're not touching the tail, so we don't need to flush the cache.
-  auto hroom = head_->headroom();
-  if (!head_ || hroom < n) {
+  if (!head_ || head_->headroom() < n) {
     throw std::overflow_error("Not enough room to prepend");
   }
+  auto hroom = head_->headroom();
   memcpy(head_->writableBuffer() + hroom - n, buf, n);
   head_->prepend(n);
   chainLength_ += n;
