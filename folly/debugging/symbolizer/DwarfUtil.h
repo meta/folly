@@ -190,6 +190,8 @@ DwarfParseResult<bool> findDwpCompilationUnit(
 
 // Parse the split unit for dwoId at the offset from findDwpCompilationUnit,
 // which llvm-dwp --continue-on-cu-index-overflow may have truncated to 32 bits.
+// For a DWARF 5 unit, first advances the bases from findDwpCompilationUnit
+// with setDwpStrOffsetsBase, setDwpRnglistsBase and setDwpLoclistsBase.
 bool parseDwpCompilationUnit(CompilationUnit& cu, uint64_t dwoId);
 
 // Advance cu.strOffsetsBase from the start of its .dwp contribution to the

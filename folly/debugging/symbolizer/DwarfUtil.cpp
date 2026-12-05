@@ -567,6 +567,50 @@ DwarfParseResult<bool> parseCompilationUnitMetadata(
   cu.dwoId = header->dwoId;
   if (!preserveIndexedOffsets) {
     cu.abbrevOffset = header->abbrevOffset;
+  } else if (cu.version == 5) {
+    // The .dwp index locates DWARF 5 string offsets, range list and location
+    // list contributions at their headers; the unit's indexed values count
+    // from the first entries, so advance the bases before reading any.
+    //
+    // 3.1.3 Split Full Compilation Unit Entries
+    // The following attributes are not part of a split full compilation unit
+    // entry but instead are inherited (if present) from the corresponding
+    // skeleton compilation unit: DW_AT_low_pc, DW_AT_high_pc, DW_AT_ranges,
+    // DW_AT_stmt_list, DW_AT_comp_dir, DW_AT_str_offsets_base, DW_AT_addr_base
+    // and DW_AT_rnglists_base.
+    //
+    // 7.26 String Offsets Table
+    // Each set of entries in the string offsets table contained in the
+    // .debug_str_offsets
+    //  or .debug_str_offsets.dwo section begins with a header containing:
+    //  1. unit_length (initial length)
+    //     A 4-byte or 12-byte length containing the length of the set of
+    //     entries for this compilation unit, not including the length field
+    //     itself.
+    //  2. version (uhalf)
+    //     A 2-byte version identifier containing the value 5.
+    //  3. padding (uhalf)
+    //     Reserved to DWARF (must be zero).
+    setDwpStrOffsetsBase(cu);
+    // 7.28 Range List Table
+    // 1. unit_length (initial length)
+    //    A 4-byte or 12-byte length containing the length of the set of
+    //    entries for this compilation unit, not including the length field
+    //    itself.
+    // 2. version (uhalf)
+    //    A 2-byte version identifier containing the value 5.
+    // 3. address_size (ubyte)
+    //    A 1-byte unsigned integer containing the size in bytes of an
+    //    address.
+    // 4. segment_selector_size (ubyte)
+    //    A 1-byte unsigned integer containing the size in bytes of a segment
+    //    selector on the target system.
+    // 5. offset_entry_count (uword)
+    //    A 4-byte count of the number of offsets that follow the header.
+    setDwpRnglistsBase(cu);
+    // 7.29 Location List Table: the header is laid out like the range list
+    // table's.
+    setDwpLoclistsBase(cu);
   }
   if (!isSupportedCompilationUnitType(cu.unitType)) {
     return false;
@@ -846,46 +890,6 @@ CompilationUnits getCompilationUnits(
     if (indexResult.hasError() || !*indexResult ||
         !parseDwpCompilationUnit(splitCU, *cu.mainCompilationUnit.dwoId)) {
       return cu;
-    }
-    // 3.1.3 Split Full Compilation Unit Entries
-    // The following attributes are not part of a split full compilation unit
-    // entry but instead are inherited (if present) from the corresponding
-    // skeleton compilation unit: DW_AT_low_pc, DW_AT_high_pc, DW_AT_ranges,
-    // DW_AT_stmt_list, DW_AT_comp_dir, DW_AT_str_offsets_base, DW_AT_addr_base
-    // and DW_AT_rnglists_base.
-    if (cu.mainCompilationUnit.version == 5) {
-      // 7.26 String Offsets Table
-      // Each set of entries in the string offsets table contained in the
-      // .debug_str_offsets
-      //  or .debug_str_offsets.dwo section begins with a header containing:
-      //  1. unit_length (initial length)
-      //     A 4-byte or 12-byte length containing the length of the set of
-      //     entries for this compilation unit, not including the length field
-      //     itself.
-      //  2. version (uhalf)
-      //     A 2-byte version identifier containing the value 5.
-      //  3. padding (uhalf)
-      //     Reserved to DWARF (must be zero).
-      setDwpStrOffsetsBase(splitCU);
-      // 7.28 Range List Table
-      // 1. unit_length (initial length)
-      //    A 4-byte or 12-byte length containing the length of the set of
-      //    entries for this compilation unit, not including the length field
-      //    itself.
-      // 2. version (uhalf)
-      //    A 2-byte version identifier containing the value 5.
-      // 3. address_size (ubyte)
-      //    A 1-byte unsigned integer containing the size in bytes of an
-      //    address.
-      // 4. segment_selector_size (ubyte)
-      //    A 1-byte unsigned integer containing the size in bytes of a segment
-      //    selector on the target system.
-      // 5. offset_entry_count (uword)
-      //    A 4-byte count of the number of offsets that follow the header.
-      setDwpRnglistsBase(splitCU);
-      // 7.29 Location List Table: the header is laid out like the range list
-      // table's.
-      setDwpLoclistsBase(splitCU);
     }
   } else {
     // Skip CUs like DW_TAG_type_unit

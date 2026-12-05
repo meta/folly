@@ -1514,6 +1514,56 @@ TEST(DwarfUtil, FindsDwpUnitPastTruncatedInfoOffset) {
   }
 }
 
+TEST(DwarfUtil, ParsesDwpUnitNamedThroughStrx) {
+  // A DWARF 5 split unit whose name is string index 0.
+  constexpr uint64_t kDwoId = 0x1234;
+  std::vector<uint8_t> abbrev{1, DW_TAG_compile_unit, DW_CHILDREN_no};
+  appendULEB(abbrev, DW_AT_name);
+  appendULEB(abbrev, DW_FORM_strx1);
+  abbrev.insert(abbrev.end(), {0, 0, 0});
+  std::vector<uint8_t> info;
+  append<uint32_t>(info, 0); // length is filled in below
+  append<uint16_t>(info, 5);
+  append<uint8_t>(info, DW_UT_split_compile);
+  append<uint8_t>(info, sizeof(uintptr_t));
+  append<uint32_t>(info, 0); // abbreviation offset
+  append<uint64_t>(info, kDwoId);
+  appendULEB(info, 1);
+  info.push_back(0); // DW_AT_name
+  overwrite<uint32_t>(info, 0, folly::to_narrow(info.size() - 4));
+  const std::vector<uint8_t> strings{'u', 0};
+
+  for (const auto is64Bit : {false, true}) {
+    SCOPED_TRACE(is64Bit);
+    // The unit's .debug_str_offsets contribution: a header, then entry 0.
+    std::vector<uint8_t> stringOffsets;
+    if (is64Bit) {
+      append<uint32_t>(stringOffsets, std::numeric_limits<uint32_t>::max());
+      append<uint64_t>(stringOffsets, 12);
+    } else {
+      append<uint32_t>(stringOffsets, 8);
+    }
+    append<uint16_t>(stringOffsets, 5);
+    append<uint16_t>(stringOffsets, 0);
+    if (is64Bit) {
+      append<uint64_t>(stringOffsets, 0);
+    } else {
+      append<uint32_t>(stringOffsets, 0);
+    }
+    CompilationUnit cu{};
+    cu.debugSections.debugInfo = info;
+    cu.debugSections.debugAbbrev = abbrev;
+    cu.debugSections.debugStr = strings;
+    cu.debugSections.debugStrOffsets = stringOffsets;
+    cu.strOffsetsBase = 0; // the contribution start, as the index gives it
+
+    ASSERT_TRUE(parseDwpCompilationUnit(cu, kDwoId));
+
+    ASSERT_TRUE(cu.strOffsetsBase.hasValue());
+    EXPECT_EQ(uint64_t{is64Bit ? 16U : 8U}, *cu.strOffsetsBase);
+  }
+}
+
 TEST(DwarfUtil, RejectsDwpUnitWithMismatchedDwoIdWithoutModifyingOutput) {
   const auto info = splitUnit(5, 0x1234);
   const auto abbrev = splitUnitAbbreviation(5);
