@@ -58,7 +58,8 @@ bool isNestedBlockTag(uint64_t tag) {
       tag == DW_TAG_catch_block || //
       tag == DW_TAG_entry_point || //
       tag == DW_TAG_common_block || //
-      tag == DW_TAG_lexical_block;
+      tag == DW_TAG_lexical_block || //
+      tag == DW_TAG_with_stmt;
 }
 
 // The value of the DW_AT_high_pc attribute can be an address (DW_FORM_addr*,

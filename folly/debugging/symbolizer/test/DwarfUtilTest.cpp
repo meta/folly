@@ -979,6 +979,34 @@ TEST(DwarfImpl, SkipsNullDieWithPaddedCode) {
   EXPECT_STREQ("caller", frame.name);
 }
 
+TEST(DwarfImpl, FindsInlinedCallSiteInWithStatement) {
+  constexpr uint64_t kWithStmtCode = 6;
+  InlineUnit unit;
+  unit.abbrev.pop_back(); // the abbreviation table terminator
+  appendAbbreviation(unit.abbrev, kWithStmtCode, DW_TAG_with_stmt, true, {});
+  appendULEB(unit.abbrev, 0); // end of the abbreviation table
+  appendCompileUnitDie(unit.info);
+  const auto origin = appendAbstractSubprogramDie(unit.info, "inlinee");
+  appendSubprogramDie(unit.info);
+  appendULEB(unit.info, kWithStmtCode);
+  appendInlinedSubroutineDie(unit.info, origin, 100);
+  appendChildrenTerminator(unit.info); // inlined subroutine
+  appendChildrenTerminator(unit.info); // with statement
+  appendChildrenTerminator(unit.info); // subprogram
+  appendChildrenTerminator(unit.info); // compile unit
+  auto units = unit.units();
+  DwarfImpl dwarf(nullptr, units, LocationInfoMode::FULL_WITH_INLINE);
+  SymbolizedFrame frame;
+  std::array<SymbolizedFrame, 2> inlineFrames{};
+
+  ASSERT_TRUE(dwarf.findLocation(
+      kUnitAddress, frame, folly::range(inlineFrames), ignoreParameterName));
+
+  EXPECT_EQ(100, frame.location.line);
+  ASSERT_TRUE(inlineFrames[0].found);
+  EXPECT_STREQ("inlinee", inlineFrames[0].name);
+}
+
 TEST(DwarfImpl, KeepsInlineFrameWithMalformedTrailingSibling) {
   InlineUnit unit;
   appendCompileUnitDie(unit.info);

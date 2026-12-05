@@ -40,6 +40,7 @@ inline constexpr uint32_t kDwarfReservedInitialLengthStart = 0xfffffff0;
 #define DW_TAG_compile_unit 0x11
 #define DW_TAG_common_block 0x1a
 #define DW_TAG_inlined_subroutine 0x1d
+#define DW_TAG_with_stmt 0x22
 #define DW_TAG_catch_block 0x25
 #define DW_TAG_subprogram 0x2e
 #define DW_TAG_try_block 0x32
