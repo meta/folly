@@ -1930,6 +1930,36 @@ TEST(FBString, convertFromStringView) {
   }
 }
 
+TEST(FBString, bracedPointerAndLength) {
+  using namespace std::string_view_literals;
+  const char* const ptr = "a\0b";
+  constexpr size_t len = 3;
+  const fbstring constructed({ptr, len});
+  EXPECT_EQ("a\0b"sv, std::string_view(constructed));
+
+  fbstring str;
+  str.append({ptr, len});
+  EXPECT_EQ("a\0b"sv, std::string_view(str));
+  str += {ptr, len};
+  EXPECT_EQ("a\0ba\0b"sv, std::string_view(str));
+}
+
+TEST(FBString, pointerAndViewConversionUsesCString) {
+  using namespace std::string_view_literals;
+  struct PointerAndView {
+    operator const char*() const { return "c-string"; }
+    [[maybe_unused]] operator std::string_view() const { return "view"sv; }
+  };
+  const PointerAndView input;
+  EXPECT_EQ("c-string", fbstring(input));
+
+  fbstring str;
+  str.append(input);
+  EXPECT_EQ("c-string", str);
+  str += input;
+  EXPECT_EQ("c-stringc-string", str);
+}
+
 TEST(FBString, convertToStringView) {
   folly::fbstring s("foo");
   std::string_view sv = s;
