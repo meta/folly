@@ -2122,6 +2122,22 @@ TEST(FBString, startsEndsWithTraits) {
   EXPECT_FALSE(s.ends_with('x'));
 }
 
+TEST(FBString, containsStringView) {
+  folly::fbstring s("barfoobarfoo");
+  EXPECT_TRUE(s.contains(std::string_view("foo")));
+  EXPECT_TRUE(s.contains('b'));
+  EXPECT_TRUE(s.contains("bar"));
+  EXPECT_TRUE(s.contains(std::string_view("")));
+  EXPECT_FALSE(s.contains(std::string_view("baz")));
+  EXPECT_FALSE(s.contains('z'));
+  EXPECT_FALSE(s.contains("baz"));
+  // Length-aware: embedded nulls are significant.
+  folly::fbstring withNull("a\0b", 3);
+  EXPECT_TRUE(withNull.contains(std::string_view("a\0b", 3)));
+  EXPECT_TRUE(withNull.contains('b'));
+  EXPECT_FALSE(withNull.contains("ab"));
+}
+
 TEST(FBString, Format) {
   EXPECT_EQ("  foo", fmt::format("{:>5}", folly::fbstring("foo")));
 }

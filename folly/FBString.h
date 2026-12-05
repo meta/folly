@@ -1827,6 +1827,18 @@ class basic_fbstring {
     return !empty() && traits_type::eq(back(), c);
   }
 
+  bool contains(string_view_type sv) const noexcept {
+    return string_view_type(data(), size()).find(sv) != npos;
+  }
+
+  bool contains(value_type c) const noexcept {
+    return string_view_type(data(), size()).find(c) != npos;
+  }
+
+  bool contains(const value_type* s) const noexcept {
+    return string_view_type(data(), size()).find(s) != npos;
+  }
+
   int compare(const basic_fbstring& str) const {
     // FIX due to Goncalo N M de Carvalho July 18, 2005
     return compare(0, size(), str);
