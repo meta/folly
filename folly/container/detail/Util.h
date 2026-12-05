@@ -275,14 +275,6 @@ auto callWithConstructedKey(Alloc& a, Func&& f, Args&&... args) {
 
 // Traits to simplify deduction guides implementation for containers.
 
-// SFINAE constraint to test whether a type is an allocator according to
-// is_allocator trait.
-template <typename T>
-using RequireAllocator = std::enable_if_t<is_allocator_v<T>, T>;
-
-template <typename T>
-using RequireNotAllocator = std::enable_if_t<!is_allocator_v<T>, T>;
-
 template <typename T>
 concept LegacyInputIterator =
     iterator_category_matches_v<T, std::input_iterator_tag>;
