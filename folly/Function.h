@@ -269,12 +269,14 @@ template <typename F, typename... Args>
 constexpr bool CallableNoexcept =
     noexcept(FOLLY_DECLVAL(F&&)(FOLLY_DECLVAL(Args&&)...));
 
-template <
-    typename From,
-    typename To,
-    typename = typename std::enable_if<
-        !std::is_reference<To>::value || std::is_reference<From>::value>::type>
-using IfSafeResultImpl = decltype(void(static_cast<To>(FOLLY_DECLVAL(From))));
+template <bool Nx, typename F, typename R, typename... Args>
+concept CallableWithSafeResult = requires {
+  typename CallableResult<F, Args...>;
+  requires !Nx || CallableNoexcept<F, Args...>;
+  requires !std::is_reference_v<R> ||
+      std::is_reference_v<CallableResult<F, Args...>>;
+  static_cast<R>(FOLLY_DECLVAL(CallableResult<F, Args...>));
+};
 
 #if defined(_MSC_VER)
 //  Need a workaround for MSVC to avoid the inscrutable error:
@@ -340,8 +342,9 @@ struct FunctionTraits<ReturnType(Args...)> {
   using NonConstSignature = ReturnType(Args...);
   using OtherSignature = ConstSignature;
 
-  template <typename F, typename R = CallableResult<F&, Args...>>
-  using IfSafeResult = IfSafeResultImpl<R, ReturnType>;
+  template <typename F>
+  static constexpr bool IsSafeResult =
+      CallableWithSafeResult<false, F&, ReturnType, Args...>;
 
   template <typename Fun, bool Small>
   static constexpr Call call =
@@ -367,8 +370,9 @@ struct FunctionTraits<ReturnType(Args...) const> {
   using NonConstSignature = ReturnType(Args...);
   using OtherSignature = NonConstSignature;
 
-  template <typename F, typename R = CallableResult<const F&, Args...>>
-  using IfSafeResult = IfSafeResultImpl<R, ReturnType>;
+  template <typename F>
+  static constexpr bool IsSafeResult =
+      CallableWithSafeResult<false, const F&, ReturnType, Args...>;
 
   template <typename Fun, bool Small>
   static constexpr Call call =
@@ -394,11 +398,9 @@ struct FunctionTraits<ReturnType(Args...) noexcept> {
   using NonConstSignature = ReturnType(Args...) noexcept;
   using OtherSignature = ConstSignature;
 
-  template <
-      typename F,
-      typename R = CallableResult<F&, Args...>,
-      std::enable_if_t<CallableNoexcept<F&, Args...>, int> = 0>
-  using IfSafeResult = IfSafeResultImpl<R, ReturnType>;
+  template <typename F>
+  static constexpr bool IsSafeResult =
+      CallableWithSafeResult<true, F&, ReturnType, Args...>;
 
   template <typename Fun, bool Small>
   static constexpr Call call =
@@ -424,11 +426,9 @@ struct FunctionTraits<ReturnType(Args...) const noexcept> {
   using NonConstSignature = ReturnType(Args...) noexcept;
   using OtherSignature = NonConstSignature;
 
-  template <
-      typename F,
-      typename R = CallableResult<const F&, Args...>,
-      std::enable_if_t<CallableNoexcept<const F&, Args...>, int> = 0>
-  using IfSafeResult = IfSafeResultImpl<R, ReturnType>;
+  template <typename F>
+  static constexpr bool IsSafeResult =
+      CallableWithSafeResult<true, const F&, ReturnType, Args...>;
 
   template <typename Fun, bool Small>
   static constexpr Call call =
@@ -698,7 +698,7 @@ class Function final : private detail::function::FunctionTraits<FunctionType> {
    * Constructs a new `Function` from any callable object that is _not_ a
    * `folly::Function`.
    *
-   * \note `typename Traits::template IfSafeResult<Fun>` prevents this overload
+   * \note `Traits::template IsSafeResult<Fun>` prevents this overload
    * from being selected by overload resolution when `fun` is not a compatible
    * function.
    *
@@ -716,13 +716,9 @@ class Function final : private detail::function::FunctionTraits<FunctionType> {
    * parameter signature matches (i.e. it returns an object convertible to `R`
    * when called with `Args...`).
    */
-  // SFINAE rather than a requires-clause: GCC 11 rejects the type requirement
-  // `typename Traits::template IfSafeResult<Fun>` ("expected template-name").
-  template <
-      typename Fun,
-      typename = std::enable_if_t<
-          !detail::function::is_instantiation_of_folly_function_v<Fun>>,
-      typename = typename Traits::template IfSafeResult<Fun>>
+  template <typename Fun>
+    requires(!detail::function::is_instantiation_of_folly_function_v<Fun>) &&
+      (Traits::template IsSafeResult<Fun>)
   /* implicit */ constexpr Function(Fun fun) noexcept(
       detail::function::DispatchOf<Fun>::is_in_situ) {
     using Dispatch = detail::function::DispatchOf<Fun>;
@@ -757,13 +753,10 @@ class Function final : private detail::function::FunctionTraits<FunctionType> {
    * a non-const `operator()` if it is defined, and falls back to
    * `operator() const` otherwise.
    */
-  // SFINAE rather than a requires-clause, for GCC 11 (see above).
-  template <
-      typename Signature,
-      typename Fun = Function<Signature>,
-      // prevent gcc from making this a better match than move-ctor
-      typename = std::enable_if_t<!std::is_same<Function, Fun>::value>,
-      typename = typename Traits::template IfSafeResult<Fun>>
+  // prevent gcc from making this a better match than move-ctor
+  template <typename Signature>
+    requires(!std::is_same_v<Function, Function<Signature>>) &&
+      (Traits::template IsSafeResult<Function<Signature>>)
   Function(Function<Signature>&& that) noexcept(
       noexcept(Function(std::move(that), CoerceTag{})))
       : Function(std::move(that), CoerceTag{}) {}
@@ -847,10 +840,8 @@ class Function final : private detail::function::FunctionTraits<FunctionType> {
   /**
    * For assigning from a `Function<X(Ys..) [const?]>`.
    */
-  template <
-      typename Signature,
-      typename...,
-      typename = typename Traits::template IfSafeResult<Function<Signature>>>
+  template <typename Signature>
+    requires(Traits::template IsSafeResult<Function<Signature>>)
   Function& operator=(Function<Signature>&& that) noexcept(
       noexcept(Function(std::move(that)))) {
     return (*this = Function(std::move(that)));
