@@ -26,9 +26,11 @@
 #include <limits>
 #include <mutex>
 #include <new>
+#include <numeric>
 #include <optional>
 #include <random>
 #include <shared_mutex> // std::shared_lock
+#include <string>
 #include <system_error>
 #include <thread>
 #include <vector>
@@ -39,6 +41,7 @@
 #include <folly/fibers/TimedMutex.h>
 #include <folly/portability/GFlags.h>
 #include <folly/portability/GTest.h>
+#include <folly/portability/SysResource.h>
 #include <folly/synchronization/RWSpinLock.h>
 #include <folly/system/HardwareConcurrency.h>
 #include <folly/test/DeterministicSchedule.h>
@@ -80,6 +83,91 @@ struct SharedMutexHookPolicy : SharedMutexPolicyDefault {
     }
   }
 };
+
+struct SharedMutexHerdThreadStats {
+  uint64_t exclusiveParks{0};
+  uint64_t sharedParks{0};
+  uint64_t readerDrainParks{0};
+  uint64_t wakeOneCalls{0};
+  uint64_t wakeOneWoken{0};
+  uint64_t wakeBoundedCalls{0};
+  uint64_t wakeBoundedWoken{0};
+  uint64_t wakeAllCalls{0};
+  uint64_t wakeAllWoken{0};
+  uint64_t wakeAllMulti{0};
+  uint64_t wakeAllEightPlus{0};
+  uint64_t maxWakeAll{0};
+
+  void recordWake(int requested, int woken, bool wakesExclusive) noexcept {
+    if (!wakesExclusive) {
+      return;
+    }
+    const auto positiveWoken = static_cast<uint64_t>(std::max(0, woken));
+    if (requested == 1) {
+      ++wakeOneCalls;
+      wakeOneWoken += positiveWoken;
+      return;
+    }
+    if (requested != std::numeric_limits<int>::max()) {
+      ++wakeBoundedCalls;
+      wakeBoundedWoken += positiveWoken;
+      return;
+    }
+    ++wakeAllCalls;
+    wakeAllWoken += positiveWoken;
+    wakeAllMulti += positiveWoken > 1;
+    wakeAllEightPlus += positiveWoken >= 8;
+    maxWakeAll = std::max(maxWakeAll, positiveWoken);
+  }
+
+  SharedMutexHerdThreadStats& operator+=(
+      const SharedMutexHerdThreadStats& other) {
+    exclusiveParks += other.exclusiveParks;
+    sharedParks += other.sharedParks;
+    readerDrainParks += other.readerDrainParks;
+    wakeOneCalls += other.wakeOneCalls;
+    wakeOneWoken += other.wakeOneWoken;
+    wakeBoundedCalls += other.wakeBoundedCalls;
+    wakeBoundedWoken += other.wakeBoundedWoken;
+    wakeAllCalls += other.wakeAllCalls;
+    wakeAllWoken += other.wakeAllWoken;
+    wakeAllMulti += other.wakeAllMulti;
+    wakeAllEightPlus += other.wakeAllEightPlus;
+    maxWakeAll = std::max(maxWakeAll, other.maxWakeAll);
+    return *this;
+  }
+};
+
+thread_local SharedMutexHerdThreadStats sharedMutexHerdThreadStats;
+
+struct SharedMutexHerdPolicy : SharedMutexPolicyDefault {
+  static void on_event(HookEvent event) noexcept {
+    if (event == HookEvent::BeforeParkExclusive) {
+      ++sharedMutexHerdThreadStats.exclusiveParks;
+    } else if (event == HookEvent::BeforeParkShared) {
+      ++sharedMutexHerdThreadStats.sharedParks;
+    } else if (event == HookEvent::BeforeParkReadersToDrain) {
+      ++sharedMutexHerdThreadStats.readerDrainParks;
+    }
+  }
+
+  static void on_futex_wake(
+      int requested, int woken, bool wakesExclusive) noexcept {
+    sharedMutexHerdThreadStats.recordWake(requested, woken, wakesExclusive);
+  }
+};
+
+struct SharedMutexHerdTag;
+using HerdSharedMutexWritePriority = SharedMutexImpl<
+    false,
+    SharedMutexHerdTag,
+    std::atomic,
+    SharedMutexHerdPolicy>;
+using HerdSharedMutexReadPriority = SharedMutexImpl<
+    true,
+    SharedMutexHerdTag,
+    std::atomic,
+    SharedMutexHerdPolicy>;
 
 struct SharedMutexHookTag;
 using HookedSharedMutex = SharedMutexImpl<
@@ -975,6 +1063,53 @@ void runPendingReleaseStaleWaiterCleanupTest() {
 
 static_assert(sizeof(SharedMutex) == sizeof(uint32_t));
 static_assert(alignof(SharedMutex) == alignof(uint32_t));
+
+TEST(SharedMutex, herdWakeCountersSeparateBoundedWakesFromAll) {
+  constexpr auto kWakeAll = std::numeric_limits<int>::max();
+  struct WakeCase {
+    int requested;
+    int woken;
+    bool wakesExclusive;
+  };
+  constexpr WakeCase kWakeCases[]{
+      {1, 1, true},
+      {1, -1, true},
+      {2, 2, true},
+      {2, 0, true},
+      {3, 2, true},
+      {kWakeAll, 3, true},
+      {kWakeAll, 9, true},
+      {kWakeAll, -1, true},
+      {kWakeAll, 12, false},
+  };
+  SharedMutexHerdThreadStats stats;
+  for (const auto& wake : kWakeCases) {
+    stats.recordWake(wake.requested, wake.woken, wake.wakesExclusive);
+  }
+
+  EXPECT_EQ(2, stats.wakeOneCalls);
+  EXPECT_EQ(1, stats.wakeOneWoken);
+  EXPECT_EQ(3, stats.wakeBoundedCalls);
+  EXPECT_EQ(4, stats.wakeBoundedWoken);
+  EXPECT_EQ(3, stats.wakeAllCalls);
+  EXPECT_EQ(12, stats.wakeAllWoken);
+  EXPECT_EQ(2, stats.wakeAllMulti);
+  EXPECT_EQ(1, stats.wakeAllEightPlus);
+  EXPECT_EQ(9, stats.maxWakeAll);
+
+  SharedMutexHerdThreadStats aggregate;
+  aggregate.recordWake(2, 1, true);
+  aggregate += stats;
+  EXPECT_EQ(2, aggregate.wakeOneCalls);
+  EXPECT_EQ(1, aggregate.wakeOneWoken);
+  EXPECT_EQ(4, aggregate.wakeBoundedCalls);
+  EXPECT_EQ(5, aggregate.wakeBoundedWoken);
+  EXPECT_EQ(3, aggregate.wakeAllCalls);
+  EXPECT_EQ(12, aggregate.wakeAllWoken);
+  EXPECT_EQ(2, aggregate.wakeAllMulti);
+  EXPECT_EQ(1, aggregate.wakeAllEightPlus);
+  EXPECT_EQ(9, aggregate.maxWakeAll);
+}
 
 TEST(SharedMutex, lifecycleHooksReportReleaseAndDestroy) {
   SharedMutexHookRecorder events;
@@ -1962,6 +2097,374 @@ static void runMixed(
   }
 }
 
+static int64_t timevalMicros(const timeval& value) {
+  return static_cast<int64_t>(value.tv_sec) * 1'000'000 + value.tv_usec;
+}
+
+static int64_t processCpuMicros(const rusage& usage) {
+  return timevalMicros(usage.ru_utime) + timevalMicros(usage.ru_stime);
+}
+
+static uint64_t percentile(
+    const std::vector<uint64_t>& sortedSamples,
+    size_t numerator,
+    size_t denominator) {
+  const auto rank =
+      (sortedSamples.size() * numerator + denominator - 1) / denominator;
+  return sortedSamples[std::max<size_t>(1, rank) - 1];
+}
+
+static void addLatencyCounters(
+    UserCounters& counters,
+    const std::string& prefix,
+    std::vector<uint64_t>& samples) {
+  if (samples.empty()) {
+    return;
+  }
+  std::sort(samples.begin(), samples.end());
+  counters[prefix + "_samples"] =
+      UserMetric(static_cast<int64_t>(samples.size()));
+  const auto add = [&](const char* suffix, uint64_t nanoseconds) {
+    counters[prefix + suffix] = UserMetric(
+        static_cast<double>(nanoseconds) / 1'000'000'000,
+        UserMetric::Type::TIME);
+  };
+  add("_p50", percentile(samples, 50, 100));
+  add("_p99", percentile(samples, 99, 100));
+  add("_p999", percentile(samples, 999, 1000));
+  add("_max", samples.back());
+}
+
+static void addHerdCounters(
+    UserCounters& counters,
+    const SharedMutexHerdThreadStats& stats,
+    const rusage& before,
+    const rusage& after,
+    size_t numOps) {
+  const auto operations = static_cast<double>(std::max<size_t>(1, numOps));
+  const auto perKiloOperation = 1000.0 / operations;
+  const auto perMegaOperation = 1'000'000.0 / operations;
+  const auto contextSwitches =
+      after.ru_nvcsw + after.ru_nivcsw - before.ru_nvcsw - before.ru_nivcsw;
+  const auto cpuSeconds =
+      static_cast<double>(processCpuMicros(after) - processCpuMicros(before)) /
+      1'000'000;
+
+  counters["cpu/op"] =
+      UserMetric(cpuSeconds / operations, UserMetric::Type::TIME);
+  counters["csw/kop"] = UserMetric(contextSwitches * perKiloOperation);
+  counters["parks/kop"] = UserMetric(stats.exclusiveParks * perKiloOperation);
+  counters["shared_parks/kop"] =
+      UserMetric(stats.sharedParks * perKiloOperation);
+  counters["drain_parks/kop"] =
+      UserMetric(stats.readerDrainParks * perKiloOperation);
+  counters["wake1/Mop"] = UserMetric(stats.wakeOneCalls * perMegaOperation);
+  counters["wakeN/Mop"] = UserMetric(stats.wakeBoundedCalls * perMegaOperation);
+  counters["wakeN_woken/Mop"] =
+      UserMetric(stats.wakeBoundedWoken * perMegaOperation);
+  counters["wakeall/Mop"] = UserMetric(stats.wakeAllCalls * perMegaOperation);
+  counters["wakeall_woken/Mop"] =
+      UserMetric(stats.wakeAllWoken * perMegaOperation);
+  counters["woken/Mop"] = UserMetric(
+      (stats.wakeOneWoken + stats.wakeBoundedWoken + stats.wakeAllWoken) *
+      perMegaOperation);
+  counters["multi_all/Mop"] = UserMetric(stats.wakeAllMulti * perMegaOperation);
+  counters["all8+/Mop"] = UserMetric(stats.wakeAllEightPlus * perMegaOperation);
+  counters["max_all"] = UserMetric(static_cast<int64_t>(stats.maxWakeAll));
+}
+
+static void addFairnessCounters(
+    UserCounters& counters, const std::vector<uint64_t>& acquisitions) {
+  const auto total =
+      std::accumulate(acquisitions.begin(), acquisitions.end(), uint64_t{0});
+  const auto mean = static_cast<double>(total) / acquisitions.size();
+  double sumSquares = 0;
+  size_t starvedThreads = 0;
+  for (const auto count : acquisitions) {
+    sumSquares += static_cast<double>(count) * count;
+    starvedThreads += count * 10 < mean;
+  }
+  const auto [minimum, maximum] =
+      std::minmax_element(acquisitions.begin(), acquisitions.end());
+  const auto jain =
+      static_cast<double>(total) * total / (acquisitions.size() * sumSquares);
+
+  counters["jain/ppm"] = UserMetric(jain * 1'000'000);
+  counters["min_share/%"] = UserMetric(*minimum * 100.0 / mean);
+  counters["max_share/%"] = UserMetric(*maximum * 100.0 / mean);
+  counters["starved"] = UserMetric(static_cast<int64_t>(starvedThreads));
+  counters["ops/thread"] = UserMetric(mean);
+}
+
+template <typename Lock>
+static void runHerdTelemetry(
+    UserCounters& counters, unsigned numOps, size_t numThreads) {
+  Lock mutex;
+  size_t protectedValue = 0;
+  std::atomic<bool> go{false};
+  std::atomic<size_t> ready{0};
+  std::vector<std::thread> threads(numThreads);
+  std::vector<SharedMutexHerdThreadStats> threadStats(numThreads);
+  std::vector<std::vector<uint64_t>> latencySamples(numThreads);
+  constexpr size_t kLatencySamplePeriod = 32;
+  const auto operationsPerThread =
+      (static_cast<size_t>(numOps) + numThreads - 1) / numThreads;
+  for (auto& samples : latencySamples) {
+    samples.reserve(operationsPerThread / kLatencySamplePeriod + 1);
+  }
+
+  folly::BenchmarkSuspender setup;
+  for (size_t t = 0; t < numThreads; ++t) {
+    threads[t] = std::thread([&, t] {
+      sharedMutexHerdThreadStats = {};
+      ready.fetch_add(1, std::memory_order_release);
+      while (!go.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      size_t localOperation = 0;
+      for (size_t op = t; op < numOps; op += numThreads) {
+        const bool sample = localOperation++ % kLatencySamplePeriod == 0;
+        std::chrono::steady_clock::time_point start;
+        if (sample) {
+          start = std::chrono::steady_clock::now();
+        }
+        mutex.lock();
+        if (sample) {
+          latencySamples[t].push_back(
+              static_cast<uint64_t>(
+                  std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      std::chrono::steady_clock::now() - start)
+                      .count()));
+        }
+        ++protectedValue;
+        mutex.unlock();
+      }
+      threadStats[t] = sharedMutexHerdThreadStats;
+    });
+  }
+  while (ready.load(std::memory_order_acquire) != numThreads) {
+    std::this_thread::yield();
+  }
+  rusage before{};
+  getrusage(RUSAGE_SELF, &before);
+  setup.dismiss();
+
+  go.store(true, std::memory_order_release);
+  for (auto& thread : threads) {
+    thread.join();
+  }
+
+  folly::BenchmarkSuspender metrics;
+  rusage after{};
+  getrusage(RUSAGE_SELF, &after);
+  SharedMutexHerdThreadStats aggregate;
+  for (const auto& stats : threadStats) {
+    aggregate += stats;
+  }
+  addHerdCounters(counters, aggregate, before, after, numOps);
+  std::vector<uint64_t> aggregateLatencies;
+  for (const auto& samples : latencySamples) {
+    aggregateLatencies.insert(
+        aggregateLatencies.end(), samples.begin(), samples.end());
+  }
+  addLatencyCounters(counters, "acq", aggregateLatencies);
+  folly::doNotOptimizeAway(protectedValue);
+}
+
+template <typename Lock>
+static void runReaderWriterTelemetry(
+    UserCounters& counters,
+    unsigned numOps,
+    size_t numThreads,
+    size_t numWriters) {
+  CHECK_LE(numWriters, numThreads);
+  Lock mutex;
+  size_t protectedValue = 0;
+  std::atomic<bool> go{false};
+  std::atomic<size_t> ready{0};
+  std::vector<std::thread> threads(numThreads);
+  std::vector<uint64_t> operationCounts(numThreads);
+  std::vector<SharedMutexHerdThreadStats> threadStats(numThreads);
+  std::vector<std::vector<uint64_t>> latencySamples(numThreads);
+  constexpr size_t kLatencySamplePeriod = 32;
+  const auto operationsPerThread =
+      (static_cast<size_t>(numOps) + numThreads - 1) / numThreads;
+  for (auto& samples : latencySamples) {
+    samples.reserve(operationsPerThread / kLatencySamplePeriod + 1);
+  }
+
+  folly::BenchmarkSuspender setup;
+  for (size_t t = 0; t < numThreads; ++t) {
+    threads[t] = std::thread([&, t] {
+      sharedMutexHerdThreadStats = {};
+      const bool writer = t < numWriters;
+      typename Lock::Token token;
+      ready.fetch_add(1, std::memory_order_release);
+      while (!go.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      size_t localOperation = 0;
+      for (size_t op = t; op < numOps; op += numThreads) {
+        const bool sample = localOperation++ % kLatencySamplePeriod == 0;
+        std::chrono::steady_clock::time_point start;
+        if (sample) {
+          start = std::chrono::steady_clock::now();
+        }
+        if (writer) {
+          mutex.lock();
+        } else {
+          mutex.lock_shared(token);
+        }
+        if (sample) {
+          latencySamples[t].push_back(
+              static_cast<uint64_t>(
+                  std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      std::chrono::steady_clock::now() - start)
+                      .count()));
+        }
+        if (writer) {
+          ++protectedValue;
+          mutex.unlock();
+        } else {
+          const auto value = protectedValue;
+          folly::doNotOptimizeAway(value);
+          mutex.unlock_shared(token);
+        }
+        ++operationCounts[t];
+      }
+      threadStats[t] = sharedMutexHerdThreadStats;
+    });
+  }
+  while (ready.load(std::memory_order_acquire) != numThreads) {
+    std::this_thread::yield();
+  }
+  rusage before{};
+  getrusage(RUSAGE_SELF, &before);
+  setup.dismiss();
+
+  go.store(true, std::memory_order_release);
+  for (auto& thread : threads) {
+    thread.join();
+  }
+
+  folly::BenchmarkSuspender metrics;
+  rusage after{};
+  getrusage(RUSAGE_SELF, &after);
+  SharedMutexHerdThreadStats aggregate;
+  std::vector<uint64_t> readerLatencies;
+  std::vector<uint64_t> writerLatencies;
+  uint64_t readOperations = 0;
+  uint64_t writeOperations = 0;
+  for (size_t t = 0; t < numThreads; ++t) {
+    aggregate += threadStats[t];
+    auto& aggregateLatencies =
+        t < numWriters ? writerLatencies : readerLatencies;
+    aggregateLatencies.insert(
+        aggregateLatencies.end(),
+        latencySamples[t].begin(),
+        latencySamples[t].end());
+    if (t < numWriters) {
+      writeOperations += operationCounts[t];
+    } else {
+      readOperations += operationCounts[t];
+    }
+  }
+  addHerdCounters(counters, aggregate, before, after, numOps);
+  addLatencyCounters(counters, "read", readerLatencies);
+  addLatencyCounters(counters, "write", writerLatencies);
+  counters["read/%"] =
+      UserMetric(readOperations * 100.0 / (readOperations + writeOperations));
+  counters["writers"] = UserMetric(static_cast<int64_t>(numWriters));
+  counters["writer_ops"] = UserMetric(static_cast<int64_t>(writeOperations));
+  folly::doNotOptimizeAway(protectedValue);
+}
+
+template <typename Lock>
+static void runHerdFairness(
+    UserCounters& counters, unsigned numOps, size_t numThreads) {
+  Lock mutex;
+  size_t protectedOperations = 0;
+  std::atomic<bool> go{false};
+  std::atomic<bool> stop{false};
+  std::atomic<size_t> ready{0};
+  std::vector<std::thread> threads(numThreads);
+  std::vector<uint64_t> acquisitions(numThreads);
+  std::vector<SharedMutexHerdThreadStats> threadStats(numThreads);
+  std::vector<std::vector<uint64_t>> latencySamples(numThreads);
+  constexpr size_t kLatencySamplePeriod = 32;
+  for (auto& samples : latencySamples) {
+    samples.reserve(
+        static_cast<size_t>(numOps) / numThreads / kLatencySamplePeriod + 1);
+  }
+
+  folly::BenchmarkSuspender setup;
+  for (size_t t = 0; t < numThreads; ++t) {
+    threads[t] = std::thread([&, t] {
+      sharedMutexHerdThreadStats = {};
+      ready.fetch_add(1, std::memory_order_release);
+      while (!go.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      size_t localOperation = 0;
+      while (!stop.load(std::memory_order_acquire)) {
+        const bool sample = localOperation++ % kLatencySamplePeriod == 0;
+        std::chrono::steady_clock::time_point start;
+        if (sample) {
+          start = std::chrono::steady_clock::now();
+        }
+        mutex.lock();
+        if (protectedOperations == numOps) {
+          stop.store(true, std::memory_order_release);
+          mutex.unlock();
+          break;
+        }
+        if (sample) {
+          latencySamples[t].push_back(
+              static_cast<uint64_t>(
+                  std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      std::chrono::steady_clock::now() - start)
+                      .count()));
+        }
+        ++protectedOperations;
+        ++acquisitions[t];
+        if (protectedOperations == numOps) {
+          stop.store(true, std::memory_order_release);
+        }
+        mutex.unlock();
+      }
+      threadStats[t] = sharedMutexHerdThreadStats;
+    });
+  }
+  while (ready.load(std::memory_order_acquire) != numThreads) {
+    std::this_thread::yield();
+  }
+  rusage before{};
+  getrusage(RUSAGE_SELF, &before);
+  setup.dismiss();
+
+  go.store(true, std::memory_order_release);
+  for (auto& thread : threads) {
+    thread.join();
+  }
+
+  folly::BenchmarkSuspender metrics;
+  rusage after{};
+  getrusage(RUSAGE_SELF, &after);
+  SharedMutexHerdThreadStats aggregate;
+  std::vector<uint64_t> aggregateLatencies;
+  for (size_t t = 0; t < numThreads; ++t) {
+    aggregate += threadStats[t];
+    aggregateLatencies.insert(
+        aggregateLatencies.end(),
+        latencySamples[t].begin(),
+        latencySamples[t].end());
+  }
+  addHerdCounters(counters, aggregate, before, after, numOps);
+  addFairnessCounters(counters, acquisitions);
+  addLatencyCounters(counters, "acq", aggregateLatencies);
+  folly::doNotOptimizeAway(protectedOperations);
+}
+
 static void folly_rwspin(
     size_t numOps,
     size_t numThreads,
@@ -2003,6 +2506,18 @@ static size_t shmtx_matrix_threads(size_t reservedThreads) {
   return available > reservedThreads ? available - reservedThreads : 1;
 }
 
+static size_t shmtx_available_plus(size_t extraThreads) {
+  return std::max<size_t>(1, folly::available_concurrency()) + extraThreads;
+}
+
+static size_t shmtx_twice_available() {
+  return 2 * std::max<size_t>(1, folly::available_concurrency());
+}
+
+static size_t shmtx_four_times_available() {
+  return 4 * std::max<size_t>(1, folly::available_concurrency());
+}
+
 static void shmtx_matrix_wr_pri(
     uint32_t numOps, size_t numThreads, double writeFraction) {
   shmtx_wr_pri(numOps, numThreads, writeFraction, false);
@@ -2011,6 +2526,44 @@ static void shmtx_matrix_wr_pri(
 static void shmtx_matrix_rd_pri(
     uint32_t numOps, size_t numThreads, double writeFraction) {
   shmtx_rd_pri(numOps, numThreads, writeFraction, false);
+}
+
+static void shmtx_herd_wr_pri(
+    UserCounters& counters, unsigned numOps, size_t numThreads) {
+  runHerdTelemetry<HerdSharedMutexWritePriority>(counters, numOps, numThreads);
+}
+
+static void shmtx_herd_rd_pri(
+    UserCounters& counters, unsigned numOps, size_t numThreads) {
+  runHerdTelemetry<HerdSharedMutexReadPriority>(counters, numOps, numThreads);
+}
+
+static void shmtx_reader_mix_wr_pri(
+    UserCounters& counters,
+    unsigned numOps,
+    size_t numThreads,
+    size_t numWriters) {
+  runReaderWriterTelemetry<HerdSharedMutexWritePriority>(
+      counters, numOps, numThreads, numWriters);
+}
+
+static void shmtx_reader_mix_rd_pri(
+    UserCounters& counters,
+    unsigned numOps,
+    size_t numThreads,
+    size_t numWriters) {
+  runReaderWriterTelemetry<HerdSharedMutexReadPriority>(
+      counters, numOps, numThreads, numWriters);
+}
+
+static void shmtx_fair_wr_pri(
+    UserCounters& counters, unsigned numOps, size_t numThreads) {
+  runHerdFairness<HerdSharedMutexWritePriority>(counters, numOps, numThreads);
+}
+
+static void shmtx_fair_rd_pri(
+    UserCounters& counters, unsigned numOps, size_t numThreads) {
+  runHerdFairness<HerdSharedMutexReadPriority>(counters, numOps, numThreads);
 }
 
 static void shmtx_r_bare(
@@ -2067,9 +2620,14 @@ static void timed_rd_pri(
       numOps, numThreads, writeFraction, useSeparateLocks);
 }
 
-template <typename Lock>
+template <typename Lock, bool CollectHerdStats = false>
 static void runWriteBurstToIdle(
-    UserCounters& counters, unsigned numBursts, size_t numWriters) {
+    UserCounters& counters,
+    unsigned numBursts,
+    size_t numWriters,
+    size_t operationsPerWriter = 1,
+    std::chrono::microseconds idleDelay = {},
+    bool measureReaderTransition = false) {
   Lock mutex;
   size_t protectedValue = 0;
   std::mutex controlMutex;
@@ -2080,11 +2638,17 @@ static void runWriteBurstToIdle(
   size_t completed = 0;
   bool stop = false;
   std::vector<std::thread> writers;
+  std::vector<SharedMutexHerdThreadStats> threadStats(
+      CollectHerdStats ? numWriters : 0);
 
   folly::BenchmarkSuspender initialSetup;
   writers.reserve(numWriters);
   for (size_t i = 0; i < numWriters; ++i) {
-    writers.emplace_back([&] {
+    writers.emplace_back([&, i] {
+      (void)i;
+      if constexpr (CollectHerdStats) {
+        sharedMutexHerdThreadStats = {};
+      }
       size_t observedGeneration = 0;
       std::unique_lock controlLock(controlMutex);
       ++ready;
@@ -2094,6 +2658,9 @@ static void runWriteBurstToIdle(
           return stop || generation != observedGeneration;
         });
         if (stop) {
+          if constexpr (CollectHerdStats) {
+            threadStats[i] = sharedMutexHerdThreadStats;
+          }
           return;
         }
         observedGeneration = generation;
@@ -2101,9 +2668,11 @@ static void runWriteBurstToIdle(
         controlCv.notify_all();
         controlLock.unlock();
 
-        mutex.lock();
-        ++protectedValue;
-        mutex.unlock();
+        for (size_t op = 0; op < operationsPerWriter; ++op) {
+          mutex.lock();
+          ++protectedValue;
+          mutex.unlock();
+        }
 
         controlLock.lock();
         ++completed;
@@ -2115,10 +2684,33 @@ static void runWriteBurstToIdle(
     std::unique_lock controlLock(controlMutex);
     controlCv.wait(controlLock, [&] { return ready == numWriters; });
   }
+  rusage before{};
+  if constexpr (CollectHerdStats) {
+    sharedMutexHerdThreadStats = {};
+    getrusage(RUSAGE_SELF, &before);
+  }
   initialSetup.dismiss();
 
   std::chrono::steady_clock::duration firstIdleDuration{};
   std::chrono::steady_clock::duration secondIdleDuration{};
+  std::chrono::steady_clock::duration firstIdleReadDuration{};
+  std::chrono::steady_clock::duration secondIdleReadDuration{};
+  std::vector<uint64_t> firstIdleSamples;
+  std::vector<uint64_t> secondIdleSamples;
+  std::vector<uint64_t> firstIdleReadSamples;
+  std::vector<uint64_t> secondIdleReadSamples;
+  size_t uniqueBeforeRead = 0;
+  size_t sharedBeforeRead = 0;
+  size_t upgradeBeforeRead = 0;
+  size_t uniqueAfterRead = 0;
+  size_t sharedAfterRead = 0;
+  size_t upgradeAfterRead = 0;
+  if constexpr (CollectHerdStats) {
+    firstIdleSamples.reserve(numBursts);
+    secondIdleSamples.reserve(numBursts);
+    firstIdleReadSamples.reserve(numBursts);
+    secondIdleReadSamples.reserve(numBursts);
+  }
   for (unsigned burst = 0; burst < numBursts; ++burst) {
     mutex.lock();
     {
@@ -2135,6 +2727,47 @@ static void runWriteBurstToIdle(
       controlCv.wait(controlLock, [&] { return completed == numWriters; });
     }
 
+    if (idleDelay.count() != 0) {
+      folly::BenchmarkSuspender idle;
+      std::this_thread::sleep_for( // NOLINT
+          idleDelay);
+    }
+
+    if (measureReaderTransition) {
+      const auto beforeRead = mutex.get_lock_state();
+      uniqueBeforeRead += beforeRead.unique;
+      sharedBeforeRead += beforeRead.shared;
+      upgradeBeforeRead += beforeRead.upgrade;
+      typename Lock::Token token;
+      auto readStart = std::chrono::steady_clock::now();
+      mutex.lock_shared(token);
+      folly::doNotOptimizeAway(protectedValue);
+      mutex.unlock_shared(token);
+      auto firstReadComplete = std::chrono::steady_clock::now();
+      mutex.lock_shared(token);
+      folly::doNotOptimizeAway(protectedValue);
+      mutex.unlock_shared(token);
+      auto secondReadComplete = std::chrono::steady_clock::now();
+      const auto afterRead = mutex.get_lock_state();
+      uniqueAfterRead += afterRead.unique;
+      sharedAfterRead += afterRead.shared;
+      upgradeAfterRead += afterRead.upgrade;
+      firstIdleReadDuration += firstReadComplete - readStart;
+      secondIdleReadDuration += secondReadComplete - firstReadComplete;
+      if constexpr (CollectHerdStats) {
+        firstIdleReadSamples.push_back(
+            static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    firstReadComplete - readStart)
+                    .count()));
+        secondIdleReadSamples.push_back(
+            static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    secondReadComplete - firstReadComplete)
+                    .count()));
+      }
+    }
+
     auto start = std::chrono::steady_clock::now();
     mutex.lock();
     folly::doNotOptimizeAway(protectedValue);
@@ -2146,9 +2779,25 @@ static void runWriteBurstToIdle(
     auto secondComplete = std::chrono::steady_clock::now();
     firstIdleDuration += firstComplete - start;
     secondIdleDuration += secondComplete - firstComplete;
+    if constexpr (CollectHerdStats) {
+      firstIdleSamples.push_back(
+          static_cast<uint64_t>(
+              std::chrono::duration_cast<std::chrono::nanoseconds>(
+                  firstComplete - start)
+                  .count()));
+      secondIdleSamples.push_back(
+          static_cast<uint64_t>(
+              std::chrono::duration_cast<std::chrono::nanoseconds>(
+                  secondComplete - firstComplete)
+                  .count()));
+    }
   }
 
   folly::BenchmarkSuspender cleanup;
+  rusage after{};
+  if constexpr (CollectHerdStats) {
+    getrusage(RUSAGE_SELF, &after);
+  }
   {
     std::lock_guard controlLock(controlMutex);
     stop = true;
@@ -2163,6 +2812,53 @@ static void runWriteBurstToIdle(
   counters["second_idle"] = UserMetric(
       std::chrono::duration<double>(secondIdleDuration).count() / numBursts,
       UserMetric::Type::TIME);
+  if (measureReaderTransition) {
+    counters["first_idle_read"] = UserMetric(
+        std::chrono::duration<double>(firstIdleReadDuration).count() /
+            numBursts,
+        UserMetric::Type::TIME);
+    counters["second_idle_read"] = UserMetric(
+        std::chrono::duration<double>(secondIdleReadDuration).count() /
+            numBursts,
+        UserMetric::Type::TIME);
+    counters["unique_before/%"] =
+        UserMetric(uniqueBeforeRead * 100.0 / numBursts);
+    counters["shared_before/%"] =
+        UserMetric(sharedBeforeRead * 100.0 / numBursts);
+    counters["upgrade_before/%"] =
+        UserMetric(upgradeBeforeRead * 100.0 / numBursts);
+    counters["unique_after/%"] =
+        UserMetric(uniqueAfterRead * 100.0 / numBursts);
+    counters["shared_after/%"] =
+        UserMetric(sharedAfterRead * 100.0 / numBursts);
+    counters["upgrade_after/%"] =
+        UserMetric(upgradeAfterRead * 100.0 / numBursts);
+  }
+  if constexpr (CollectHerdStats) {
+    counters["burst_ops/writer"] =
+        UserMetric(static_cast<int64_t>(operationsPerWriter));
+    counters["idle_gap"] = UserMetric(
+        std::chrono::duration<double>(idleDelay).count(),
+        UserMetric::Type::TIME);
+    auto aggregate = sharedMutexHerdThreadStats;
+    for (const auto& stats : threadStats) {
+      aggregate += stats;
+    }
+    addHerdCounters(
+        counters,
+        aggregate,
+        before,
+        after,
+        static_cast<size_t>(numBursts) *
+            (numWriters * operationsPerWriter +
+             (measureReaderTransition ? 5 : 3)));
+    addLatencyCounters(counters, "idle1", firstIdleSamples);
+    addLatencyCounters(counters, "idle2", secondIdleSamples);
+    if (measureReaderTransition) {
+      addLatencyCounters(counters, "read1", firstIdleReadSamples);
+      addLatencyCounters(counters, "read2", secondIdleReadSamples);
+    }
+  }
 }
 
 static void shmtx_write_burst_to_idle(
@@ -2174,6 +2870,76 @@ static void shmtx_write_burst_to_idle(
 static void shmtx_read_burst_to_idle(
     UserCounters& counters, unsigned numBursts, size_t numWriters) {
   runWriteBurstToIdle<SharedMutexReadPriority>(counters, numBursts, numWriters);
+}
+
+static void shmtx_herd_write_burst_to_idle(
+    UserCounters& counters, unsigned numBursts, size_t numWriters) {
+  runWriteBurstToIdle<HerdSharedMutexWritePriority, true>(
+      counters, numBursts, numWriters);
+}
+
+static void shmtx_herd_read_burst_to_idle(
+    UserCounters& counters, unsigned numBursts, size_t numWriters) {
+  runWriteBurstToIdle<HerdSharedMutexReadPriority, true>(
+      counters, numBursts, numWriters);
+}
+
+static void shmtx_herd_write_duty_cycle(
+    UserCounters& counters,
+    unsigned numBursts,
+    size_t numWriters,
+    size_t operationsPerWriter,
+    size_t idleMicros) {
+  runWriteBurstToIdle<HerdSharedMutexWritePriority, true>(
+      counters,
+      numBursts,
+      numWriters,
+      operationsPerWriter,
+      std::chrono::microseconds(idleMicros));
+}
+
+static void shmtx_herd_read_duty_cycle(
+    UserCounters& counters,
+    unsigned numBursts,
+    size_t numWriters,
+    size_t operationsPerWriter,
+    size_t idleMicros) {
+  runWriteBurstToIdle<HerdSharedMutexReadPriority, true>(
+      counters,
+      numBursts,
+      numWriters,
+      operationsPerWriter,
+      std::chrono::microseconds(idleMicros));
+}
+
+static void shmtx_herd_write_burst_to_reader_idle(
+    UserCounters& counters,
+    unsigned numBursts,
+    size_t numWriters,
+    size_t operationsPerWriter,
+    size_t idleMicros) {
+  runWriteBurstToIdle<HerdSharedMutexWritePriority, true>(
+      counters,
+      numBursts,
+      numWriters,
+      operationsPerWriter,
+      std::chrono::microseconds(idleMicros),
+      true);
+}
+
+static void shmtx_herd_read_burst_to_reader_idle(
+    UserCounters& counters,
+    unsigned numBursts,
+    size_t numWriters,
+    size_t operationsPerWriter,
+    size_t idleMicros) {
+  runWriteBurstToIdle<HerdSharedMutexReadPriority, true>(
+      counters,
+      numBursts,
+      numWriters,
+      operationsPerWriter,
+      std::chrono::microseconds(idleMicros),
+      true);
 }
 
 template <typename Lock, template <typename> class Atom>
@@ -3087,6 +3853,54 @@ BENCHMARK_COUNTERS_NAMED_PARAM(shmtx_read_burst_to_idle, 8writers, 8)
 BENCHMARK_DRAW_LINE();
 BENCHMARK_COUNTERS_NAMED_PARAM(shmtx_write_burst_to_idle, 32writers, 32)
 BENCHMARK_COUNTERS_NAMED_PARAM(shmtx_read_burst_to_idle, 32writers, 32)
+BENCHMARK_DRAW_LINE();
+BENCHMARK_COUNTERS_NAMED_PARAM(shmtx_herd_write_burst_to_idle, 8writers, 8)
+BENCHMARK_COUNTERS_NAMED_PARAM(shmtx_herd_read_burst_to_idle, 8writers, 8)
+BENCHMARK_COUNTERS_NAMED_PARAM(shmtx_herd_write_burst_to_idle, 32writers, 32)
+BENCHMARK_COUNTERS_NAMED_PARAM(shmtx_herd_read_burst_to_idle, 32writers, 32)
+
+#define BENCH_SHMTX_DUTY(param_name, writers, operations, idle_micros) \
+  BENCHMARK_COUNTERS_NAMED_PARAM(                                      \
+      shmtx_herd_write_duty_cycle,                                     \
+      param_name##_wr_pri,                                             \
+      writers,                                                         \
+      operations,                                                      \
+      idle_micros)                                                     \
+  BENCHMARK_COUNTERS_NAMED_PARAM(                                      \
+      shmtx_herd_read_duty_cycle,                                      \
+      param_name##_rd_pri,                                             \
+      writers,                                                         \
+      operations,                                                      \
+      idle_micros)
+
+BENCHMARK_DRAW_LINE();
+BENCH_SHMTX_DUTY(32writers_8ops_no_idle, 32, 8, 0)
+BENCH_SHMTX_DUTY(32writers_8ops_50us_idle, 32, 8, 50)
+BENCH_SHMTX_DUTY(32writers_64ops_1ms_idle, 32, 64, 1000)
+
+#undef BENCH_SHMTX_DUTY
+
+#define BENCH_SHMTX_READER_TRANSITION(            \
+    param_name, writers, operations, idle_micros) \
+  BENCHMARK_COUNTERS_NAMED_PARAM(                 \
+      shmtx_herd_write_burst_to_reader_idle,      \
+      param_name##_wr_pri,                        \
+      writers,                                    \
+      operations,                                 \
+      idle_micros)                                \
+  BENCHMARK_COUNTERS_NAMED_PARAM(                 \
+      shmtx_herd_read_burst_to_reader_idle,       \
+      param_name##_rd_pri,                        \
+      writers,                                    \
+      operations,                                 \
+      idle_micros)
+
+BENCHMARK_DRAW_LINE();
+BENCH_SHMTX_READER_TRANSITION(32writers_1op_no_idle, 32, 1, 0)
+BENCH_SHMTX_READER_TRANSITION(32writers_8ops_no_idle, 32, 8, 0)
+BENCH_SHMTX_READER_TRANSITION(32writers_8ops_50us_idle, 32, 8, 50)
+
+#undef BENCH_SHMTX_READER_TRANSITION
 
 // Exercise the highly contended region around the process-visible CPU count.
 // Leaving 16 or 8 CPUs free brackets the scheduling cliff at full occupancy.
@@ -3118,6 +3932,52 @@ BENCH_SHMTX_MATRIX(available_minus_8_all_write, 8, 1.0)
 BENCH_SHMTX_MATRIX(available_all_write, 0, 1.0)
 
 #undef BENCH_SHMTX_MATRIX
+
+#define BENCH_SHMTX_HERD(param_name, threads)          \
+  BENCHMARK_COUNTERS_NAMED_PARAM(                      \
+      shmtx_herd_wr_pri, param_name##_wr_pri, threads) \
+  BENCHMARK_COUNTERS_NAMED_PARAM(                      \
+      shmtx_herd_rd_pri, param_name##_rd_pri, threads)
+
+BENCHMARK_DRAW_LINE();
+BENCH_SHMTX_HERD(available_minus_8, shmtx_matrix_threads(8))
+BENCH_SHMTX_HERD(available, shmtx_matrix_threads(0))
+BENCH_SHMTX_HERD(available_plus_8, shmtx_available_plus(8))
+BENCH_SHMTX_HERD(twice_available, shmtx_twice_available())
+
+#undef BENCH_SHMTX_HERD
+
+#define BENCH_SHMTX_READER_MIX(param_name, threads, writers)          \
+  BENCHMARK_COUNTERS_NAMED_PARAM(                                     \
+      shmtx_reader_mix_wr_pri, param_name##_wr_pri, threads, writers) \
+  BENCHMARK_COUNTERS_NAMED_PARAM(                                     \
+      shmtx_reader_mix_rd_pri, param_name##_rd_pri, threads, writers)
+
+BENCHMARK_DRAW_LINE();
+BENCH_SHMTX_READER_MIX(read_only_available, shmtx_matrix_threads(0), 0)
+BENCH_SHMTX_READER_MIX(read_only_twice_available, shmtx_twice_available(), 0)
+BENCH_SHMTX_READER_MIX(
+    read_only_four_times_available, shmtx_four_times_available(), 0)
+BENCHMARK_DRAW_LINE();
+BENCH_SHMTX_READER_MIX(twice_available_1writer, shmtx_twice_available(), 1)
+BENCH_SHMTX_READER_MIX(twice_available_2writers, shmtx_twice_available(), 2)
+BENCH_SHMTX_READER_MIX(twice_available_4writers, shmtx_twice_available(), 4)
+BENCH_SHMTX_READER_MIX(twice_available_8writers, shmtx_twice_available(), 8)
+
+#undef BENCH_SHMTX_READER_MIX
+
+#define BENCH_SHMTX_FAIR(param_name, threads)          \
+  BENCHMARK_COUNTERS_NAMED_PARAM(                      \
+      shmtx_fair_wr_pri, param_name##_wr_pri, threads) \
+  BENCHMARK_COUNTERS_NAMED_PARAM(                      \
+      shmtx_fair_rd_pri, param_name##_rd_pri, threads)
+
+BENCHMARK_DRAW_LINE();
+BENCH_SHMTX_FAIR(available, shmtx_matrix_threads(0))
+BENCH_SHMTX_FAIR(available_plus_8, shmtx_available_plus(8))
+BENCH_SHMTX_FAIR(twice_available, shmtx_twice_available())
+
+#undef BENCH_SHMTX_FAIR
 
 #define BENCH_BASE(...) FB_VA_GLUE(BENCHMARK_NAMED_PARAM, (__VA_ARGS__))
 #define BENCH_REL(...) FB_VA_GLUE(BENCHMARK_RELATIVE_NAMED_PARAM, (__VA_ARGS__))

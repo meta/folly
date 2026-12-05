@@ -1326,6 +1326,7 @@ fb_dirsync_cpp_unittest(
         "//folly/fibers:timed_mutex",
         "//folly/portability:gflags",
         "//folly/portability:gtest",
+        "//folly/portability:sys_resource",
         "//folly/synchronization:rw_spin_lock",
         "//folly/system:hardware_concurrency",
     ],

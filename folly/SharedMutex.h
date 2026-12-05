@@ -743,11 +743,23 @@ class SharedMutexImpl
   template <typename HookPolicy>
   using detect_shared_mutex_hook = decltype(HookPolicy::on_event(HookEvent{}));
 
+  template <typename HookPolicy>
+  using detect_shared_mutex_futex_wake_hook =
+      decltype(HookPolicy::on_futex_wake(int{}, int{}, bool{}));
+
   static constexpr bool has_hook =
       is_detected_v<detect_shared_mutex_hook, Policy>;
+  static constexpr bool has_futex_wake_hook =
+      is_detected_v<detect_shared_mutex_futex_wake_hook, Policy>;
   static constexpr bool kHookIsNoexcept = [] {
     if constexpr (has_hook) {
       return noexcept(Policy::on_event(HookEvent{}));
+    }
+    return false;
+  }();
+  static constexpr bool kFutexWakeHookIsNoexcept = [] {
+    if constexpr (has_futex_wake_hook) {
+      return noexcept(Policy::on_futex_wake(int{}, int{}, bool{}));
     }
     return false;
   }();
@@ -756,10 +768,23 @@ class SharedMutexImpl
       !has_hook || kHookIsNoexcept,
       "SharedMutex policy on_event hook must be noexcept");
 
+  static_assert(
+      !has_futex_wake_hook || kFutexWakeHookIsNoexcept,
+      "SharedMutex policy on_futex_wake hook must be noexcept");
+
   FOLLY_ALWAYS_INLINE static void invokeHook(HookEvent event) {
     if constexpr (has_hook) {
       Policy::on_event(event);
     }
+  }
+
+  FOLLY_ALWAYS_INLINE static int futexWakeTracked(
+      const Futex* futex, int count, uint32_t wakeMask) {
+    auto woken = detail::futexWake(futex, count, wakeMask);
+    if constexpr (has_futex_wake_hook) {
+      Policy::on_futex_wake(count, woken, (wakeMask & kWaitingE) != 0);
+    }
+    return woken;
   }
 
   static HookEvent hookEventForWaitMask(uint32_t waitMask) {
@@ -790,7 +815,7 @@ class SharedMutexImpl
       // uses this previously captured address only as a kernel/parking-lot key
       // and is explicitly safe if the mutex has since been destroyed or
       // reused.  Waiters always validate state after waking.
-      if (detail::futexWake(futex, std::numeric_limits<int>::max(), wakeMask) >
+      if (futexWakeTracked(futex, std::numeric_limits<int>::max(), wakeMask) >
           0) {
         invokeHook(HookEvent::AfterDetachedWakeAll);
       }
@@ -801,7 +826,7 @@ class SharedMutexImpl
     invokeHook(HookEvent::BeforeDetachedWakeOne);
     // A missed waiter observes the release or waits behind a later owner,
     // whose release supplies the next wake.
-    if (detail::futexWake(futex, 1, kWaitingE) > 0) {
+    if (futexWakeTracked(futex, 1, kWaitingE) > 0) {
       invokeHook(HookEvent::AfterDetachedWakeOne);
     }
   }
@@ -836,7 +861,7 @@ class SharedMutexImpl
   }
 
   void finishWakeOne(const Futex* futex) {
-    auto woken = detail::futexWake(futex, 1, kWaitingE);
+    auto woken = futexWakeTracked(futex, 1, kWaitingE);
     if (woken > 0) {
       state_.fetch_and(~kReleaseInProgress, std::memory_order_release);
       return;
@@ -1488,7 +1513,7 @@ class SharedMutexImpl
     // are waiting U or S that we are eligible to wake.
     if ((wakeMask & kWaitingE) == kWaitingE &&
         (state & wakeMask) == kWaitingE &&
-        detail::futexWake(&state_, 1, kWaitingE) > 0) {
+        futexWakeTracked(&state_, 1, kWaitingE) > 0) {
       // somebody woke up, so leave state_ as is and clear it later
       return;
     }
@@ -1503,7 +1528,7 @@ class SharedMutexImpl
   }
 
   void futexWakeAll(uint32_t wakeMask) {
-    detail::futexWake(&state_, std::numeric_limits<int>::max(), wakeMask);
+    futexWakeTracked(&state_, std::numeric_limits<int>::max(), wakeMask);
   }
 
   DeferredReaderSlot* deferredReader(uint32_t slot) {
