@@ -139,7 +139,7 @@ namespace {
 
 enum class AttributeReadMode {
   resolve,
-  defer_indexed_addresses,
+  defer_indexed_values,
 };
 
 DwarfParseResult<folly::Optional<size_t>> forEachMetadataAttr(
@@ -1350,7 +1350,8 @@ DwarfParseResult<Attribute> readAttributeImpl(
   // The DW_AT_*_base attrs may appear after attributes that need them.
   // The DW_AT_*_base attrs are CU specific; so we read them just after
   // reading the CU header. During this first pass return empty values
-  // when encountering a FORM that depends on DW_AT_*_base.
+  // when encountering a FORM that depends on DW_AT_*_base; once resolving,
+  // a missing base is an error.
   auto makeValue =
       [&](DwarfAttributeValue value) -> DwarfParseResult<Attribute> {
     return Attribute{spec, die, value};
@@ -1398,7 +1399,11 @@ DwarfParseResult<Attribute> readAttributeImpl(
       [&](uint64_t index) -> DwarfParseResult<folly::StringPiece> {
     if (!cu.strOffsetsBase.has_value() &&
         !(cu.version < 5 && cu.dwoId.has_value())) {
-      return folly::StringPiece();
+      if (mode == AttributeReadMode::defer_indexed_values) {
+        return folly::StringPiece();
+      }
+      return parseError<folly::StringPiece>(
+          DwarfParseErrorCode::invalid_value, info.offset());
     }
     // DWARF 5: 7.26 String Offsets Table
     // The DW_AT_str_offsets_base attribute points to the first entry
@@ -1419,7 +1424,7 @@ DwarfParseResult<Attribute> readAttributeImpl(
   };
 
   auto readDebugAddr = [&](uint64_t index) -> DwarfParseResult<uint64_t> {
-    if (mode == AttributeReadMode::defer_indexed_addresses) {
+    if (mode == AttributeReadMode::defer_indexed_values) {
       return uint64_t{0};
     }
     // DWARF 5: 7.27 Address Table
@@ -1595,7 +1600,11 @@ DwarfParseResult<Attribute> readAttributeImpl(
         return makeUnexpected(index.error());
       }
       if (!cu.rnglistsBase.has_value()) {
-        return makeValue(uint64_t{0});
+        if (mode == AttributeReadMode::defer_indexed_values) {
+          return makeValue(uint64_t{0});
+        }
+        return parseError<Attribute>(
+            DwarfParseErrorCode::invalid_value, info.offset());
       }
       auto offset = getIndexedOffset(
           cu.debugSections.debugRnglists,
@@ -1616,7 +1625,11 @@ DwarfParseResult<Attribute> readAttributeImpl(
         return makeUnexpected(index.error());
       }
       if (!cu.loclistsBase.has_value()) {
-        return makeValue(uint64_t{0});
+        if (mode == AttributeReadMode::defer_indexed_values) {
+          return makeValue(uint64_t{0});
+        }
+        return parseError<Attribute>(
+            DwarfParseErrorCode::invalid_value, info.offset());
       }
       auto offset = getIndexedOffset(
           cu.debugSections.debugLoclists,
@@ -1694,7 +1707,7 @@ DwarfParseResult<folly::Optional<size_t>> forEachMetadataAttr(
     const Die& die,
     folly::FunctionRef<bool(const Attribute&)> f) {
   return forEachAttributeImpl(
-      cu, die, f, AttributeReadMode::defer_indexed_addresses);
+      cu, die, f, AttributeReadMode::defer_indexed_values);
 }
 
 } // namespace

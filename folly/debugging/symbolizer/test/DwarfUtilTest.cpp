@@ -546,15 +546,12 @@ TEST(DwarfUtil, SplitDwarfEmptyDirectoryIsSafe) {
   EXPECT_FALSE(result.splitCU.hasValue());
 }
 
-TEST(DwarfUtil, SplitDwarfNullEmptyDirectoryIsSafe) {
+TEST(DwarfUtil, SplitDwarfUnresolvedIndexedDirectorySkipsFileLookup) {
   const auto unit = splitUnit("/build", "unit.dwo", {.indexedDirectory = true});
   RecordingElfCache cache;
   const auto result = getCompilationUnits(&cache, unit.sections(), 0, true);
 
-  const std::vector<std::string> expected{"/unit.dwo"};
-  EXPECT_EQ(expected, cache.paths);
-  EXPECT_TRUE(result.mainCompilationUnit.compDir.empty());
-  EXPECT_EQ(nullptr, result.mainCompilationUnit.compDir.data());
+  EXPECT_TRUE(cache.paths.empty());
   EXPECT_FALSE(result.splitCU.hasValue());
 }
 
@@ -2250,35 +2247,35 @@ TEST(DwarfUtil, ReadAttributeRejectsMissingAddressBase) {
   EXPECT_EQ(DwarfParseErrorCode::invalid_value, result.error().code);
 }
 
-TEST(DwarfUtil, MissingRangeListBaseResolvesToZero) {
-  // A missing base means the contribution starts at offset zero, so indexed
-  // range lists without one resolve against the start of the section.
-  struct ListForm {
+TEST(DwarfUtil, MissingIndexBaseIsInvalid) {
+  // Without its base attribute, an index cannot be resolved; reading the
+  // section from its start would misread the table header as entries.
+  struct IndexedForm {
     uint64_t name;
     uint64_t form;
   };
-  constexpr ListForm kListForms[] = {
+  constexpr IndexedForm kIndexedForms[] = {
       {DW_AT_ranges, DW_FORM_rnglistx},
       {DW_AT_location, DW_FORM_loclistx},
+      {DW_AT_name, DW_FORM_strx1},
   };
-  for (const auto& listForm : kListForms) {
-    SCOPED_TRACE(listForm.form);
+  for (const auto& indexedForm : kIndexedForms) {
+    SCOPED_TRACE(indexedForm.form);
     const std::vector<uint8_t> info{0};
     DwarfCursor cursor(info);
     CompilationUnit cu{};
+    cu.version = 5;
     cu.addrSize = sizeof(uint64_t);
     Die die{};
 
     auto result = readAttribute(
         cu,
         die,
-        AttributeSpec{.name = listForm.name, .form = listForm.form},
+        AttributeSpec{.name = indexedForm.name, .form = indexedForm.form},
         cursor);
 
-    ASSERT_TRUE(result.hasValue());
-    const auto* value = std::get_if<uint64_t>(&result->attrValue);
-    ASSERT_NE(nullptr, value);
-    EXPECT_EQ(uint64_t{0}, *value);
+    ASSERT_TRUE(result.hasError());
+    EXPECT_EQ(DwarfParseErrorCode::invalid_value, result.error().code);
   }
 }
 
