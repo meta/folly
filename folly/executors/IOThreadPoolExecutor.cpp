@@ -24,8 +24,8 @@
 
 FOLLY_GFLAGS_DEFINE_bool(
     dynamic_iothreadpoolexecutor,
-    false,
-    "This flag is deprecated and not used");
+    true,
+    "IOThreadPoolExecutor will dynamically create threads");
 
 FOLLY_GFLAGS_DEFINE_int32(
     folly_iothreadpoolexecutor_max_read_at_once,
@@ -110,7 +110,7 @@ IOThreadPoolExecutor::IOThreadPoolExecutor(
     Options options)
     : IOThreadPoolExecutor(
           numThreads,
-          numThreads,
+          FLAGS_dynamic_iothreadpoolexecutor ? 0 : numThreads,
           std::move(threadFactory),
           ebm,
           std::move(options)) {}
