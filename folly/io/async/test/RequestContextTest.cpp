@@ -549,17 +549,19 @@ TEST_F(RequestContextTest, ThreadId) {
   });
 
   auto th = std::thread([&]() { base.loopForever(); });
+  const auto workerId = th.get_id();
   th.join();
 
-  std::sort(rootids.begin(), rootids.end(), [](const auto& a, const auto& b) {
-    auto aname = folly::getThreadName(a.tid);
-    auto bname = folly::getThreadName(b.tid);
-    static const std::string kUnnamed = "zzz";
-    return (aname ? *aname : kUnnamed) < (bname ? *bname : kUnnamed);
+  // Only the main thread is still alive, so sort its entry first. Querying the
+  // name of a joined thread's id would use the destroyed pthread.
+  const auto mainThreadId = std::this_thread::get_id();
+  std::sort(rootids.begin(), rootids.end(), [&](const auto& a, const auto& b) {
+    return a.tid == mainThreadId && b.tid != mainThreadId;
   });
 
+  EXPECT_EQ(rootids[0].tid, mainThreadId);
   EXPECT_EQ(*folly::getThreadName(rootids[0].tid), "DummyThread");
-  EXPECT_FALSE(folly::getThreadName(rootids[1].tid));
+  EXPECT_EQ(rootids[1].tid, workerId);
 }
 
 TEST_F(RequestContextTest, Clear) {
