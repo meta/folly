@@ -200,6 +200,10 @@ void setDwpStrOffsetsBase(CompilationUnit& cu);
 // first entry, saturating instead of wrapping on overflow.
 void setDwpRnglistsBase(CompilationUnit& cu);
 
+// Advance cu.loclistsBase from the start of its .dwp contribution to the
+// first entry, saturating instead of wrapping on overflow.
+void setDwpLoclistsBase(CompilationUnit& cu);
+
 CompilationUnits getCompilationUnits(
     ElfCacheBase* elfCache,
     const DebugSections& debugSections,

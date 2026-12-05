@@ -170,5 +170,6 @@ inline constexpr uint32_t kDwarfReservedInitialLengthStart = 0xfffffff0;
 // Package file section identifiers (section 7.3.5)
 #define DW_SECT_INFO 1
 #define DW_SECT_ABBREV 3
+#define DW_SECT_LOCLISTS 5
 #define DW_SECT_STR_OFFSETS 6
 #define DW_SECT_RNGLISTS 8

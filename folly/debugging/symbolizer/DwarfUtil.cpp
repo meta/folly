@@ -354,6 +354,7 @@ DwarfParseResult<bool> findDwpCompilationUnit(
   if (*version != 2 && *version != (5 << (kIsLittleEndian ? 0 : 16))) {
     return false;
   }
+  const bool isVersion5 = *version != 2;
 
   const auto tableEntries =
       checkedMultiply(*numUnits, *numColumns, cursor.offset());
@@ -430,6 +431,7 @@ DwarfParseResult<bool> findDwpCompilationUnit(
   folly::Optional<size_t> abbrevSectionIndex;
   folly::Optional<size_t> strOffsetsSectionIndex;
   folly::Optional<size_t> rnglistsSectionIndex;
+  folly::Optional<size_t> loclistsSectionIndex;
   DwarfCursor columnsCursor(*columns, columnsOffset);
   for (uint32_t i = 0; i < *numColumns; ++i) {
     auto section = columnsCursor.read<uint32_t>();
@@ -449,6 +451,12 @@ DwarfParseResult<bool> findDwpCompilationUnit(
       case DW_SECT_RNGLISTS:
         rnglistsSectionIndex = i;
         break;
+      case DW_SECT_LOCLISTS:
+        // Version 2 indexes use this id for .debug_loc.dwo instead.
+        if (isVersion5) {
+          loclistsSectionIndex = i;
+        }
+        break;
     }
   }
   if (!infoSectionIndex || !abbrevSectionIndex || !strOffsetsSectionIndex) {
@@ -463,6 +471,7 @@ DwarfParseResult<bool> findDwpCompilationUnit(
   uint32_t abbrevOffset = 0;
   uint32_t strOffsetsBase = 0;
   folly::Optional<uint32_t> rnglistsBase;
+  folly::Optional<uint32_t> loclistsBase;
   for (uint32_t i = 0; i < *numColumns; ++i) {
     auto value = rowCursor.read<uint32_t>();
     if (value.hasError()) {
@@ -476,6 +485,8 @@ DwarfParseResult<bool> findDwpCompilationUnit(
       strOffsetsBase = *value;
     } else if (rnglistsSectionIndex && i == *rnglistsSectionIndex) {
       rnglistsBase = *value;
+    } else if (loclistsSectionIndex && i == *loclistsSectionIndex) {
+      loclistsBase = *value;
     }
   }
 
@@ -484,6 +495,9 @@ DwarfParseResult<bool> findDwpCompilationUnit(
   cu.strOffsetsBase = strOffsetsBase;
   if (rnglistsBase) {
     cu.rnglistsBase = *rnglistsBase;
+  }
+  if (loclistsBase) {
+    cu.loclistsBase = *loclistsBase;
   }
   return true;
 }
@@ -508,14 +522,29 @@ void setDwpStrOffsetsBase(CompilationUnit& cu) {
   cu.strOffsetsBase = base;
 }
 
-void setDwpRnglistsBase(CompilationUnit& cu) {
-  const uint64_t contribution = cu.rnglistsBase.value_or(0);
-  const uint64_t headerSize = cu.is64Bit ? 20 : 12;
+namespace {
+
+// The first entry after a range or location list table header starting at
+// @contribution, saturating instead of wrapping on overflow.
+uint64_t skipListTableHeader(uint64_t contribution, bool is64Bit) {
+  const uint64_t headerSize = is64Bit ? 20 : 12;
   uint64_t base;
   if (!folly::checked_add(&base, contribution, headerSize)) {
     base = std::numeric_limits<uint64_t>::max();
   }
-  cu.rnglistsBase = base;
+  return base;
+}
+
+} // namespace
+
+void setDwpRnglistsBase(CompilationUnit& cu) {
+  cu.rnglistsBase =
+      skipListTableHeader(cu.rnglistsBase.value_or(0), cu.is64Bit);
+}
+
+void setDwpLoclistsBase(CompilationUnit& cu) {
+  cu.loclistsBase =
+      skipListTableHeader(cu.loclistsBase.value_or(0), cu.is64Bit);
 }
 
 namespace {
@@ -854,6 +883,9 @@ CompilationUnits getCompilationUnits(
       // 5. offset_entry_count (uword)
       //    A 4-byte count of the number of offsets that follow the header.
       setDwpRnglistsBase(splitCU);
+      // 7.29 Location List Table: the header is laid out like the range list
+      // table's.
+      setDwpLoclistsBase(splitCU);
     }
   } else {
     // Skip CUs like DW_TAG_type_unit
@@ -883,6 +915,7 @@ CompilationUnits getCompilationUnits(
     if (cu.mainCompilationUnit.version == 5) {
       splitCU.strOffsetsBase = splitCU.is64Bit ? 16 : 8;
       splitCU.rnglistsBase = splitCU.is64Bit ? 20 : 12;
+      splitCU.loclistsBase = splitCU.is64Bit ? 20 : 12;
     }
   }
 

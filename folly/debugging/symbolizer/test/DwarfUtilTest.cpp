@@ -23,6 +23,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <span>
@@ -31,12 +32,14 @@
 #include <utility>
 #include <vector>
 
+#include <folly/FileUtil.h>
 #include <folly/Utility.h>
 #include <folly/Varint.h>
 #include <folly/debugging/symbolizer/ElfCache.h>
 #include <folly/lang/cstring_view.h>
 #include <folly/portability/GTest.h>
 #include <folly/portability/SysMman.h>
+#include <folly/testing/TestUtil.h>
 
 #if FOLLY_HAVE_DWARF && FOLLY_HAVE_ELF
 
@@ -98,10 +101,11 @@ std::vector<uint8_t> dwarf5SkeletonHeader() {
   return bytes;
 }
 
-std::vector<uint8_t> dwpIndex(uint64_t dwoId, uint32_t unitIndex = 1) {
+std::vector<uint8_t> dwpIndex(
+    uint64_t dwoId, uint32_t unitIndex = 1, uint32_t version = 2) {
   std::vector<uint8_t> bytes;
-  append<uint32_t>(bytes, 2); // version
-  append<uint32_t>(bytes, 4); // columns
+  append<uint32_t>(bytes, version);
+  append<uint32_t>(bytes, 5); // columns
   append<uint32_t>(bytes, 1); // units
   append<uint32_t>(bytes, 1); // buckets
   append<uint64_t>(bytes, dwoId);
@@ -110,10 +114,12 @@ std::vector<uint8_t> dwpIndex(uint64_t dwoId, uint32_t unitIndex = 1) {
   append<uint32_t>(bytes, DW_SECT_ABBREV);
   append<uint32_t>(bytes, DW_SECT_STR_OFFSETS);
   append<uint32_t>(bytes, DW_SECT_RNGLISTS);
+  append<uint32_t>(bytes, DW_SECT_LOCLISTS);
   append<uint32_t>(bytes, 0x10);
   append<uint32_t>(bytes, 0x20);
   append<uint32_t>(bytes, 0x30);
   append<uint32_t>(bytes, 0x40);
+  append<uint32_t>(bytes, 0x50);
   return bytes;
 }
 
@@ -344,6 +350,66 @@ SplitUnit splitUnit(
   return unit;
 }
 
+// A relocatable ELF file holding @sections, with this binary's ELF header.
+std::vector<uint8_t> elfWithSections(
+    std::initializer_list<std::pair<std::string_view, std::span<const uint8_t>>>
+        sections) {
+  const size_t sectionCount = sections.size() + 2; // null and .shstrtab
+  auto header = ElfFile("/proc/self/exe").elfHeader();
+  header.e_type = ET_REL;
+  header.e_phoff = 0;
+  header.e_phnum = 0;
+  header.e_phentsize = 0;
+  header.e_shoff = sizeof(ElfEhdr);
+  header.e_shentsize = sizeof(ElfShdr);
+  header.e_shnum = folly::to_narrow(sectionCount);
+  header.e_shstrndx = 1;
+
+  std::vector<ElfShdr> shdrs(sectionCount);
+  std::vector<uint8_t> bytes(sizeof(ElfEhdr) + sectionCount * sizeof(ElfShdr));
+  std::string names(1, '\0');
+  shdrs[1].sh_type = SHT_STRTAB;
+  shdrs[1].sh_name = folly::to_narrow(names.size());
+  names.append(".shstrtab");
+  names.push_back('\0');
+  size_t index = 2;
+  for (const auto& [name, body] : sections) {
+    auto& shdr = shdrs[index++];
+    shdr.sh_type = SHT_PROGBITS;
+    shdr.sh_name = folly::to_narrow(names.size());
+    names.append(name);
+    names.push_back('\0');
+    shdr.sh_offset = bytes.size();
+    shdr.sh_size = body.size();
+    bytes.insert(bytes.end(), body.begin(), body.end());
+  }
+  shdrs[1].sh_offset = bytes.size();
+  shdrs[1].sh_size = names.size();
+  bytes.insert(bytes.end(), names.begin(), names.end());
+
+  std::memcpy(bytes.data(), &header, sizeof(header));
+  std::memcpy(
+      bytes.data() + sizeof(ElfEhdr),
+      shdrs.data(),
+      sectionCount * sizeof(ElfShdr));
+  return bytes;
+}
+
+// Serves one file, by path.
+class SingleFileElfCache : public ElfCacheBase {
+ public:
+  SingleFileElfCache(std::string path, std::shared_ptr<ElfFile> file)
+      : path_(std::move(path)), file_(std::move(file)) {}
+
+  std::shared_ptr<ElfFile> getFile(folly::StringPiece path) override {
+    return path == path_ ? file_ : nullptr;
+  }
+
+ private:
+  std::string path_;
+  std::shared_ptr<ElfFile> file_;
+};
+
 class RecordingElfCache : public ElfCacheBase {
  public:
   std::vector<std::string> paths;
@@ -368,6 +434,49 @@ TEST(DwarfUtil, SplitDwarfWithoutCacheKeepsMainUnit) {
   EXPECT_EQ(unit.info.size(), result.mainCompilationUnit.size);
   EXPECT_EQ(uint64_t{0x1234}, result.mainCompilationUnit.dwoId);
   EXPECT_FALSE(result.splitCU.hasValue());
+}
+
+TEST(DwarfUtil, ResolvesLoclistxInSplitUnit) {
+  // A DWARF 5 split unit's location list offsets follow the header of its
+  // .debug_loclists.dwo contribution; no attribute gives the base.
+  const auto info = splitUnit(5, 0x1234); // the DWO ID splitUnit's skeleton has
+  const auto abbrev = splitUnitAbbreviation(5);
+  const std::vector<uint8_t> line{0};
+  const std::vector<uint8_t> strings{'x', 0};
+  std::vector<uint8_t> loclists;
+  append<uint32_t>(loclists, 0); // length is filled in below
+  append<uint16_t>(loclists, 5);
+  append<uint8_t>(loclists, sizeof(uintptr_t));
+  append<uint8_t>(loclists, 0); // segment selector size
+  append<uint32_t>(loclists, 1); // offset count
+  append<uint32_t>(loclists, 4); // list 0, relative to the first offset
+  loclists.push_back(0); // end of list
+  overwrite<uint32_t>(loclists, 0, folly::to_narrow(loclists.size() - 4));
+  const auto dwo = elfWithSections({
+      {".debug_info.dwo", info},
+      {".debug_abbrev.dwo", abbrev},
+      {".debug_line.dwo", line},
+      {".debug_str.dwo", strings},
+      {".debug_loclists.dwo", loclists},
+  });
+  folly::test::TemporaryFile dwoFile;
+  folly::writeFull(dwoFile.fd(), dwo.data(), dwo.size());
+  SingleFileElfCache cache(
+      "/build/unit.dwo", std::make_shared<ElfFile>(dwoFile.path().c_str()));
+  const auto unit = splitUnit("/build", "unit.dwo");
+
+  const auto result = getCompilationUnits(&cache, unit.sections(), 0, true);
+
+  ASSERT_TRUE(result.splitCU.hasValue());
+  const std::vector<uint8_t> index{0};
+  DwarfCursor cursor(index);
+  auto location = readAttribute(
+      *result.splitCU,
+      Die{},
+      AttributeSpec{.name = DW_AT_location, .form = DW_FORM_loclistx},
+      cursor);
+  ASSERT_TRUE(location.hasValue());
+  EXPECT_EQ(uint64_t{12 + 4}, std::get<uint64_t>(location->attrValue));
 }
 
 TEST(DwarfUtil, SplitDwarfWithoutMainElfSkipsDwpFallback) {
@@ -1313,6 +1422,20 @@ TEST(DwarfUtil, ParsesDwpCompilationUnitContribution) {
   EXPECT_EQ(uint64_t{0x40}, *cu.rnglistsBase);
 }
 
+TEST(DwarfUtil, ParsesDwpLoclistsContributionOnlyFromVersion5Index) {
+  // Version 2 indexes give .debug_loc.dwo the id of DWARF 5's loclists.
+  constexpr uint64_t kDwoId = 0x123456789abcdef0;
+  CompilationUnit v5{};
+  CompilationUnit v2{};
+
+  ASSERT_TRUE(*findDwpCompilationUnit(dwpIndex(kDwoId, 1, 5), kDwoId, v5));
+  ASSERT_TRUE(*findDwpCompilationUnit(dwpIndex(kDwoId, 1, 2), kDwoId, v2));
+
+  ASSERT_TRUE(v5.loclistsBase.hasValue());
+  EXPECT_EQ(uint64_t{0x50}, *v5.loclistsBase);
+  EXPECT_FALSE(v2.loclistsBase.hasValue());
+}
+
 TEST(DwarfUtil, MissingDwpCompilationUnitDoesNotModifyOutput) {
   const auto bytes = dwpIndex(0x1234);
   CompilationUnit cu{};
@@ -1489,6 +1612,26 @@ TEST(DwarfUtil, DwpRnglistsBaseSaturatesInsteadOfWrapping) {
 
   ASSERT_TRUE(cu.rnglistsBase.hasValue());
   EXPECT_EQ(uint64_t{0x4c}, *cu.rnglistsBase);
+}
+
+TEST(DwarfUtil, DwpLoclistsBaseSkipsListTableHeader) {
+  for (const auto is64Bit : {false, true}) {
+    SCOPED_TRACE(is64Bit);
+    CompilationUnit cu{};
+    cu.is64Bit = is64Bit;
+    cu.loclistsBase = 0x40;
+
+    setDwpLoclistsBase(cu);
+
+    ASSERT_TRUE(cu.loclistsBase.hasValue());
+    EXPECT_EQ(uint64_t{is64Bit ? 0x54U : 0x4cU}, *cu.loclistsBase);
+
+    cu.loclistsBase = std::numeric_limits<uint64_t>::max() - 1;
+
+    setDwpLoclistsBase(cu);
+
+    EXPECT_EQ(std::numeric_limits<uint64_t>::max(), *cu.loclistsBase);
+  }
 }
 
 TEST(DwarfUtil, ParsesAbbreviationDeclaration) {

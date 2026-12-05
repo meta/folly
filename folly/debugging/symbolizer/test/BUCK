@@ -263,12 +263,14 @@ fb_dirsync_cpp_unittest(
     srcs = ["DwarfUtilTest.cpp"],
     deps = [
         "fbsource//xplat/folly:utility",
+        "//folly:file_util",
         "//folly:varint",
         "//folly/debugging/symbolizer:dwarf",
         "//folly/debugging/symbolizer:elf_cache",
         "//folly/lang:cstring_view",
         "//folly/portability:gtest",
         "//folly/portability:sys_mman",
+        "//folly/testing:test_util",
     ],
 )
 
