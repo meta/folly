@@ -449,6 +449,21 @@ class WritableIOBufTests(unittest.TestCase):
         self.assertFalse(xb.is_chained)
         self.assertEqual(bytes(xb), x + y)
 
+    def test_coalesce_chain_view(self) -> None:
+        x = bytearray(b"abc")
+        y = bytearray(b"def")
+        xb = WritableIOBuf(x)
+        xb.append_to_chain(WritableIOBuf(y))
+        tail = xb.next
+        assert tail is not None
+
+        with self.assertRaisesRegex(RuntimeError, "does not own its chain"):
+            tail.coalesce()
+        self.assertEqual(xb.chain_count(), 2)
+        self.assertEqual(xb.chain_bytes(), x + y)
+        with self.assertRaisesRegex(RuntimeError, "does not own its chain"):
+            WritableIOBuf.__new__(WritableIOBuf).coalesce()
+
     def test_buffer_creation_with_size_write(self) -> None:
         finish = bytearray(b"123456789012345")
         xb = WritableIOBuf.create_unitialized(17)

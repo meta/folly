@@ -419,6 +419,8 @@ cdef class WritableIOBuf(IOBuf):
         self._this.appendToChain(move(other._ours))
 
     def coalesce(self):
+        if not self._ours:
+            raise RuntimeError("Cannot coalesce an IOBuf that does not own its chain")
         single = 1 if sys.version_info >= (3, 14) else 2
         if sys.getrefcount(self) > single:
             raise RuntimeError("Cannot coalesce IOBuf with more than one reference")
