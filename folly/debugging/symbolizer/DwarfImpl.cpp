@@ -554,7 +554,9 @@ bool DwarfImpl::findLocation(
       break;
     }
     // Abbreviation code 0 is reserved for null debugging information entries.
-    if ((**abbr).code <= kMaxAbbreviationEntries) {
+    // Keep the first definition of a duplicated code, as getAbbreviation does.
+    if ((**abbr).code <= kMaxAbbreviationEntries &&
+        abbrs[(**abbr).code - 1].code == 0) {
       abbrs[(**abbr).code - 1] = **abbr;
     }
   }

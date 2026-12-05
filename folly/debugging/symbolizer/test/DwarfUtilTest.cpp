@@ -934,6 +934,29 @@ TEST(DwarfImpl, FindsInlinedCallSite) {
   EXPECT_FALSE(inlineFrames[1].found);
 }
 
+TEST(DwarfImpl, DecodesDuplicateAbbreviationCodeByItsFirstDefinition) {
+  InlineUnit unit;
+  unit.abbrev.pop_back(); // the abbreviation table terminator
+  appendAbbreviation(
+      unit.abbrev, kSubprogramCode, DW_TAG_lexical_block, false, {});
+  appendULEB(unit.abbrev, 0); // end of the abbreviation table
+  appendCompileUnitDie(unit.info);
+  appendSubprogramDie(unit.info);
+  appendChildrenTerminator(unit.info); // subprogram
+  appendChildrenTerminator(unit.info); // compile unit
+  auto units = unit.units();
+  DwarfImpl dwarf(nullptr, units, LocationInfoMode::FULL);
+  SymbolizedFrame frame;
+
+  ASSERT_TRUE(dwarf.findLocation(
+      kUnitAddress,
+      frame,
+      folly::Range<SymbolizedFrame*>{},
+      ignoreParameterName));
+
+  EXPECT_STREQ("caller", frame.name);
+}
+
 TEST(DwarfImpl, KeepsInlineFrameWithMalformedTrailingSibling) {
   InlineUnit unit;
   appendCompileUnitDie(unit.info);
