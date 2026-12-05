@@ -957,6 +957,28 @@ TEST(DwarfImpl, DecodesDuplicateAbbreviationCodeByItsFirstDefinition) {
   EXPECT_STREQ("caller", frame.name);
 }
 
+TEST(DwarfImpl, SkipsNullDieWithPaddedCode) {
+  // A ULEB128 code may be padded; 0x80 0x00 encodes the null DIE in two bytes.
+  InlineUnit unit;
+  appendCompileUnitDie(unit.info);
+  appendLexicalBlockDie(unit.info);
+  unit.info.insert(unit.info.end(), {0x80, 0x00}); // lexical block children
+  appendSubprogramDie(unit.info);
+  appendChildrenTerminator(unit.info); // subprogram
+  appendChildrenTerminator(unit.info); // compile unit
+  auto units = unit.units();
+  DwarfImpl dwarf(nullptr, units, LocationInfoMode::FULL);
+  SymbolizedFrame frame;
+
+  ASSERT_TRUE(dwarf.findLocation(
+      kUnitAddress,
+      frame,
+      folly::Range<SymbolizedFrame*>{},
+      ignoreParameterName));
+
+  EXPECT_STREQ("caller", frame.name);
+}
+
 TEST(DwarfImpl, KeepsInlineFrameWithMalformedTrailingSibling) {
   InlineUnit unit;
   appendCompileUnitDie(unit.info);

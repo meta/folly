@@ -144,7 +144,7 @@ struct CompilationUnits {
 // provide a description of a corresponding entity in the source program.
 struct Die {
   bool is64Bit = false;
-  // Offset from start to first attribute
+  // Offset from start to first attribute; the size of a null entry
   uint8_t attrOffset = 0;
   // Offset within debug info.
   uint64_t offset = 0;

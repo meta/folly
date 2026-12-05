@@ -36,13 +36,16 @@ namespace symbolizer {
 
 namespace {
 
+// Offset just past @nullDie, whose code may be padded past one byte.
 template <typename Size = size_t>
-DwarfParseResult<Size> incrementDieOffset(uint64_t offset) {
-  if (offset >= std::numeric_limits<Size>::max()) {
+DwarfParseResult<Size> endOfNullDie(const Die& nullDie) {
+  uint64_t end;
+  if (!folly::checked_add(&end, nullDie.offset, uint64_t{nullDie.attrOffset}) ||
+      end > std::numeric_limits<Size>::max()) {
     return makeUnexpected(
-        DwarfParseError{DwarfParseErrorCode::integer_overflow, offset});
+        DwarfParseError{DwarfParseErrorCode::integer_overflow, nullDie.offset});
   }
-  return static_cast<Size>(offset) + 1;
+  return static_cast<Size>(end);
 }
 
 // Between a DW_TAG_subprogram and DW_TAG_inlined_subroutine we might have
@@ -107,7 +110,7 @@ DwarfParseResult<size_t> skipDie(const CompilationUnit& cu, const Die& die) {
       return makeUnexpected(sibling.error());
     }
     if (sibling->code == 0) {
-      auto afterTerminator = incrementDieOffset(sibling->offset);
+      auto afterTerminator = endOfNullDie(*sibling);
       if (afterTerminator.hasError()) {
         return makeUnexpected(afterTerminator.error());
       }
@@ -137,7 +140,7 @@ DwarfParseResult<size_t> skipRemainingSiblings(
       return makeUnexpected(die.error());
     }
     if (die->code == 0) {
-      return incrementDieOffset(die->offset);
+      return endOfNullDie(*die);
     }
     auto next = skipDie(cu, *die);
     if (next.hasError()) {
@@ -757,9 +760,8 @@ DwarfParseResult<size_t> DwarfImpl::forEachChild(
     }
   }
 
-  // childDie is now a dummy die whose offset is to the code 0 marking the
-  // end of the children. Need to add one to get the offset of the next die.
-  return incrementDieOffset(childDie->offset);
+  // childDie is now the null entry marking the end of the children.
+  return endOfNullDie(*childDie);
 }
 
 DwarfParseResult<bool> DwarfImpl::findSubProgramDieForAddress(
@@ -781,7 +783,7 @@ DwarfParseResult<bool> DwarfImpl::findSubProgramDieForAddress(
       return makeUnexpected(childDie.error());
     }
     if (childDie->code == 0) {
-      auto afterTerminator = incrementDieOffset(childDie->offset);
+      auto afterTerminator = endOfNullDie(*childDie);
       if (afterTerminator.hasError()) {
         return makeUnexpected(afterTerminator.error());
       }
@@ -887,7 +889,7 @@ DwarfParseResult<bool> DwarfImpl::findInlinedSubroutineDieForAddress(
     }
     const Die& childDie = *childDieResult;
     if (childDie.code == 0) {
-      auto afterTerminator = incrementDieOffset(childDie.offset);
+      auto afterTerminator = endOfNullDie(childDie);
       if (afterTerminator.hasError()) {
         return makeUnexpected(afterTerminator.error());
       }

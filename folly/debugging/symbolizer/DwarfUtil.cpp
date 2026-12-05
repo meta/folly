@@ -1311,9 +1311,6 @@ DwarfParseResult<Die> getDieAtOffset(
     return makeUnexpected(code.error());
   }
   die.code = *code;
-  if (die.code == 0) {
-    return die;
-  }
   const size_t attrOffset = cursor.offset() - static_cast<size_t>(offset);
   if (attrOffset > std::numeric_limits<uint8_t>::max()) {
     return makeUnexpected(
@@ -1321,6 +1318,9 @@ DwarfParseResult<Die> getDieAtOffset(
             DwarfParseErrorCode::integer_overflow, cursor.offset()});
   }
   die.attrOffset = static_cast<uint8_t>(attrOffset);
+  if (die.code == 0) {
+    return die;
+  }
 
   if (!cu.abbrCache.empty() && die.code <= cu.abbrCache.size() &&
       cu.abbrCache[die.code - 1].code == die.code) {
