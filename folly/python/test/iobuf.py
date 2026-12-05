@@ -18,6 +18,7 @@
 import array
 import struct
 import unittest
+import weakref
 
 from folly.iobuf import copy_from_buffer, IOBuf, WritableIOBuf
 from folly.python.test.iobuf_helper import (
@@ -341,14 +342,61 @@ class WritableIOBufTests(unittest.TestCase):
 
         self.assertNotEqual(b"".join(xb), b"".join([start, y]))
 
+    def test_appendable_writable_chain_appended_buffer(self) -> None:
+        x = bytearray(b"omgwtfbbq")
+        y = bytearray(b"wtfbbqomg")
+        xb = WritableIOBuf(x)
+        yb = WritableIOBuf(y)
+        xb.append_to_chain(yb)
+
+        # A temporary receiver: a bad tie on rejection would then drop xb.
+        with self.assertRaises(ValueError):
+            WritableIOBuf(bytearray(b"z")).append_to_chain(yb)
+        with self.assertRaises(ValueError):
+            xb.append_to_chain(WritableIOBuf.__new__(WritableIOBuf))
+        with self.assertRaises(TypeError):
+            xb.append_to_chain(None)  # pyrefly: ignore[bad-argument-type]
+
+        head = weakref.ref(xb)
+        del xb
+        owner = head()
+        self.assertIsNotNone(owner)
+        self.assertEqual(yb.chain_bytes(), y + x)
+
+        # After the lifetime check: a bad tie here makes owner keep itself alive.
+        zb = WritableIOBuf(bytearray(b"bbqomgwtf"))
+        yb.append_to_chain(zb)
+        with self.assertRaises(ValueError):
+            zb.append_to_chain(owner)
+
+    def test_append_to_chain_refuses_own_chain(self) -> None:
+        a = WritableIOBuf(bytearray(b"a"))
+        with self.assertRaises(ValueError):
+            a.append_to_chain(a)
+
+        a.append_to_chain(WritableIOBuf(bytearray(b"b")))
+        view = a.next
+        assert view is not None
+        tied = WritableIOBuf(bytearray(b"d"))
+        a.append_to_chain(tied)
+        # Both recorded `a` as their owner; `a` then joins `b`'s chain, and `b`
+        # joins `c`'s, so reaching the real owner takes more than one step.
+        b = WritableIOBuf(bytearray(b"c"))
+        b.append_to_chain(a)
+        c = WritableIOBuf(bytearray(b"e"))
+        c.append_to_chain(b)
+        for stale in (view, tied, a, b):
+            with self.assertRaises(ValueError):
+                stale.append_to_chain(c)
+        self.assertEqual(c.chain_bytes(), b"ecabd")
+
     def test_appendable_writable_chain_coalesce(self) -> None:
         x = bytearray(b"omgwtfbbq")
         xb = WritableIOBuf(x)
         self.assertFalse(xb.is_chained)
 
         y = bytearray(b"wtfbbqomg")
-        yb = WritableIOBuf(y)
-        xb.append_to_chain(yb)
+        xb.append_to_chain(WritableIOBuf(y))
 
         xb.coalesce()
         self.assertFalse(xb.is_chained)
@@ -365,8 +413,7 @@ class WritableIOBufTests(unittest.TestCase):
         self.assertFalse(xb.is_chained)
 
         y = bytearray(b"wtfbbqomg")
-        yb = WritableIOBuf(y)
-        xb.append_to_chain(yb)
+        xb.append_to_chain(WritableIOBuf(y))
         alias = xb
 
         with self.assertRaisesRegex(

@@ -405,7 +405,17 @@ cdef class WritableIOBuf(IOBuf):
 
         self._this.trimEnd(amount)
 
-    def append_to_chain(self, WritableIOBuf other):
+    def append_to_chain(self, WritableIOBuf other not None):
+        # Walk to the root: the owner a view recorded may since have been appended elsewhere.
+        cdef IOBuf owner = self
+        while owner._parent is not None:
+            owner = <IOBuf>owner._parent
+        if not other._ours:
+            raise ValueError("Cannot append an IOBuf that does not own its chain")
+        if other is owner:
+            raise ValueError("Cannot append an IOBuf chain to itself")
+        # other keeps pointing at its node, which the chain now owns.
+        other._parent = owner
         self._this.appendToChain(move(other._ours))
 
     def coalesce(self):
