@@ -234,6 +234,11 @@ TEST(IPAddress, Scope) {
   }
 }
 
+TEST(IPAddress, ScopeNumericLongAddress) {
+  IPAddressV6 addr("fe80:2222:3333:4444:5555:6666:255.255.255.255%42");
+  EXPECT_EQ(42, addr.getScopeId());
+}
+
 TEST(IPAddress, ScopeNumeric) {
   // it's very unlikely that the host running these
   // tests will have 42 network interfaces
@@ -515,6 +520,13 @@ TEST(IPAddressV6, validate) {
   EXPECT_TRUE(IPAddressV6::validate("2620:0000:1cfe:face:b00c:0000:0000:0003"));
   EXPECT_TRUE(
       IPAddressV6::validate("2620:0000:1cfe:face:b00c:0000:127.127.127.127"));
+  // The longest IPv6 text (45 characters) followed by garbage.
+  EXPECT_FALSE(
+      IPAddressV6::validate(
+          "1111:2222:3333:4444:5555:6666:255.255.255.255garbage"));
+  EXPECT_FALSE(
+      IPAddressV6::validate(
+          "[1111:2222:3333:4444:5555:6666:255.255.255.255garbage]"));
 }
 
 TEST(IPAddress, validate) {

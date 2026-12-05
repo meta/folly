@@ -85,7 +85,9 @@ IPAddressV6::IPAddressV6(StringPiece addr) {
 
 Expected<IPAddressV6, IPAddressFormatError> IPAddressV6::tryFromString(
     StringPiece str) noexcept {
-  constexpr size_t kMaxSize = 45;
+  // The longest address text (INET6_ADDRSTRLEN - 1), plus a '%' and a scope
+  // (an interface name of up to IFNAMSIZ - 1 characters, or a number).
+  constexpr size_t kMaxSize = 45 + 1 + 15;
 
   // Allow addresses surrounded in brackets
   if (str.size() < 2) {
@@ -93,8 +95,11 @@ Expected<IPAddressV6, IPAddressFormatError> IPAddressV6::tryFromString(
   }
 
   auto ip = str.front() == '[' && str.back() == ']'
-      ? str.subpiece(1, std::min(str.size() - 2, kMaxSize))
-      : str.subpiece(0, std::min(str.size(), kMaxSize));
+      ? str.subpiece(1, str.size() - 2)
+      : str;
+  if (ip.size() > kMaxSize) {
+    return makeUnexpected(IPAddressFormatError::INVALID_IP);
+  }
 
   std::array<char, kMaxSize + 1> ipBuffer;
   std::copy(ip.begin(), ip.end(), ipBuffer.begin());
