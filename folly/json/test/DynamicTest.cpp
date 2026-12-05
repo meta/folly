@@ -841,6 +841,19 @@ TEST(Dynamic, ComparisonOperatorsForNumericallyEqualIntAndDoubles) {
   }
 }
 
+TEST(Dynamic, ComparisonOperatorsForIntAndDoublesThatRoundToEachOther) {
+  // Each int64 rounds to the double next to it, but the values differ.
+  const int64_t twoTo53 = int64_t(1) << 53;
+  const std::vector<std::pair<dynamic, dynamic>> smallerLargerPairs{
+      {double(twoTo53), twoTo53 + 1},
+      {-twoTo53 - 1, double(-twoTo53)},
+      {int64Limits::max(), std::pow(2.0, 63)},
+  };
+  for (const auto& [smaller, larger] : smallerLargerPairs) {
+    testComparisonOperatorsForNotEqualDynamicValues(smaller, larger);
+  }
+}
+
 #if defined(__GLIBCXX__)
 // Both dynamic hashers keep their libstdc++ hash cache.
 static_assert(!std::__is_fast_hash<std::hash<dynamic>>::value);

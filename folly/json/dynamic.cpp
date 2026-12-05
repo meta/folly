@@ -16,6 +16,8 @@
 
 #include <folly/json/dynamic.h>
 
+#include <cmath>
+#include <compare>
 #include <numeric>
 
 #include <glog/logging.h>
@@ -96,6 +98,28 @@ TypeError::TypeError(
     }                                 \
   } while (0)
 
+namespace {
+
+// Compares the exact values, without rounding the int64 to a double.
+std::partial_ordering compareIntToDouble(int64_t i, double d) {
+  if (std::isnan(d)) {
+    return std::partial_ordering::unordered;
+  }
+  if (d >= 0x1p63) {
+    return std::partial_ordering::less;
+  }
+  if (d < -0x1p63) {
+    return std::partial_ordering::greater;
+  }
+  const auto truncated = static_cast<int64_t>(d);
+  if (i != truncated) {
+    return i <=> truncated;
+  }
+  return 0.0 <=> d - static_cast<double>(truncated);
+}
+
+} // namespace
+
 bool operator<(dynamic const& a, dynamic const& b) {
   constexpr auto obj = dynamic::OBJECT;
   if (a.type_ == obj || b.type_ == obj) [[unlikely]] {
@@ -106,7 +130,9 @@ bool operator<(dynamic const& a, dynamic const& b) {
     if (a.isNumber() && b.isNumber()) {
       // The only isNumber() types are double and int64 - so guaranteed one will
       // be double and one will be int.
-      return a.isInt() ? a.asInt() < b.asDouble() : a.asDouble() < b.asInt();
+      return a.isInt()
+          ? compareIntToDouble(a.getInt(), b.getDouble()) < 0
+          : compareIntToDouble(b.getInt(), a.getDouble()) > 0;
     }
 
     return a.type_ < b.type_;
@@ -123,7 +149,7 @@ bool operator==(dynamic const& a, dynamic const& b) {
     if (a.isNumber() && b.isNumber()) {
       auto& integ = a.isInt() ? a : b;
       auto& doubl = a.isInt() ? b : a;
-      return integ.asInt() == doubl.asDouble();
+      return compareIntToDouble(integ.getInt(), doubl.getDouble()) == 0;
     }
     return false;
   }
