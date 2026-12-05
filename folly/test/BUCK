@@ -1159,6 +1159,7 @@ fb_dirsync_cpp_unittest(
     name = "packed_sync_ptr_test",
     srcs = ["PackedSyncPtrTest.cpp"],
     deps = [
+        "fbsource//third-party/glog:glog",
         "//folly:packed_sync_ptr",
         "//folly/portability:gtest",
     ],

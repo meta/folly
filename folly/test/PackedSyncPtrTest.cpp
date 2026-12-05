@@ -20,6 +20,8 @@
 #include <unordered_map>
 #include <utility>
 
+#include <glog/logging.h>
+
 #include <folly/portability/GTest.h>
 
 #if FOLLY_HAS_PACKED_SYNC_PTR
