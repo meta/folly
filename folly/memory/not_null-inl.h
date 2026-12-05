@@ -454,7 +454,8 @@ not_null_shared_ptr<T> allocate_not_null_shared(
   bool operator op(const not_null<PtrT, LhsNullHandlerT>& lhs, const T& rhs) { \
     return lhs.unwrap() op rhs;                                                \
   }                                                                            \
-  template <typename PtrT, typename T, typename RhsNullHandlerT, typename>     \
+  template <typename PtrT, typename T, typename RhsNullHandlerT>               \
+    requires(!detail::is_not_null<T>::value)                                   \
   bool operator op(const T& lhs, const not_null<PtrT, RhsNullHandlerT>& rhs) { \
     return lhs op rhs.unwrap();                                                \
   }

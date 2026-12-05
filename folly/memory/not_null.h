@@ -425,11 +425,8 @@ not_null_shared_ptr<T> allocate_not_null_shared(
 #define FB_NOT_NULL_MK_OP(op)                                                 \
   template <typename PtrT, typename T, typename LhsNullHandlerT>              \
   bool operator op(const not_null<PtrT, LhsNullHandlerT>& lhs, const T& rhs); \
-  template <                                                                  \
-      typename PtrT,                                                          \
-      typename T,                                                             \
-      typename RhsNullHandlerT,                                               \
-      typename = std::enable_if_t<!detail::is_not_null<T>::value>>            \
+  template <typename PtrT, typename T, typename RhsNullHandlerT>              \
+    requires(!detail::is_not_null<T>::value)                                  \
   bool operator op(const T& lhs, const not_null<PtrT, RhsNullHandlerT>& rhs);
 FB_NOT_NULL_MK_OP(==)
 FB_NOT_NULL_MK_OP(!=)
