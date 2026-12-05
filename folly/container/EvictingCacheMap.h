@@ -730,11 +730,7 @@ class EvictingCacheMap {
       auto node = std::make_unique<Node>(key, std::move(value));
       index_.insert(node.get());
       lru_.push_front(*node.release());
-
-      // no evictions if maxSize_ is 0 i.e. unlimited capacity
-      if (maxSize_ > 0 && size() > maxSize_) {
-        prune(clearSize_, pruneHook);
-      }
+      pruneAfterInsert(std::move(pruneHook));
     }
   }
 
@@ -760,13 +756,18 @@ class EvictingCacheMap {
 
     // Complete insertion
     lru_.push_front(*nodeOwner.release());
-
-    // no evictions if maxSize_ is 0 i.e. unlimited capacity
-    if (maxSize_ > 0 && size() > maxSize_) {
-      prune(clearSize_, pruneHook);
-    }
+    pruneAfterInsert(std::move(pruneHook));
 
     return std::pair<iterator, bool>(lru_.iterator_to(*node), true);
+  }
+
+  // Evicts at most size() - 1 entries, so the entry just pushed to the front
+  // survives even when clearSize_ exceeds maxSize_.
+  void pruneAfterInsert(PruneHookCall pruneHook) {
+    // no evictions if maxSize_ is 0 i.e. unlimited capacity
+    if (maxSize_ > 0 && size() > maxSize_) {
+      prune(std::min(clearSize_, size() - 1), std::move(pruneHook));
+    }
   }
 
   template <typename K>

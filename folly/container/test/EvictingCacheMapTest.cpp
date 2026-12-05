@@ -395,6 +395,22 @@ TEST(EvictingCacheMap, SetClearSize) {
   EXPECT_EQ(0, map.size());
 }
 
+TEST(EvictingCacheMap, ClearSizeLargerThanMaxSizeKeepsNewEntry) {
+  EvictingCacheMap<int, int> setMap(1, 2);
+  setMap.set(0, 0);
+  setMap.set(1, 1);
+  EXPECT_EQ(1, setMap.size());
+  EXPECT_TRUE(setMap.exists(1));
+
+  EvictingCacheMap<int, int> insertMap(1, 2);
+  insertMap.insert(0, 0);
+  auto [it, inserted] = insertMap.insert(1, 1);
+  EXPECT_TRUE(inserted);
+  ASSERT_EQ(1, insertMap.size());
+  EXPECT_EQ(insertMap.begin(), it);
+  EXPECT_EQ(1, it->first);
+}
+
 TEST(EvictingCacheMap, DestructorInvocationTest) {
   struct SumInt {
     SumInt(int val_, int* ref_) : val(val_), ref(ref_) {}
