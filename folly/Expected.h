@@ -1081,11 +1081,13 @@ class Expected final : expected_detail::ExpectedStorage<Value, Error> {
    * Relational Operators
    */
   template <class Val, class Err>
-  friend typename std::enable_if<IsEqualityComparable<Val>::value, bool>::type
-  operator==(const Expected<Val, Err>& lhs, const Expected<Val, Err>& rhs);
+    requires IsEqualityComparable<Val>::value
+  friend bool operator==(
+      const Expected<Val, Err>& lhs, const Expected<Val, Err>& rhs);
   template <class Val, class Err>
-  friend typename std::enable_if<IsLessThanComparable<Val>::value, bool>::type
-  operator<(const Expected<Val, Err>& lhs, const Expected<Val, Err>& rhs);
+    requires IsLessThanComparable<Val>::value
+  friend bool operator<(
+      const Expected<Val, Err>& lhs, const Expected<Val, Err>& rhs);
 
   /*
    * Accessors
@@ -1377,8 +1379,8 @@ class Expected final : expected_detail::ExpectedStorage<Value, Error> {
 };
 
 template <class Value, class Error>
-inline typename std::enable_if<IsEqualityComparable<Value>::value, bool>::type
-operator==(
+  requires IsEqualityComparable<Value>::value
+inline bool operator==(
     const Expected<Value, Error>& lhs, const Expected<Value, Error>& rhs) {
   if (lhs.uninitializedByException()) [[unlikely]] {
     throw_exception<BadExpectedAccess<void>>();
@@ -1393,8 +1395,8 @@ operator==(
 }
 
 template <class Value, class Error>
-inline typename std::enable_if<IsLessThanComparable<Value>::value, bool>::type
-operator<(
+  requires IsLessThanComparable<Value>::value
+inline bool operator<(
     const Expected<Value, Error>& lhs, const Expected<Value, Error>& rhs) {
   if (lhs.uninitializedByException() || rhs.uninitializedByException())
       [[unlikely]] {
