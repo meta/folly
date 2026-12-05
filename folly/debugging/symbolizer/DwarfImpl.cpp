@@ -688,10 +688,15 @@ void DwarfImpl::fillInlineFrames(
   inlineLocations[numFound - 1].file = innerMostFile;
   inlineLocations[numFound - 1].line = innerMostLine;
 
-  // Skip the extra location when actual inline function calls are more
-  // than provided frames.
-  inlineLocations =
-      inlineLocations.subpiece(0, std::min(numFound, inlineFrames.size()));
+  // Skip the extra location, which only supplies the call site of the last
+  // reported frame: report at most kMaxInlineLocationInfoPerFrame frames, and
+  // no more than the caller provided.
+  const size_t numReported = std::min({
+      numFound,
+      inlineFrames.size(),
+      size_t{kMaxInlineLocationInfoPerFrame},
+  });
+  inlineLocations = inlineLocations.subpiece(0, numReported);
 
   // Fill in inline frames in reverse order (as
   // expected by the caller).

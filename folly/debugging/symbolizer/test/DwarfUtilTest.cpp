@@ -1067,6 +1067,41 @@ TEST(DwarfImpl, KeepsInlineFrameWhenIncompleteMatchStopsRootSearch) {
   EXPECT_FALSE(inlineFrames[1].found);
 }
 
+TEST(DwarfImpl, ReportsAtMostMaxInlineFramesWithLargerBuffer) {
+  // More nested inlined subroutines than are reported, and a buffer with room
+  // for more. Only the outermost kMaxInlineLocationInfoPerFrame frames are
+  // known to be correct: the search stops one call location later, so the
+  // line table's line belongs to an inlinee deeper than any it found.
+  constexpr size_t kNested = kMaxInlineLocationInfoPerFrame + 2;
+  InlineUnit unit;
+  appendCompileUnitDie(unit.info);
+  const auto origin = appendAbstractSubprogramDie(unit.info, "inlinee");
+  appendSubprogramDie(unit.info);
+  for (size_t i = 0; i < kNested; ++i) {
+    appendInlinedSubroutineDie(
+        unit.info, origin, static_cast<uint16_t>(100 + i));
+  }
+  for (size_t i = 0; i < kNested; ++i) {
+    appendChildrenTerminator(unit.info); // nested inlined subroutine
+  }
+  appendChildrenTerminator(unit.info); // subprogram
+  appendChildrenTerminator(unit.info); // compile unit
+  auto units = unit.units();
+  DwarfImpl dwarf(nullptr, units, LocationInfoMode::FULL_WITH_INLINE);
+  SymbolizedFrame frame;
+  std::array<SymbolizedFrame, kMaxInlineLocationInfoPerFrame + 4>
+      inlineFrames{};
+
+  ASSERT_TRUE(dwarf.findLocation(
+      kUnitAddress, frame, folly::range(inlineFrames), ignoreParameterName));
+
+  EXPECT_EQ(100, frame.location.line);
+  ASSERT_TRUE(inlineFrames[kMaxInlineLocationInfoPerFrame - 1].found);
+  EXPECT_FALSE(inlineFrames[kMaxInlineLocationInfoPerFrame].found);
+  EXPECT_EQ(
+      100 + kMaxInlineLocationInfoPerFrame, inlineFrames[0].location.line);
+}
+
 TEST(DwarfImpl, StopsInlineSearchWhenCallLocationsAreFull) {
   // A lexical block whose nested inlined subroutines fill the call location
   // buffer, followed by a sibling that also contains the address. The sibling
