@@ -27,7 +27,6 @@
 #include <folly/external/fast-crc32/neon_eor3_crc32c_v8s2x4e_s2x1.h> // @manual
 #include <folly/external/fast-crc32/sse_crc32c_v8s3x3.h> // @manual
 #include <folly/hash/detail/ChecksumDetail.h>
-#include <folly/synchronization/RelaxedAtomic.h>
 
 #if FOLLY_X64 && FOLLY_SSE_PREREQ(4, 2)
 #include <emmintrin.h>
@@ -38,18 +37,30 @@ namespace folly {
 namespace detail {
 
 #if FOLLY_X64
-// -1 until the first call. Reading it is still a load, so a call that its
-// size already settles must not reach it.
+// Read only while the CRC band tables are resolved, once per process.
 bool vendor_intel() {
-  static relaxed_atomic<int> cache{-1};
-  int v = cache;
-  if (v < 0) {
-    v = folly::CpuId().vendor_intel();
-    cache = v;
-  }
-  return v;
+  static const bool intel = folly::CpuId().vendor_intel();
+  return intel;
 }
 #endif
+
+CrcCpuProfile crc_cpu_profile() {
+#if FOLLY_X64
+  static const CrcCpuProfile profile = [] {
+    unsigned int regs[4];
+    x86_cpuid(regs, 0);
+    if (regs[0] < 1) {
+      return CrcCpuProfile::kGeneric;
+    }
+    const folly::CpuId id;
+    x86_cpuid(regs, 1);
+    return crc_cpu_profile_for(id.vendor_intel(), id.vendor_amd(), regs[0]);
+  }();
+  return profile;
+#else
+  return CrcCpuProfile::kGeneric;
+#endif
+}
 
 uint32_t crc32c_sw(
     const uint8_t* data, size_t nbytes, uint32_t startingChecksum);
@@ -65,6 +76,71 @@ bool crc32c_hw_supported_avx512() {
   return supported;
 #else
   return false;
+#endif
+}
+
+namespace {
+// A band table with each band's kernel already chosen for this process. The
+// table's bands are static constexpr arrays, so holding the table is safe.
+template <typename Kernel>
+struct ResolvedCrcBands {
+  CrcBandTable<Kernel> table{};
+  Kernel kernel[kCrcMaxBands] = {};
+
+  template <typename Usable>
+  static ResolvedCrcBands resolve(
+      CrcBandTable<Kernel> table, const Usable& usable) {
+    ResolvedCrcBands r;
+    r.table = table;
+    for (size_t i = 0; i < table.count; ++i) {
+      r.kernel[i] = crc_ladder_pick(table.bands[i], usable);
+    }
+    return r;
+  }
+
+  FOLLY_ALWAYS_INLINE Kernel operator()(size_t nbytes) const {
+    return kernel[crc_band_index(table, nbytes)];
+  }
+};
+} // namespace
+
+Crc32cKernel crc32c_kernel_cached_for(size_t nbytes) {
+#if FOLLY_X64
+  static const auto bands = [] {
+    Crc32cKernelUsable usable;
+#if defined(FOLLY_ENABLE_SSE42_CRC32C_V8S3X3)
+    usable.generatedSse = crc32c_hw_supported_sse42();
+#endif
+    usable.generatedAvx512 =
+        crc32c_hw_supported_avx512() && avx512_crc32c_v8s3x4_available();
+#if FOLLY_HAS_CRC32_VPCLMUL
+    usable.wide256Avx2 = crc32c_wide256_avx2_usable();
+    usable.wide256Avx512 = crc32c_wide256_avx512_usable();
+    usable.wide512 = crc32c_wide512_usable();
+#endif
+    return ResolvedCrcBands<Crc32cKernel>::resolve(
+        crc32c_bands_for(crc_cpu_profile(), vendor_intel()), usable);
+  }();
+  return bands(nbytes);
+#else
+  (void)nbytes;
+  return Crc32cKernel::kHw;
+#endif
+}
+
+Crc32Fold crc32_fold_cached_for(size_t alignedBytes) {
+#if FOLLY_X64 && FOLLY_HAS_CRC32_VPCLMUL
+  static const auto bands = [] {
+    Crc32FoldUsable usable;
+    usable.vpclmul256 = crc32_vpclmul_usable();
+    usable.vpclmul512 = crc32_vpclmul512_usable();
+    return ResolvedCrcBands<Crc32Fold>::resolve(
+        crc32_bands_for(crc_cpu_profile(), vendor_intel()), usable);
+  }();
+  return bands(alignedBytes);
+#else
+  (void)alignedBytes;
+  return Crc32Fold::kScalar;
 #endif
 }
 
@@ -91,16 +167,7 @@ uint32_t crc32_hw(
     const __m128i* vec = (const __m128i*)(data + offset);
 #if FOLLY_HAS_CRC32_VPCLMUL
     const size_t vecs = nbytes / 16;
-    // crc32_fold_for tests the sizes itself. Repeating them here
-    // short-circuits the two queries that do not inline: a call under both
-    // floors reaches neither, and a call at or above the Intel floor never
-    // reads the vendor. The fold picked is the same either way.
-    const bool sizeOpen = vecs >= kCrc32Vpclmul512MinVectors;
-    switch (crc32_fold_for(
-        vecs,
-        sizeOpen && crc32_vpclmul512_usable(),
-        crc32_vpclmul_usable(),
-        sizeOpen && vecs < kCrc32Vpclmul512MinVectorsIntel && vendor_intel())) {
+    switch (crc32_fold_cached_for(vecs * 16)) {
       case Crc32Fold::kVpclmul512:
         sum = crc32_hw_aligned_vpclmul512(sum, vec, vecs);
         break;
@@ -285,71 +352,32 @@ uint32_t crc32_sw(
 
 } // namespace detail
 
-namespace {
-#if FOLLY_X64
-#if FOLLY_HAS_CRC32_VPCLMUL
-// Whether any wider fold exists for this part at all, answered once. A part
-// without VPCLMULQDQ never takes one, and this spares it the per-call tests.
-bool crc32c_any_wide_fold_usable() {
-  static const bool v = detail::crc32c_wide_avx512_usable() ||
-      detail::crc32c_wide256_avx2_usable();
-  return v;
-}
-#endif
-
-// Reached by every part below the wide-fold threshold, and above it only by
-// parts that cannot run a wider fold at all.
-//
-// The fast-crc32 generated kernels are tuned for Intel. Above 4096 bytes they
-// beat crc32c_hw on Xeon (1.10x at 8KiB, 1.63x at 1MiB) and lose to it on every
-// AMD part measured, at every size from 4KiB to 4MiB (0.70x-0.85x on Zen 3).
-bool crc32c_prefer_generated(size_t nbytes) {
-  // Size first, so that a short call never reads the vendor.
-  return nbytes > detail::kCrc32cGeneratedMinBytes &&
-      detail::crc32c_generated_for(nbytes, detail::vendor_intel());
-}
-#endif
-} // namespace
-
 uint32_t crc32c(const uint8_t* data, size_t nbytes, uint32_t startingChecksum) {
-#if FOLLY_X64 && FOLLY_HAS_CRC32_VPCLMUL
-  // One fold per part, chosen by what it can run rather than by call size.
-  // Splitting the AMD range by size was measured and is not worth its branch:
-  // a single fold is within 2% of the best fold at every size on every part,
-  // and within noise on three of five. Intel takes the 256-bit fold, which
-  // leads there at every size measured.
-  //
-  // Size first, then capability. The size test is an integer compare and
-  // rejects most calls, so it has to come before anything that does not
-  // inline. The capability answer is read once and cached: a part with
-  // neither ISA can never take any of this, and without that test it paid
-  // three cross-library calls on every large call for a branch that always
-  // fell through.
-  if (nbytes >= detail::kCrc32cWideMinBytesAmd &&
-      crc32c_any_wide_fold_usable()) {
-    switch (detail::crc32c_wide_fold_for(
-        nbytes,
-        detail::crc32c_wide512_usable(),
-        detail::crc32c_wide256_avx512_usable(),
-        detail::crc32c_wide256_avx2_usable(),
-        detail::vendor_intel())) {
-      case detail::Crc32cWideFold::kWide512:
-        return detail::crc32c_wide512(data, nbytes, startingChecksum);
-      case detail::Crc32cWideFold::kWide256Avx512:
-        return detail::crc32c_wide256_avx512(data, nbytes, startingChecksum);
-      case detail::Crc32cWideFold::kWide256Avx2:
-        return detail::crc32c_wide256_avx2(data, nbytes, startingChecksum);
-      case detail::Crc32cWideFold::kNone:
-        break;
-    }
-  }
-#endif
 #if FOLLY_X64
-  // available() is a cross-library call that does not inline, so it goes last:
-  // a caller below the threshold must not pay for it.
-  if (crc32c_prefer_generated(nbytes) && detail::crc32c_hw_supported_avx512() &&
-      detail::avx512_crc32c_v8s3x4_available()) {
-    return detail::avx512_crc32c_v8s3x4(data, nbytes, startingChecksum);
+  switch (detail::crc32c_kernel_cached_for(nbytes)) {
+    case detail::Crc32cKernel::kGeneratedSse:
+#if defined(FOLLY_ENABLE_SSE42_CRC32C_V8S3X3)
+      return detail::sse_crc32c_v8s3x3(data, nbytes, startingChecksum);
+#else
+      break;
+#endif
+    case detail::Crc32cKernel::kGeneratedAvx512:
+      return detail::avx512_crc32c_v8s3x4(data, nbytes, startingChecksum);
+#if FOLLY_HAS_CRC32_VPCLMUL
+    case detail::Crc32cKernel::kWide256Avx2:
+      return detail::crc32c_wide256_avx2(data, nbytes, startingChecksum);
+    case detail::Crc32cKernel::kWide256Avx512:
+      return detail::crc32c_wide256_avx512(data, nbytes, startingChecksum);
+    case detail::Crc32cKernel::kWide512:
+      return detail::crc32c_wide512(data, nbytes, startingChecksum);
+#else
+    case detail::Crc32cKernel::kWide256Avx2:
+    case detail::Crc32cKernel::kWide256Avx512:
+    case detail::Crc32cKernel::kWide512:
+      break;
+#endif
+    case detail::Crc32cKernel::kHw:
+      break;
   }
 #endif
 
@@ -369,13 +397,6 @@ uint32_t crc32c(const uint8_t* data, size_t nbytes, uint32_t startingChecksum) {
 #endif
 
   if (detail::crc32c_hw_supported()) {
-#if FOLLY_X64 && defined(FOLLY_ENABLE_SSE42_CRC32C_V8S3X3)
-    // Above the threshold, an Intel part that cannot run the AVX-512 kernel
-    // takes this one.
-    if (crc32c_prefer_generated(nbytes)) {
-      return detail::sse_crc32c_v8s3x3(data, nbytes, startingChecksum);
-    }
-#endif
     return detail::crc32c_hw(data, nbytes, startingChecksum);
   } else {
     return detail::crc32c_sw(data, nbytes, startingChecksum);

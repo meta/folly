@@ -109,7 +109,7 @@ void crc32WideFoldMatchesNarrowerFolds(const uint8_t* aligned) {
   const auto* p = reinterpret_cast<const __m128i*>(aligned);
   for (uint32_t remainder : {0U, ~0U, 0x12345678U}) {
     static_assert(
-        folly::detail::kCrc32Vpclmul512MinVectorsAmd < 72,
+        folly::detail::kCrc32Vpclmul512MinVectors < 72,
         "the sweep below must cross the fold's minimum vector count");
     for (size_t vecs = 0; vecs <= 72; ++vecs) {
       SCOPED_TRACE(

@@ -256,90 +256,329 @@ TEST(Checksum, crc32cHardwareAvx512) {
   }
 }
 
-// Which fold gets picked, on hardware that does not have to be present. Every
-// fold returns the same checksum, so no amount of output comparison can catch
-// the dispatch sending a call to the wrong one.
-TEST(Checksum, crc32cWideFoldChoice) {
-  using folly::detail::Crc32cWideFold;
-  const auto pick = folly::detail::crc32c_wide_fold_for;
-  constexpr size_t kAmd = folly::detail::kCrc32cWideMinBytesAmd;
-  constexpr size_t kIntel = folly::detail::kCrc32cWideMinBytesIntel;
-
-  // Too small for any wider fold, whatever the part is.
-  for (size_t nbytes : {size_t(0), size_t(1), size_t(1024), kAmd - 1}) {
-    EXPECT_EQ(Crc32cWideFold::kNone, pick(nbytes, true, true, true, false))
-        << nbytes;
-    EXPECT_EQ(Crc32cWideFold::kNone, pick(nbytes, true, true, true, true))
-        << nbytes;
-  }
-
-  // The threshold is lower on AMD, because the kernel the fold displaces
-  // there is the scalar one. 4096 is a common request size, so which side of
-  // the boundary it falls on is worth pinning.
-  EXPECT_EQ(Crc32cWideFold::kWide512, pick(kAmd, true, true, true, false));
-  EXPECT_EQ(Crc32cWideFold::kNone, pick(kAmd, true, true, true, true));
-  EXPECT_EQ(Crc32cWideFold::kNone, pick(kIntel - 1, true, true, true, true));
-  EXPECT_EQ(
-      Crc32cWideFold::kWide256Avx512, pick(kIntel, true, true, true, true));
-
-  // One fold per part: AMD keeps the 512-bit one at every size above the
-  // threshold. A size split was measured and is not worth its branch.
-  EXPECT_EQ(Crc32cWideFold::kWide512, pick(8192, true, true, true, false));
-  EXPECT_EQ(Crc32cWideFold::kWide512, pick(1 << 20, true, true, true, false));
-
-  // Intel takes the 256-bit fold: it led at every size measured.
-  EXPECT_EQ(Crc32cWideFold::kWide256Avx512, pick(8192, true, true, true, true));
-  EXPECT_EQ(
-      Crc32cWideFold::kWide256Avx512, pick(1 << 20, true, true, true, true));
-
-  // Without AVX-512 the 256-bit fold runs at every size above the threshold,
-  // and a part with neither runs no wider fold at all.
-  EXPECT_EQ(
-      Crc32cWideFold::kWide256Avx2, pick(kAmd, false, false, true, false));
-  EXPECT_EQ(Crc32cWideFold::kNone, pick(kIntel - 1, false, false, true, true));
-  EXPECT_EQ(
-      Crc32cWideFold::kWide256Avx2, pick(kIntel, false, false, true, true));
-  EXPECT_EQ(
-      Crc32cWideFold::kWide256Avx2, pick(1 << 20, false, false, true, false));
-  EXPECT_EQ(Crc32cWideFold::kNone, pick(kAmd, false, false, false, false));
-  EXPECT_EQ(Crc32cWideFold::kNone, pick(1 << 20, false, false, false, true));
-  // BOLT can trap one AVX-512 fold and leave the other. A part whose own
-  // AVX-512 fold is refused takes the AVX2 fold, not the other AVX-512 one,
-  // and the other fold's state does not move it.
-  EXPECT_EQ(Crc32cWideFold::kWide256Avx2, pick(8192, false, true, true, false));
-  EXPECT_EQ(Crc32cWideFold::kWide256Avx2, pick(8192, true, false, true, true));
-  EXPECT_EQ(Crc32cWideFold::kWide512, pick(8192, true, false, true, false));
-  EXPECT_EQ(
-      Crc32cWideFold::kWide256Avx512, pick(8192, false, true, true, true));
-  EXPECT_EQ(Crc32cWideFold::kNone, pick(8192, false, true, false, false));
-  EXPECT_EQ(Crc32cWideFold::kNone, pick(8192, true, false, false, true));
+TEST(Checksum, crcCpuProfileChoice) {
+  using folly::detail::CrcCpuProfile;
+  const auto pick = folly::detail::crc_cpu_profile_for;
+  EXPECT_EQ(CrcCpuProfile::kSapphireRapids, pick(true, false, 0x000806f0));
+  EXPECT_EQ(CrcCpuProfile::kBergamo, pick(false, true, 0x00aa0f00));
+  EXPECT_EQ(CrcCpuProfile::kTurin, pick(false, true, 0x00b10f10));
+  EXPECT_EQ(CrcCpuProfile::kMilan, pick(false, true, 0x00a00f11));
+  EXPECT_EQ(CrcCpuProfile::kMilan, pick(false, true, 0x00a00f10));
+  EXPECT_EQ(CrcCpuProfile::kCooperLake, pick(true, false, 0x0005065b));
+  EXPECT_EQ(CrcCpuProfile::kCooperLake, pick(true, false, 0x0005065a));
+  // A stepping change does not change the display family/model.
+  EXPECT_EQ(CrcCpuProfile::kTurin, pick(false, true, 0x00b10f1f));
+  // Skylake-SP and Cascade Lake share Cooper Lake's model and were not
+  // measured.
+  EXPECT_EQ(CrcCpuProfile::kGeneric, pick(true, false, 0x00050654));
+  EXPECT_EQ(CrcCpuProfile::kGeneric, pick(true, false, 0x00050657));
+  EXPECT_EQ(CrcCpuProfile::kGeneric, pick(true, false, 0x00050650));
+  // Genoa is family 25 like Milan and Bergamo, with another model.
+  EXPECT_EQ(CrcCpuProfile::kGeneric, pick(false, true, 0x00a10f11));
+  EXPECT_EQ(CrcCpuProfile::kGeneric, pick(false, true, 0x000806f0));
+  EXPECT_EQ(CrcCpuProfile::kGeneric, pick(true, false, 0x00aa0f00));
+  EXPECT_EQ(CrcCpuProfile::kGeneric, pick(false, true, 0x0005065b));
+  EXPECT_EQ(CrcCpuProfile::kGeneric, pick(false, false, 0x00b10f10));
+  EXPECT_EQ(CrcCpuProfile::kGeneric, pick(true, false, 0x000c06f0));
 }
 
-// Below the wider folds, crc32c() still chooses between a generated kernel
-// and scalar crc32c_hw. Every kernel returns the same checksum, so that
-// choice is only visible here.
-TEST(Checksum, crc32cGeneratedChoice) {
-  const auto pick = folly::detail::crc32c_generated_for;
+#if FOLLY_X64
+TEST(Checksum, crcCpuProfileIsCached) {
+  unsigned int regs[4];
+  folly::x86_cpuid(regs, 1);
+  const folly::CpuId id;
+  const auto expected = folly::detail::crc_cpu_profile_for(
+      id.vendor_intel(), id.vendor_amd(), regs[0]);
+  EXPECT_EQ(expected, folly::detail::crc_cpu_profile());
+  EXPECT_EQ(expected, folly::detail::crc_cpu_profile());
+}
+#endif
 
-  // Too small for a generated kernel on any part. 4096 itself is included:
-  // routing it to the generated kernel was measured and is a loss on the
-  // Intel part that carries most of this kernel's cost.
-  for (size_t nbytes :
-       {size_t(0), size_t(1), size_t(1024), size_t(4095), size_t(4096)}) {
-    EXPECT_FALSE(pick(nbytes, true)) << nbytes;
-    EXPECT_FALSE(pick(nbytes, false)) << nbytes;
+// Every CPU's tables cover every size, and the checker catches each kind of
+// broken table.
+TEST(Checksum, crcBandTablesCoverEverySize) {
+  using folly::detail::crc_band_table;
+  using folly::detail::crc_bands_valid;
+  using folly::detail::CrcBand;
+  using C = folly::detail::Crc32cKernel;
+  using F = folly::detail::Crc32Fold;
+  EXPECT_TRUE(folly::detail::crc_all_bands_valid());
+  constexpr CrcBand<C> startsLate[] = {{64, {}}};
+  constexpr CrcBand<C> sameStart[] = {{0, {}}, {512, {}}, {512, {}}};
+  constexpr CrcBand<C> noLastResort[] = {
+      {0, {C::kWide512, C::kWide512, C::kWide512, C::kWide512, C::kWide512}}};
+  constexpr CrcBand<F> fold512TooEarly[] = {{0, {}}, {512, {F::kVpclmul512}}};
+  EXPECT_FALSE(crc_bands_valid(crc_band_table(startsLate)));
+  EXPECT_FALSE(crc_bands_valid(crc_band_table(sameStart)));
+  EXPECT_FALSE(crc_bands_valid(crc_band_table(noLastResort)));
+  EXPECT_FALSE(crc_bands_valid(crc_band_table(fold512TooEarly)));
+}
+
+namespace {
+using folly::detail::Crc32cKernel;
+using folly::detail::Crc32cKernelUsable;
+using folly::detail::Crc32Fold;
+using folly::detail::Crc32FoldUsable;
+using folly::detail::CrcCpuProfile;
+
+// The CRC-32C choice before CPU tables, written out independently.
+Crc32cKernel previousCrc32cRule(
+    size_t n, const Crc32cKernelUsable& u, bool intel) {
+  if (n >= (intel ? 6144 : 4096)) {
+    if (intel ? u.wide256Avx512 : u.wide512) {
+      return intel ? Crc32cKernel::kWide256Avx512 : Crc32cKernel::kWide512;
+    }
+    if (u.wide256Avx2) {
+      return Crc32cKernel::kWide256Avx2;
+    }
   }
+  if (intel && n > 4096 && u.generatedAvx512) {
+    return Crc32cKernel::kGeneratedAvx512;
+  }
+  if (intel && n > 4096 && u.generatedSse) {
+    return Crc32cKernel::kGeneratedSse;
+  }
+  return Crc32cKernel::kHw;
+}
 
-  // Intel takes one above 4096. AMD never does, at any size, so an AMD part
-  // that cannot run a wider fold keeps crc32c_hw.
-  for (size_t nbytes :
-       {size_t(4097),
-        size_t(6144),
-        size_t(6145),
-        size_t(8192),
-        size_t(1) << 20}) {
-    EXPECT_TRUE(pick(nbytes, true)) << nbytes;
-    EXPECT_FALSE(pick(nbytes, false)) << nbytes;
+// The CRC-32 choice before CPU tables, by 16-byte vectors of aligned body.
+Crc32Fold previousCrc32Rule(size_t vecs, const Crc32FoldUsable& u, bool intel) {
+  const Crc32Fold narrower =
+      u.vpclmul256 ? Crc32Fold::kVpclmul256 : Crc32Fold::kScalar;
+  if (vecs < 64) {
+    return narrower;
+  }
+  return u.vpclmul512 && vecs >= (intel ? 256 : 64)
+      ? Crc32Fold::kVpclmul512
+      : narrower;
+}
+
+std::vector<size_t> sizesAroundEdges() {
+  std::vector<size_t> sizes;
+  for (size_t edge :
+       {64, 208, 512, 1024, 1536, 2048, 4096, 4097, 6144, 8192, 65536}) {
+    for (size_t n = edge - 3; n <= edge + 3; ++n) {
+      sizes.push_back(n);
+    }
+  }
+  sizes.push_back(0);
+  sizes.push_back(size_t(1) << 30);
+  return sizes;
+}
+} // namespace
+
+// CPUs without a table of their own keep exactly the previous choice, for
+// every combination of refused kernels.
+TEST(Checksum, crcGenericTablesMatchPreviousRule) {
+  const std::vector<size_t> sizes = sizesAroundEdges();
+  for (bool intel : {false, true}) {
+    for (unsigned mask = 0; mask < 32; ++mask) {
+      const Crc32cKernelUsable u{
+          bool(mask & 1),
+          bool(mask & 2),
+          bool(mask & 4),
+          bool(mask & 8),
+          bool(mask & 16)};
+      for (size_t n : sizes) {
+        ASSERT_EQ(
+            previousCrc32cRule(n, u, intel),
+            folly::detail::crc32c_kernel_for(
+                CrcCpuProfile::kGeneric, intel, n, u))
+            << "intel=" << intel << " mask=" << mask << " n=" << n;
+      }
+    }
+    for (unsigned mask = 0; mask < 4; ++mask) {
+      const Crc32FoldUsable u{bool(mask & 1), bool(mask & 2)};
+      for (size_t vecs = 0; vecs <= 300; ++vecs) {
+        ASSERT_EQ(
+            previousCrc32Rule(vecs, u, intel),
+            folly::detail::crc32_fold_for(
+                CrcCpuProfile::kGeneric, intel, vecs * 16, u))
+            << "intel=" << intel << " mask=" << mask << " vecs=" << vecs;
+      }
+    }
+  }
+}
+
+// Each CPU table at every band edge and with refused kernels.
+TEST(Checksum, crc32cCpuTableChoice) {
+  constexpr Crc32cKernelUsable all{true, true, true, true, true};
+  constexpr Crc32cKernelUsable none{};
+  constexpr Crc32cKernelUsable noAvx512{true, false, true, false, false};
+  constexpr Crc32cKernelUsable onlyAvx512{false, true, false, true, true};
+  constexpr Crc32cKernelUsable noVpclmul{true, true, false, false, false};
+  constexpr auto kHw = Crc32cKernel::kHw;
+  constexpr auto kSse = Crc32cKernel::kGeneratedSse;
+  constexpr auto kGen512 = Crc32cKernel::kGeneratedAvx512;
+  constexpr auto kAvx2 = Crc32cKernel::kWide256Avx2;
+  constexpr auto kW256 = Crc32cKernel::kWide256Avx512;
+  constexpr auto kW512 = Crc32cKernel::kWide512;
+  constexpr auto kCpx = CrcCpuProfile::kCooperLake;
+  constexpr auto kSpr = CrcCpuProfile::kSapphireRapids;
+  constexpr auto kTrn = CrcCpuProfile::kTurin;
+  constexpr auto kBgm = CrcCpuProfile::kBergamo;
+  constexpr auto kMln = CrcCpuProfile::kMilan;
+  constexpr size_t kMiB = size_t(1) << 20;
+  struct Row {
+    CrcCpuProfile profile;
+    size_t bytes;
+    Crc32cKernelUsable usable;
+    Crc32cKernel expected;
+  };
+  const Row rows[] = {
+      {kCpx, 127, all, kHw},
+      {kCpx, 128, all, kSse},
+      {kCpx, 207, all, kSse},
+      {kCpx, 208, all, kHw},
+      {kCpx, 3583, all, kHw},
+      {kCpx, 3584, all, kGen512},
+      {kCpx, kMiB, all, kGen512},
+      {kCpx, 5000, noAvx512, kSse},
+      {kCpx, 128, onlyAvx512, kHw},
+      {kSpr, 127, all, kHw},
+      {kSpr, 128, all, kSse},
+      {kSpr, 207, all, kSse},
+      {kSpr, 208, all, kHw},
+      {kSpr, 1535, all, kHw},
+      {kSpr, 1536, all, kGen512},
+      {kSpr, 6143, all, kGen512},
+      {kSpr, 6144, all, kW256},
+      {kSpr, kMiB, all, kW256},
+      {kSpr, 2048, noAvx512, kAvx2},
+      {kSpr, kMiB, noAvx512, kAvx2},
+      {kSpr, 2048, noVpclmul, kGen512},
+      {kSpr, kMiB, noVpclmul, kGen512},
+      {kSpr, 2048, Crc32cKernelUsable{true}, kSse},
+      {kTrn, 63, all, kHw},
+      {kTrn, 64, all, kSse},
+      {kTrn, 207, all, kSse},
+      {kTrn, 208, all, kHw},
+      {kTrn, 1023, all, kHw},
+      {kTrn, 1024, all, kW512},
+      {kTrn, kMiB, all, kW512},
+      {kTrn, 2048, noAvx512, kAvx2},
+      {kBgm, 64, all, kHw},
+      {kBgm, 447, all, kHw},
+      {kBgm, 448, all, kW512},
+      {kBgm, kMiB, all, kW512},
+      {kBgm, 2048, noAvx512, kAvx2},
+      {kMln, 64, all, kHw},
+      {kMln, 511, all, kHw},
+      {kMln, 512, all, kAvx2},
+      {kMln, kMiB, all, kAvx2},
+      {kMln, 2048, onlyAvx512, kHw},
+  };
+  for (const auto& row : rows) {
+    SCOPED_TRACE(
+        testing::Message()
+        << "profile=" << int(row.profile) << " bytes=" << row.bytes);
+    EXPECT_EQ(
+        row.expected,
+        folly::detail::crc32c_kernel_for(
+            row.profile, false, row.bytes, row.usable));
+    // Vendor matters only for CPUs without a table of their own.
+    EXPECT_EQ(
+        row.expected,
+        folly::detail::crc32c_kernel_for(
+            row.profile, true, row.bytes, row.usable));
+    EXPECT_EQ(
+        kHw,
+        folly::detail::crc32c_kernel_for(row.profile, false, row.bytes, none));
+  }
+}
+
+TEST(Checksum, crc32CpuTableChoice) {
+  constexpr Crc32FoldUsable all{true, true};
+  constexpr Crc32FoldUsable no512{true, false};
+  constexpr auto kS = Crc32Fold::kScalar;
+  constexpr auto k256 = Crc32Fold::kVpclmul256;
+  constexpr auto k512 = Crc32Fold::kVpclmul512;
+  constexpr size_t kMiB = size_t(1) << 20;
+  struct Row {
+    CrcCpuProfile profile;
+    size_t alignedBytes;
+    Crc32FoldUsable usable;
+    Crc32Fold expected;
+  };
+  const Row rows[] = {
+      {CrcCpuProfile::kCooperLake, 16, all, kS},
+      {CrcCpuProfile::kCooperLake, kMiB, all, kS},
+      {CrcCpuProfile::kSapphireRapids, 1008, all, k256},
+      {CrcCpuProfile::kSapphireRapids, 1024, all, k512},
+      {CrcCpuProfile::kSapphireRapids, kMiB, no512, k256},
+      {CrcCpuProfile::kTurin, 1008, all, k256},
+      {CrcCpuProfile::kTurin, 1024, all, k512},
+      {CrcCpuProfile::kBergamo, 1008, all, k256},
+      {CrcCpuProfile::kBergamo, 1024, all, k512},
+      {CrcCpuProfile::kMilan, 16, all, k256},
+      {CrcCpuProfile::kMilan, kMiB, all, k256},
+  };
+  for (const auto& row : rows) {
+    SCOPED_TRACE(
+        testing::Message()
+        << "profile=" << int(row.profile) << " bytes=" << row.alignedBytes);
+    for (bool intel : {false, true}) {
+      EXPECT_EQ(
+          row.expected,
+          folly::detail::crc32_fold_for(
+              row.profile, intel, row.alignedBytes, row.usable));
+    }
+    EXPECT_EQ(
+        kS,
+        folly::detail::crc32_fold_for(
+            row.profile, false, row.alignedBytes, Crc32FoldUsable{}));
+  }
+}
+
+// What crc32c() and crc32_hw() take on this host is the table for this
+// host's CPU, vendor and kernel eligibility.
+TEST(Checksum, crcCachedChoiceMatchesTable) {
+  Crc32cKernelUsable c;
+  Crc32FoldUsable f;
+#if defined(FOLLY_ENABLE_SSE42_CRC32C_V8S3X3)
+  c.generatedSse = folly::detail::crc32c_hw_supported_sse42();
+#endif
+  CrcCpuProfile profile = CrcCpuProfile::kGeneric;
+  bool intel = false;
+#if FOLLY_X64
+  c.generatedAvx512 = avx512CrcUsable();
+  profile = folly::detail::crc_cpu_profile();
+  intel = folly::CpuId().vendor_intel();
+#endif
+#if FOLLY_X64 && FOLLY_HAS_CRC32_VPCLMUL
+  c.wide256Avx2 = folly::detail::crc32c_wide256_avx2_usable();
+  c.wide256Avx512 = folly::detail::crc32c_wide256_avx512_usable();
+  c.wide512 = folly::detail::crc32c_wide512_usable();
+  f.vpclmul256 = folly::detail::crc32_vpclmul_usable();
+  f.vpclmul512 = folly::detail::crc32_vpclmul512_usable();
+#endif
+  for (size_t n = 0; n <= 8300; ++n) {
+    ASSERT_EQ(
+        folly::detail::crc32c_kernel_for(profile, intel, n, c),
+        folly::detail::crc32c_kernel_cached_for(n))
+        << n;
+  }
+  for (size_t n = 0; n <= 8300; n += 16) {
+    ASSERT_EQ(
+        folly::detail::crc32_fold_for(profile, intel, n, f),
+        folly::detail::crc32_fold_cached_for(n))
+        << n;
+  }
+}
+
+TEST(Checksum, crc32ProfileEqAcrossDispatchThreshold) {
+  constexpr size_t boundaries[] = {1024, 2048, 4096};
+  for (size_t boundary : boundaries) {
+    for (size_t length = boundary - 16; length <= boundary + 16; ++length) {
+      for (size_t offset : {size_t(0), size_t(1), size_t(15), size_t(31)}) {
+        for (uint32_t seed : {0U, ~0U, 0x12345678U}) {
+          ASSERT_EQ(
+              folly::detail::crc32_sw(buffer + offset, length, seed),
+              folly::crc32(buffer + offset, length, seed))
+              << "length=" << length << " offset=" << offset;
+        }
+      }
+    }
   }
 }
 
@@ -497,18 +736,32 @@ TEST(Checksum, crc32cContinuationAutodetect) {
   testCRC32CContinuation(folly::crc32c);
 }
 
-// crc32c() selects between crc32c_hw and the generated kernels on a byte-count
-// threshold, so the two sides of it run different code. expectedResults jumps
-// from 17 bytes straight to 2MiB, and which kernel the threshold selects is
-// vendor-dependent, so the generated ones are also tested directly rather than
-// only through whichever crc32c() happens to reach on the host running this.
+// crc32c() picks its kernel from per-CPU band tables (crc_bands::kCrc32c* in
+// ChecksumDetail.h), so the two sides of each band edge run different code.
+// expectedResults jumps from 17 bytes straight to 2MiB, and which table applies
+// depends on the host CPU. So the kernels are also tested directly, not only
+// through whichever one crc32c() reaches on the host running this.
 //
-// 4096, 6144 and 8192 are all swept because the threshold has sat on each of
-// them and the test must straddle it wherever it is. 12288 is where the two
-// AMD folds now hand over, and 65536 is where they used to.
+// Each sweep runs from 16 bytes below a threshold to 104 bytes above it.
+// Together the sweeps cross every band edge in those tables: 64, 128, 208,
+// 448, 512, 1024, 1536, 3584, 4096, 4097 and 6144. 2048, 8192, 12288 and 65536
+// are not band edges; they test the kernels at more lengths.
 TEST(Checksum, crc32cEqAcrossDispatchThreshold) {
   constexpr size_t kOffsets[] = {0, 1, 8, 15};
-  constexpr size_t kThresholds[] = {4096, 6144, 8192, 12288, 65536};
+  constexpr size_t kThresholds[] = {
+      64,
+      208,
+      448,
+      512,
+      1024,
+      1536,
+      2048,
+      3584,
+      4096,
+      6144,
+      8192,
+      12288,
+      65536};
   for (uint32_t startingChecksum : {0U, ~0U}) {
     for (size_t offset : kOffsets) {
       for (size_t threshold : kThresholds) {
@@ -553,91 +806,6 @@ TEST(Checksum, crc32cEqAcrossDispatchThreshold) {
 #endif
         }
       }
-    }
-  }
-}
-
-// Which fold a CRC-32 call gets. All three return the same checksum, so no
-// output comparison can catch a call going to the wrong one.
-TEST(Checksum, crc32FoldChoice) {
-  using folly::detail::Crc32Fold;
-  const auto pick = folly::detail::crc32_fold_for;
-  constexpr size_t kAmd = folly::detail::kCrc32Vpclmul512MinVectorsAmd;
-  constexpr size_t kIntel = folly::detail::kCrc32Vpclmul512MinVectorsIntel;
-  static_assert(kAmd < kIntel, "Intel waits longer for the fold, not less");
-
-  // Below the lower floor a part with both folds takes the 256-bit one,
-  // never the 128-bit one, on either vendor. The floor chooses between the
-  // two widest folds the part has; it must not drop a call two widths.
-  for (size_t vecs : {size_t(0), size_t(1), size_t(8), kAmd - 1}) {
-    EXPECT_EQ(Crc32Fold::kVpclmul256, pick(vecs, true, true, false)) << vecs;
-    EXPECT_EQ(Crc32Fold::kVpclmul256, pick(vecs, true, true, true)) << vecs;
-  }
-
-  // 32 vectors is 512 bytes, a common request size, and one where the two
-  // AMD parts measured disagree about which fold is faster. It is under
-  // both floors, and this pins that rather than leaving it to the constants.
-  EXPECT_EQ(Crc32Fold::kVpclmul256, pick(32, true, true, false));
-  EXPECT_EQ(Crc32Fold::kVpclmul256, pick(32, true, true, true));
-
-  // AMD takes the 512-bit fold from its own floor up. Intel gains nothing
-  // there, so it keeps the 256-bit fold until its floor.
-  EXPECT_EQ(Crc32Fold::kVpclmul512, pick(kAmd, true, true, false));
-  EXPECT_EQ(Crc32Fold::kVpclmul256, pick(kAmd, true, true, true));
-  EXPECT_EQ(Crc32Fold::kVpclmul256, pick(kIntel - 1, true, true, true));
-  EXPECT_EQ(Crc32Fold::kVpclmul512, pick(kIntel, true, true, true));
-
-  // Above the higher floor both vendors take it, at every size.
-  EXPECT_EQ(Crc32Fold::kVpclmul512, pick(size_t(1) << 20, true, true, true));
-  EXPECT_EQ(Crc32Fold::kVpclmul512, pick(size_t(1) << 20, true, true, false));
-
-  // Without the 512-bit fold, the 256-bit one runs at every size.
-  EXPECT_EQ(Crc32Fold::kVpclmul256, pick(kIntel, false, true, true));
-  EXPECT_EQ(Crc32Fold::kVpclmul256, pick(size_t(1) << 20, false, true, false));
-
-  // A part with neither folds 128 bits at a time, at every size.
-  EXPECT_EQ(Crc32Fold::kScalar, pick(0, false, false, false));
-  EXPECT_EQ(Crc32Fold::kScalar, pick(size_t(1) << 20, false, false, true));
-
-  // AVX-512 without the 256-bit fold is not a part that ships, but the
-  // choice still has to be defined: a short call falls to scalar rather
-  // than to a fold the part cannot run.
-  EXPECT_EQ(Crc32Fold::kScalar, pick(0, true, false, false));
-  EXPECT_EQ(Crc32Fold::kVpclmul512, pick(kAmd, true, false, false));
-}
-
-// Both size tests in front of the CPU queries, the one in crc32_fold_for and
-// the one crc32_hw makes on its arguments, only skip work. The fold is the
-// one the rule without them gives, for every size and every part.
-TEST(Checksum, crc32FoldChoiceMatchesRuleWithoutSizeTests) {
-  using folly::detail::Crc32Fold;
-  constexpr size_t kAmd = folly::detail::kCrc32Vpclmul512MinVectorsAmd;
-  constexpr size_t kIntel = folly::detail::kCrc32Vpclmul512MinVectorsIntel;
-  constexpr size_t kLeast = folly::detail::kCrc32Vpclmul512MinVectors;
-  const auto rule = [](size_t vecs, bool u512, bool u256, bool intel) {
-    if (u512 && vecs >= (intel ? kIntel : kAmd)) {
-      return Crc32Fold::kVpclmul512;
-    }
-    return u256 ? Crc32Fold::kVpclmul256 : Crc32Fold::kScalar;
-  };
-  for (size_t vecs = 0; vecs <= 2 * kIntel; ++vecs) {
-    for (int bits = 0; bits < 8; ++bits) {
-      const bool u512 = bits & 1;
-      const bool u256 = bits & 2;
-      const bool intel = bits & 4;
-      SCOPED_TRACE(testing::Message() << "vecs=" << vecs << " bits=" << bits);
-      EXPECT_EQ(
-          rule(vecs, u512, u256, intel),
-          folly::detail::crc32_fold_for(vecs, u512, u256, intel));
-      // The arguments as crc32_hw passes them.
-      const bool sizeOpen = vecs >= kLeast;
-      EXPECT_EQ(
-          rule(vecs, u512, u256, intel),
-          folly::detail::crc32_fold_for(
-              vecs,
-              sizeOpen && u512,
-              u256,
-              sizeOpen && vecs < kIntel && intel));
     }
   }
 }

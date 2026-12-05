@@ -799,7 +799,7 @@ uint32_t crc32_hw_aligned_vpclmul512(
   // Required, not tuning: the loop below loads eight vectors before it
   // checks anything. crc32_hw() also keeps short calls away from here, so
   // this covers callers that come in directly.
-  if (vec_count < kCrc32Vpclmul512MinVectorsAmd) {
+  if (vec_count < kCrc32Vpclmul512MinVectors) {
     return crc32_vpclmul_usable()
         ? crc32_hw_aligned_vpclmul(remainder, p, vec_count)
         : crc32_hw_aligned(remainder, p, vec_count);

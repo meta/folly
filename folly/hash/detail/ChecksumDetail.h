@@ -25,6 +25,8 @@
 #include <stdint.h>
 
 #include <cstddef>
+#include <initializer_list>
+#include <type_traits>
 
 namespace folly {
 namespace detail {
@@ -99,117 +101,378 @@ uint32_t crc32c_sw(
 uint32_t crc32_hw(
     const uint8_t* data, size_t nbytes, uint32_t startingChecksum = ~0U);
 
-/**
- * Whether a call of this size takes a generated kernel instead of scalar
- * crc32c_hw. The generated kernels are tuned for Intel and lose to crc32c_hw
- * on AMD, so only Intel takes them, and only above 4096 bytes.
- *
- * Split out from crc32c() and kept free of any CPU query so the choice can be
- * tested on any host, which a runtime dispatch cannot be: every kernel returns
- * the same checksum, so comparing output says nothing about which one ran.
- */
-inline constexpr size_t kCrc32cGeneratedMinBytes = 4096;
-
-constexpr bool crc32c_generated_for(size_t nbytes, bool vendorIntel) {
-  return vendorIntel && nbytes > kCrc32cGeneratedMinBytes;
-}
-
-/**
- * Smallest call that takes one of the wider folds. The two numbers differ
- * because the kernel being replaced differs. On AMD a call this size runs
- * scalar crc32c_hw, which the wider fold beats from 4096 up. On Intel it runs
- * avx512_crc32c_v8s3x4, which is still ahead on a buffer that has fallen out
- * of cache until about 6144.
- */
-inline constexpr size_t kCrc32cWideMinBytesAmd = 4096;
-inline constexpr size_t kCrc32cWideMinBytesIntel = 6144;
-
-enum class Crc32cWideFold {
-  kNone,
-  kWide512,
-  kWide256Avx512,
-  kWide256Avx2,
+enum class CrcCpuProfile {
+  kGeneric,
+  kSapphireRapids,
+  kBergamo,
+  kTurin,
+  kCooperLake,
+  kMilan,
 };
 
-/**
- * Which wider fold a call should use. Split out from crc32c() and kept free
- * of any CPU query so the choice can be tested on any host, which a runtime
- * dispatch cannot be: every fold returns the same checksum, so comparing
- * output says nothing about which one ran.
- */
-constexpr Crc32cWideFold crc32c_wide_fold_for(
-    size_t nbytes,
-    bool wide512Usable,
-    bool wide256Avx512Usable,
-    bool avx2Usable,
-    bool vendorIntel) {
-  const size_t least =
-      vendorIntel ? kCrc32cWideMinBytesIntel : kCrc32cWideMinBytesAmd;
-  if (nbytes < least) {
-    return Crc32cWideFold::kNone;
+inline constexpr CrcCpuProfile kCrcCpuProfiles[] = {
+    CrcCpuProfile::kGeneric,
+    CrcCpuProfile::kSapphireRapids,
+    CrcCpuProfile::kBergamo,
+    CrcCpuProfile::kTurin,
+    CrcCpuProfile::kCooperLake,
+    CrcCpuProfile::kMilan,
+};
+
+constexpr CrcCpuProfile crc_cpu_profile_for(
+    bool vendorIntel, bool vendorAmd, uint32_t signature) {
+  const uint32_t baseFamily = (signature >> 8) & 15;
+  const uint32_t family =
+      baseFamily == 15 ? baseFamily + ((signature >> 20) & 255) : baseFamily;
+  const uint32_t model = ((signature >> 4) & 15) |
+      ((baseFamily == 6 || baseFamily == 15) ? ((signature >> 12) & 240) : 0);
+  const uint32_t stepping = signature & 15;
+  if (vendorIntel && family == 6 && model == 143) {
+    return CrcCpuProfile::kSapphireRapids;
   }
-  // A part whose own AVX-512 fold is refused takes the AVX2 fold, not the
-  // other AVX-512 one.
-  if (vendorIntel ? wide256Avx512Usable : wide512Usable) {
-    return vendorIntel
-        ? Crc32cWideFold::kWide256Avx512
-        : Crc32cWideFold::kWide512;
+  // Skylake-SP and Cascade Lake share this model with lower steppings. Only
+  // Cooper Lake was measured.
+  if (vendorIntel && family == 6 && model == 85 && stepping >= 10) {
+    return CrcCpuProfile::kCooperLake;
   }
-  return avx2Usable ? Crc32cWideFold::kWide256Avx2 : Crc32cWideFold::kNone;
+  if (vendorAmd && family == 25 && model == 160) {
+    return CrcCpuProfile::kBergamo;
+  }
+  if (vendorAmd && family == 25 && model == 1) {
+    return CrcCpuProfile::kMilan;
+  }
+  if (vendorAmd && family == 26 && model == 17) {
+    return CrcCpuProfile::kTurin;
+  }
+  return CrcCpuProfile::kGeneric;
 }
 
-/**
- * Shortest call the 512-bit fold takes, in 16-byte vectors. The loop needs
- * eight. Both floors are higher, and set where the fold is measured to win
- * rather than where it merely runs.
- *
- * On AMD that is 64 vectors: below 32 the two parts measured disagree about
- * the sign and one loses about 4%. Intel gains nothing until 256 vectors,
- * so it waits.
- */
-inline constexpr size_t kCrc32Vpclmul512MinVectorsAmd = 64;
-inline constexpr size_t kCrc32Vpclmul512MinVectorsIntel = 256;
-inline constexpr size_t kCrc32Vpclmul512MinVectors =
-    kCrc32Vpclmul512MinVectorsAmd < kCrc32Vpclmul512MinVectorsIntel
-    ? kCrc32Vpclmul512MinVectorsAmd
-    : kCrc32Vpclmul512MinVectorsIntel;
+/** CPU-family policy, cached independently of kernel eligibility. */
+CrcCpuProfile crc_cpu_profile();
 
-enum class Crc32Fold {
-  kScalar,
+/**
+ * Fixed size bands per CPU. Each CPU has one table per polynomial, and every
+ * table covers every size: the first band starts at 0 and each band runs up to
+ * the next band's start. A band lists its kernels in order of preference, and
+ * a call takes the first one this process can run.
+ *
+ * Unlisted rungs are value 0, which is Crc32cKernel::kHw (crc32c_hw, or
+ * crc32c_sw without SSE 4.2) or Crc32Fold::kScalar. Both selectors always
+ * resolve, so every size has a kernel on every CPU.
+ *
+ * Kept free of any CPU query so every table can be tested on any host: every
+ * kernel returns the same checksum, so comparing output says nothing about
+ * which one ran.
+ */
+inline constexpr size_t kCrcBandRungs = 5;
+inline constexpr size_t kCrcMaxBands = 8;
+
+template <typename Kernel>
+struct CrcBand {
+  size_t minBytes;
+  Kernel ladder[kCrcBandRungs];
+};
+
+template <typename Kernel>
+struct CrcBandTable {
+  const CrcBand<Kernel>* bands;
+  size_t count;
+};
+
+enum class Crc32cKernel : uint8_t {
+  kHw = 0, // crc32c_hw, or crc32c_sw without SSE 4.2. Must stay 0.
+  kGeneratedSse,
+  kGeneratedAvx512,
+  kWide256Avx2,
+  kWide256Avx512,
+  kWide512,
+};
+
+enum class Crc32Fold : uint8_t {
+  kScalar = 0, // crc32_hw_aligned. Must stay 0.
   kVpclmul256,
   kVpclmul512,
 };
 
-/**
- * Which fold a call of this many 16-byte vectors gets. Split out from
- * crc32_hw() and kept free of any CPU query so the choice can be tested on
- * any host, which a runtime dispatch cannot be: every fold returns the same
- * checksum, so comparing output says nothing about which one ran.
- *
- * A call below the floor still takes the widest fold the part can run. The
- * floor chooses between the two widest folds, and never drops a call two
- * widths at once.
- */
-constexpr Crc32Fold crc32_fold_for(
-    size_t vec_count,
-    bool vpclmul512Usable,
-    bool vpclmulUsable,
-    bool vendorIntel) {
-  const Crc32Fold narrower =
-      vpclmulUsable ? Crc32Fold::kVpclmul256 : Crc32Fold::kScalar;
-  if (vec_count < kCrc32Vpclmul512MinVectors) {
-    return narrower;
+/** Which CRC-32C kernels this process can run; each answer includes BOLT. */
+struct Crc32cKernelUsable {
+  bool generatedSse = false;
+  bool generatedAvx512 = false;
+  bool wide256Avx2 = false;
+  bool wide256Avx512 = false;
+  bool wide512 = false;
+
+  constexpr bool operator()(Crc32cKernel kernel) const {
+    switch (kernel) {
+      case Crc32cKernel::kHw:
+        return true;
+      case Crc32cKernel::kGeneratedSse:
+        return generatedSse;
+      case Crc32cKernel::kGeneratedAvx512:
+        return generatedAvx512;
+      case Crc32cKernel::kWide256Avx2:
+        return wide256Avx2;
+      case Crc32cKernel::kWide256Avx512:
+        return wide256Avx512;
+      case Crc32cKernel::kWide512:
+        return wide512;
+    }
+    return false;
   }
-  const size_t least = vendorIntel
-      ? kCrc32Vpclmul512MinVectorsIntel
-      : kCrc32Vpclmul512MinVectorsAmd;
-  return vpclmul512Usable && vec_count >= least
-      ? Crc32Fold::kVpclmul512
-      : narrower;
+};
+
+/** Which CRC-32 folds this process can run; each answer includes BOLT. */
+struct Crc32FoldUsable {
+  bool vpclmul256 = false;
+  bool vpclmul512 = false;
+
+  constexpr bool operator()(Crc32Fold fold) const {
+    switch (fold) {
+      case Crc32Fold::kScalar:
+        return true;
+      case Crc32Fold::kVpclmul256:
+        return vpclmul256;
+      case Crc32Fold::kVpclmul512:
+        return vpclmul512;
+    }
+    return false;
+  }
+};
+
+/**
+ * Fewest 16-byte vectors any table may offer the 512-bit CRC-32 fold. Its loop
+ * needs only eight. 64 is the measured floor: below it, the fold does not win
+ * on every CPU measured. crc_bands_valid() checks every table against it.
+ */
+inline constexpr size_t kCrc32Vpclmul512MinVectors = 64;
+
+namespace crc_bands {
+using C = Crc32cKernel;
+using F = Crc32Fold;
+
+// CRC-32C, by input bytes. An edge is either where a kernel's own code changes
+// loops, or the first measured size from which the next kernel takes at least
+// 3% fewer cycles on cold input at every larger measured size on that CPU. An
+// edge the generic tables already had stays unless that rule moves it.
+// Below 208 bytes sse_crc32c_v8s3x3 runs one 8-byte crc32 chain; from 208
+// bytes it starts a three-way loop and loses to crc32c_hw. The generic tables
+// keep the choices made before CPU tables existed.
+inline constexpr CrcBand<C> kCrc32cGenericIntel[] = {
+    {0, {}},
+    {4097, {C::kGeneratedAvx512, C::kGeneratedSse}},
+    {6144,
+     {C::kWide256Avx512,
+      C::kWide256Avx2,
+      C::kGeneratedAvx512,
+      C::kGeneratedSse}},
+};
+inline constexpr CrcBand<C> kCrc32cGenericOther[] = {
+    {0, {}},
+    {4096, {C::kWide512, C::kWide256Avx2}},
+};
+inline constexpr CrcBand<C> kCrc32cCooperLake[] = {
+    {0, {}},
+    {128, {C::kGeneratedSse}},
+    {208, {}},
+    {3584, {C::kGeneratedAvx512, C::kGeneratedSse}},
+};
+inline constexpr CrcBand<C> kCrc32cSapphireRapids[] = {
+    {0, {}},
+    {128, {C::kGeneratedSse}},
+    {208, {}},
+    {1536, {C::kGeneratedAvx512, C::kWide256Avx2, C::kGeneratedSse}},
+    {6144,
+     {C::kWide256Avx512,
+      C::kWide256Avx2,
+      C::kGeneratedAvx512,
+      C::kGeneratedSse}},
+};
+inline constexpr CrcBand<C> kCrc32cTurin[] = {
+    {0, {}},
+    {64, {C::kGeneratedSse}},
+    {208, {}},
+    {1024, {C::kWide512, C::kWide256Avx2}},
+};
+inline constexpr CrcBand<C> kCrc32cBergamo[] = {
+    {0, {}},
+    {448, {C::kWide512, C::kWide256Avx2}},
+};
+inline constexpr CrcBand<C> kCrc32cMilan[] = {
+    {0, {}},
+    {512, {C::kWide256Avx2}},
+};
+
+// CRC-32, by bytes of the 16-byte aligned body. The 256-bit fold handles
+// bodies shorter than its loop itself.
+inline constexpr CrcBand<F> kCrc32GenericIntel[] = {
+    {0, {F::kVpclmul256}},
+    {4096, {F::kVpclmul512, F::kVpclmul256}},
+};
+inline constexpr CrcBand<F> kCrc32GenericOther[] = {
+    {0, {F::kVpclmul256}},
+    {1024, {F::kVpclmul512, F::kVpclmul256}},
+};
+// Cooper Lake has no VPCLMULQDQ.
+inline constexpr CrcBand<F> kCrc32CooperLake[] = {
+    {0, {}},
+};
+inline constexpr CrcBand<F> kCrc32SapphireRapids[] = {
+    {0, {F::kVpclmul256}},
+    {1024, {F::kVpclmul512, F::kVpclmul256}},
+};
+// Milan has no AVX-512.
+inline constexpr CrcBand<F> kCrc32Milan[] = {
+    {0, {F::kVpclmul256}},
+};
+} // namespace crc_bands
+
+template <typename Kernel, size_t N>
+constexpr CrcBandTable<Kernel> crc_band_table(const CrcBand<Kernel> (&b)[N]) {
+  return {b, N};
 }
+
+constexpr CrcBandTable<Crc32cKernel> crc32c_bands_for(
+    CrcCpuProfile profile, bool vendorIntel) {
+  switch (profile) {
+    case CrcCpuProfile::kCooperLake:
+      return crc_band_table(crc_bands::kCrc32cCooperLake);
+    case CrcCpuProfile::kSapphireRapids:
+      return crc_band_table(crc_bands::kCrc32cSapphireRapids);
+    case CrcCpuProfile::kTurin:
+      return crc_band_table(crc_bands::kCrc32cTurin);
+    case CrcCpuProfile::kBergamo:
+      return crc_band_table(crc_bands::kCrc32cBergamo);
+    case CrcCpuProfile::kMilan:
+      return crc_band_table(crc_bands::kCrc32cMilan);
+    case CrcCpuProfile::kGeneric:
+      break;
+  }
+  return vendorIntel
+      ? crc_band_table(crc_bands::kCrc32cGenericIntel)
+      : crc_band_table(crc_bands::kCrc32cGenericOther);
+}
+
+constexpr CrcBandTable<Crc32Fold> crc32_bands_for(
+    CrcCpuProfile profile, bool vendorIntel) {
+  switch (profile) {
+    case CrcCpuProfile::kCooperLake:
+      return crc_band_table(crc_bands::kCrc32CooperLake);
+    case CrcCpuProfile::kSapphireRapids:
+      return crc_band_table(crc_bands::kCrc32SapphireRapids);
+    case CrcCpuProfile::kTurin:
+    case CrcCpuProfile::kBergamo:
+      return crc_band_table(crc_bands::kCrc32GenericOther);
+    case CrcCpuProfile::kMilan:
+      return crc_band_table(crc_bands::kCrc32Milan);
+    case CrcCpuProfile::kGeneric:
+      break;
+  }
+  return vendorIntel
+      ? crc_band_table(crc_bands::kCrc32GenericIntel)
+      : crc_band_table(crc_bands::kCrc32GenericOther);
+}
+
+/** The band a size falls in. */
+template <typename Kernel>
+constexpr size_t crc_band_index(CrcBandTable<Kernel> table, size_t nbytes) {
+  size_t i = 0;
+  while (i + 1 < table.count && table.bands[i + 1].minBytes <= nbytes) {
+    ++i;
+  }
+  return i;
+}
+
+/** First kernel of the band's ladder that this process can run. */
+template <typename Kernel, typename Usable>
+constexpr Kernel crc_ladder_pick(
+    const CrcBand<Kernel>& band, const Usable& usable) {
+  for (Kernel kernel : band.ladder) {
+    if (usable(kernel)) {
+      return kernel;
+    }
+  }
+  return Kernel{};
+}
+
+/** First kernel of the size's band that this process can run. */
+template <typename Kernel, typename Usable>
+constexpr Kernel crc_kernel_for(
+    CrcBandTable<Kernel> table, size_t nbytes, const Usable& usable) {
+  return crc_ladder_pick(table.bands[crc_band_index(table, nbytes)], usable);
+}
+
+constexpr Crc32cKernel crc32c_kernel_for(
+    CrcCpuProfile profile,
+    bool vendorIntel,
+    size_t nbytes,
+    Crc32cKernelUsable usable) {
+  return crc_kernel_for(crc32c_bands_for(profile, vendorIntel), nbytes, usable);
+}
+
+constexpr Crc32Fold crc32_fold_for(
+    CrcCpuProfile profile,
+    bool vendorIntel,
+    size_t alignedBytes,
+    Crc32FoldUsable usable) {
+  return crc_kernel_for(
+      crc32_bands_for(profile, vendorIntel), alignedBytes, usable);
+}
+
+/**
+ * A table covers every size, at most kCrcMaxBands bands, each band ending on
+ * the kernel that can always run, and no 512-bit CRC-32 fold below its floor.
+ */
+template <typename Kernel>
+constexpr bool crc_bands_valid(CrcBandTable<Kernel> table) {
+  if (table.count == 0 || table.count > kCrcMaxBands ||
+      table.bands[0].minBytes != 0) {
+    return false;
+  }
+  for (size_t i = 0; i < table.count; ++i) {
+    const auto& band = table.bands[i];
+    if (i > 0 && band.minBytes <= table.bands[i - 1].minBytes) {
+      return false;
+    }
+    if (band.ladder[kCrcBandRungs - 1] != Kernel{}) {
+      return false;
+    }
+    if constexpr (std::is_same_v<Kernel, Crc32Fold>) {
+      for (Kernel kernel : band.ladder) {
+        if (kernel == Crc32Fold::kVpclmul512 &&
+            band.minBytes < 16 * kCrc32Vpclmul512MinVectors) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+constexpr bool crc_all_bands_valid() {
+  for (auto profile : kCrcCpuProfiles) {
+    for (bool intel : {false, true}) {
+      if (!crc_bands_valid(crc32c_bands_for(profile, intel)) ||
+          !crc_bands_valid(crc32_bands_for(profile, intel))) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+static_assert(
+    crc_all_bands_valid(),
+    "a CRC band table is invalid (gap, order, fallback or 512-bit floor)");
 
 /** CpuId().vendor_intel(), read once. */
 bool vendor_intel();
+
+/**
+ * crc32c_kernel_for() and crc32_fold_for() with this process's CPU profile,
+ * vendor and kernel eligibility, resolved once per band. crc32c() and
+ * crc32_hw() take their answers.
+ */
+Crc32cKernel crc32c_kernel_cached_for(size_t nbytes);
+Crc32Fold crc32_fold_cached_for(size_t alignedBytes);
 
 #if FOLLY_X64 && FOLLY_SSE_PREREQ(4, 2)
 uint32_t crc32_hw_aligned(
