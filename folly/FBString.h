@@ -1854,11 +1854,7 @@ class basic_fbstring {
 
   int compare(
       size_type pos1, size_type n1, const value_type* s, size_type n2) const {
-    enforce<std::out_of_range>(pos1 <= size(), "");
-    procrustes(n1, size() - pos1);
-    // The line below fixed by Jean-Francois Bastien, 04-23-2007. Thanks!
-    const int r = traits_type::compare(pos1 + data(), s, std::min(n1, n2));
-    return r != 0 ? r : n1 > n2 ? 1 : n1 < n2 ? -1 : 0;
+    return string_view_type(data(), size()).compare(pos1, n1, s, n2);
   }
 
   int compare(
@@ -1874,11 +1870,8 @@ class basic_fbstring {
 
   // Code from Jean-Francois Bastien (03/26/2007)
   int compare(const value_type* s) const {
-    // Could forward to compare(0, size(), s, traitsLength(s))
-    // but that does two extra checks
-    const size_type n1(size()), n2(traitsLength(s));
-    const int r = traits_type::compare(data(), s, std::min(n1, n2));
-    return r != 0 ? r : n1 > n2 ? 1 : n1 < n2 ? -1 : 0;
+    return string_view_type(data(), size())
+        .compare(string_view_type(s, traitsLength(s)));
   }
 
   friend auto operator<=>(
@@ -2327,93 +2320,35 @@ template <typename E, class T, class A, class S>
 inline typename basic_fbstring<E, T, A, S>::size_type
 basic_fbstring<E, T, A, S>::rfind(
     const value_type* s, size_type pos, size_type n) const {
-  if (n > length()) {
-    return npos;
-  }
-  pos = std::min(pos, length() - n);
-  if (n == 0) {
-    return pos;
-  }
-
-  const_iterator i(begin() + pos);
-  for (;; --i) {
-    if (traits_type::eq(*i, *s) && traits_type::compare(&*i, s, n) == 0) {
-      return i - begin();
-    }
-    if (i == begin()) {
-      break;
-    }
-  }
-  return npos;
+  return string_view_type(data(), size()).rfind(s, pos, n);
 }
 
 template <typename E, class T, class A, class S>
 inline typename basic_fbstring<E, T, A, S>::size_type
 basic_fbstring<E, T, A, S>::find_first_of(
     const value_type* s, size_type pos, size_type n) const {
-  if (pos > length() || n == 0) {
-    return npos;
-  }
-  const_iterator i(begin() + pos), finish(end());
-  for (; i != finish; ++i) {
-    if (traits_type::find(s, n, *i) != nullptr) {
-      return i - begin();
-    }
-  }
-  return npos;
+  return string_view_type(data(), size()).find_first_of(s, pos, n);
 }
 
 template <typename E, class T, class A, class S>
 inline typename basic_fbstring<E, T, A, S>::size_type
 basic_fbstring<E, T, A, S>::find_last_of(
     const value_type* s, size_type pos, size_type n) const {
-  if (!empty() && n > 0) {
-    pos = std::min(pos, length() - 1);
-    const_iterator i(begin() + pos);
-    for (;; --i) {
-      if (traits_type::find(s, n, *i) != nullptr) {
-        return i - begin();
-      }
-      if (i == begin()) {
-        break;
-      }
-    }
-  }
-  return npos;
+  return string_view_type(data(), size()).find_last_of(s, pos, n);
 }
 
 template <typename E, class T, class A, class S>
 inline typename basic_fbstring<E, T, A, S>::size_type
 basic_fbstring<E, T, A, S>::find_first_not_of(
     const value_type* s, size_type pos, size_type n) const {
-  if (pos < length()) {
-    const_iterator i(begin() + pos), finish(end());
-    for (; i != finish; ++i) {
-      if (traits_type::find(s, n, *i) == nullptr) {
-        return i - begin();
-      }
-    }
-  }
-  return npos;
+  return string_view_type(data(), size()).find_first_not_of(s, pos, n);
 }
 
 template <typename E, class T, class A, class S>
 inline typename basic_fbstring<E, T, A, S>::size_type
 basic_fbstring<E, T, A, S>::find_last_not_of(
     const value_type* s, size_type pos, size_type n) const {
-  if (!this->empty()) {
-    pos = std::min(pos, size() - 1);
-    const_iterator i(begin() + pos);
-    for (;; --i) {
-      if (traits_type::find(s, n, *i) == nullptr) {
-        return i - begin();
-      }
-      if (i == begin()) {
-        break;
-      }
-    }
-  }
-  return npos;
+  return string_view_type(data(), size()).find_last_not_of(s, pos, n);
 }
 
 // non-member functions
