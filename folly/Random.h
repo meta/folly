@@ -99,11 +99,10 @@ class ThreadLocalPRNG {
 class Random {
  private:
   template <class T>
+    requires is_non_bool_integral_v<T>
   class SecureRNG {
    public:
-    using result_type = typename std::enable_if<
-        std::is_integral<T>::value && !std::is_same<T, bool>::value,
-        T>::type;
+    using result_type = T;
 
     result_type operator()() { return Random::secureRandom<result_type>(); }
 
