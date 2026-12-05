@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
 #include <folly/CPortability.h>
 #include <folly/Likely.h>
@@ -90,7 +91,7 @@ class Latch {
 
   /// Constructs a latch and initializes its internal counter.
   constexpr explicit Latch(ptrdiff_t expected) : count_(expected) {
-    terminate_if(expected < 0 || expected > max());
+    terminate_if(expected < 0 || std::cmp_greater(expected, max()));
     if (expected == 0) {
       semaphore_.post();
     }
@@ -99,7 +100,7 @@ class Latch {
   /// Atomically decrements the internal counter by `n` without blocking the
   /// caller.
   FOLLY_ALWAYS_INLINE void count_down(ptrdiff_t n = 1) noexcept {
-    terminate_if(n < 0 || n > max());
+    terminate_if(n < 0 || std::cmp_greater(n, max()));
     if (n) [[likely]] {
       const auto count = count_.fetch_sub(n, std::memory_order_acq_rel);
       terminate_if(count < n);

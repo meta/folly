@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <cstdint>
 #include <numeric>
 #include <thread>
 
@@ -199,9 +200,11 @@ TEST(LatchTest, OutOfScopeStillArmed) {
 TEST(LatchTest, InvalidInit) {
   // latch initialized with a negative value
   EXPECT_DEATH(folly::Latch latch(-1), ".*");
+#if PTRDIFF_MAX > INT32_MAX
   // latch initialized with a value bigger than max
   const int64_t init = folly::Latch::max() + 1;
   EXPECT_DEATH(folly::Latch latch(init), ".*");
+#endif
 }
 
 TEST(LatchTest, InvalidCountDown) {
