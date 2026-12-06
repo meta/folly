@@ -26,9 +26,19 @@ more overall. Count loaded context and execution work as cost.
 ## Specify the behavior
 
 State when the rule applies and what the worker must do, avoid, or produce. Use
-a trigger the worker can recognize from its task or context. Keep a scope
-boundary only when removing it would change when or how the rule applies. Put
-the instruction before rationale or qualifications. A topic label is not enough.
+a trigger the worker can recognize from its task or context. For a rule tied to
+one scenario, try the advice on a simpler or different task. If the same advice
+serves both, write the rule around the shared need. Keep details that change
+what the worker should do. Put the instruction before rationale or
+qualifications. A topic label is not enough.
+
+When designing a rule for a deliverable, require the worker to provide what the
+recipient needs to understand the problem or use the result correctly. That
+requirement applies across ways the need can arise. Mention a particular
+mechanism only as an example when it does not change what the recipient needs.
+Leave investigation and worked examples optional when a direct instruction
+reliably produces the required result without increasing total cost. For
+straightforward tasks the worker can give the result directly.
 
 For a judgment, make clear where to start, what to inspect or compare, and how
 to decide. Keep enough detail to apply the rule. Omit basics the worker can
