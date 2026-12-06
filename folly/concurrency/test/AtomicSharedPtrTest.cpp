@@ -576,6 +576,26 @@ TEST(AtomicSharedPtr, OwningNullCompareExchange) {
   EXPECT_EQ(owner.use_count(), 1);
 }
 
+TEST(AtomicSharedPtr, OwningNullStoreLoadKeepsOwnerAlive) {
+  auto owner = std::make_shared<int>(7);
+  const std::weak_ptr<int> lifetime(owner);
+
+  atomic_shared_ptr<int> ptr;
+  ptr.store(std::shared_ptr<int>(owner, nullptr));
+  owner.reset();
+  ASSERT_FALSE(lifetime.expired());
+
+  auto loaded = ptr.load();
+  EXPECT_EQ(loaded.get(), nullptr);
+  EXPECT_FALSE(loaded.owner_before(lifetime));
+  EXPECT_FALSE(lifetime.owner_before(loaded));
+
+  ptr.store({});
+  EXPECT_FALSE(lifetime.expired());
+  loaded.reset();
+  EXPECT_TRUE(lifetime.expired());
+}
+
 TEST(AtomicSharedPtr, OwnerlessCompareExchangeAndExchange) {
   int value = 7;
   auto ownerless = std::shared_ptr<int>(std::shared_ptr<int>{}, &value);
