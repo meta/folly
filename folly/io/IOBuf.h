@@ -23,6 +23,7 @@
 #include <atomic>
 #include <cassert>
 #include <cinttypes>
+#include <compare>
 #include <cstddef>
 #include <cstring>
 #include <iterator>
@@ -38,6 +39,7 @@
 #include <folly/Function.h>
 #include <folly/Portability.h>
 #include <folly/Range.h>
+#include <folly/Utility.h>
 #include <folly/detail/Iterators.h>
 #include <folly/lang/CheckedMath.h>
 #include <folly/lang/Ordering.h>
@@ -2333,6 +2335,24 @@ struct IOBufCompare {
 
  private:
   ordering impl(IOBuf const& a, IOBuf const& b) const noexcept;
+};
+
+// Ordering for IOBuf objects, returning the standard ordering type.
+// Compares data in the entire chain.
+struct IOBufCompareStrong {
+  std::strong_ordering operator()(const IOBuf& a, const IOBuf& b) const {
+    return to_ordering<std::strong_ordering>(
+        to_underlying(IOBufCompare{}(a, b)));
+  }
+  std::strong_ordering operator()(
+      const std::unique_ptr<IOBuf>& a, const std::unique_ptr<IOBuf>& b) const {
+    return operator()(a.get(), b.get());
+  }
+  std::strong_ordering operator()(const IOBuf* a, const IOBuf* b) const {
+    return a && b
+        ? operator()(*a, *b)
+        : to_ordering<std::strong_ordering>(int(!!a) - int(!!b));
+  }
 };
 
 /**

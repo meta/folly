@@ -16,6 +16,7 @@
 
 #include <folly/io/IOBuf.h>
 
+#include <compare>
 #include <cstddef>
 #include <limits>
 #include <random>
@@ -1313,6 +1314,30 @@ TEST(IOBuf, IOBufCompare) {
   EXPECT_EQ(ordering::gt, op(hellow, hello1));
   EXPECT_EQ(ordering::lt, op(hellow, hellox));
   EXPECT_EQ(ordering::gt, op(hellox, hellow));
+}
+
+TEST(IOBuf, IOBufCompareStrongOrder) {
+  folly::IOBufCompareStrong op;
+  auto n = std::unique_ptr<IOBuf>{};
+  auto e = IOBuf::create(0);
+  auto hello1 = seq({"hello"});
+  auto hello2 = seq({"hel", "lo"});
+  auto hello3 = seq({"he", "ll", "o"});
+  auto hellow = seq({"hellow"});
+  auto hellox = seq({"hellox"});
+
+  EXPECT_EQ(std::strong_ordering::equal, op(n, n));
+  EXPECT_EQ(std::strong_ordering::less, op(n, e));
+  EXPECT_EQ(std::strong_ordering::greater, op(e, n));
+  EXPECT_EQ(std::strong_ordering::less, op(e, hello1));
+  EXPECT_EQ(std::strong_ordering::greater, op(hello1, e));
+  EXPECT_EQ(std::strong_ordering::equal, op(hello1, hello1));
+  EXPECT_EQ(std::strong_ordering::equal, op(hello1, hello2));
+  EXPECT_EQ(std::strong_ordering::equal, op(hello1, hello3));
+  EXPECT_EQ(std::strong_ordering::less, op(hello1, hellow));
+  EXPECT_EQ(std::strong_ordering::greater, op(hellow, hello1));
+  EXPECT_EQ(std::strong_ordering::less, op(hellow, hellox));
+  EXPECT_EQ(std::strong_ordering::greater, op(hellox, hellow));
 }
 
 // reserveSlow() had a bug when reallocating the buffer in place. It would
