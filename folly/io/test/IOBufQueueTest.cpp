@@ -841,6 +841,24 @@ TEST_P(IOBufQueueAppendTest, ReuseTail) {
   }
 }
 
+TEST(IOBufQueue, AppendQueueWithTailReuse) {
+  IOBufQueue queue(clOptions);
+  queue.preallocate(1024, 1024);
+  queue.append("hello ");
+  const auto oldTail = queue.writableTail();
+
+  IOBufQueue other(clOptions);
+  auto unpackable = IOBuf::create(IOBufQueue::kMaxPackCopy + 1);
+  unpackable->append(IOBufQueue::kMaxPackCopy + 1);
+  other.append(std::move(unpackable));
+
+  queue.append(other, /* pack */ false, /* allowTailReuse */ true);
+
+  EXPECT_TRUE(other.empty());
+  EXPECT_EQ(queue.chainLength(), 6 + IOBufQueue::kMaxPackCopy + 1);
+  EXPECT_EQ(queue.writableTail(), oldTail);
+}
+
 TEST(IOBufQueue, PackWithSharedTail) {
   auto buf = stringToIOBuf("Hello ", 6, 10);
   IOBufQueue queue;

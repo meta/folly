@@ -231,8 +231,8 @@ void IOBufQueue::append(IOBufQueue& other, bool pack, bool allowTailReuse) {
     return;
   }
   // We're going to chain other, thus we need to grab both guards.
-  auto otherGuard = other.updateGuard(allowTailReuse);
-  auto guard = updateGuard();
+  auto otherGuard = other.updateGuard();
+  auto guard = updateGuard(allowTailReuse);
   if (options_.cacheChainLength) {
     if (other.options_.cacheChainLength) {
       chainLength_ += other.chainLength_;
