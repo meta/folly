@@ -315,6 +315,25 @@ static std::unordered_map<std::string, std::string> fakeSysfsTree = {
      "9-16,24-31"},
     {"/sys/devices/system/cpu/cpu31/cache/index3/type", "Unified"}};
 
+TEST(CacheLocality, SysfsWithOfflineCpu) {
+  folly::test::TemporaryDirectory tmpdir;
+  auto cpuRoot = tmpdir.path() / "sys/devices/system/cpu";
+  for (int cpu = 0; cpu < 4; ++cpu) {
+    auto cache = cpuRoot / ("cpu" + std::to_string(cpu)) / "cache/index0";
+    fs::create_directories(cache);
+    std::ofstream(cache / "type") << "Data\n";
+    std::ofstream(cache / "shared_cpu_list") << cpu << '\n';
+  }
+  std::ofstream(cpuRoot / "online") << "0-3\n";
+  EXPECT_EQ(4, CacheLocality::readFromSysfsTree(tmpdir.path().string()).numCpus);
+
+  fs::remove_all(cpuRoot / "cpu1/cache");
+  std::ofstream(cpuRoot / "online") << "0,2-3\n";
+  EXPECT_THROW(
+      CacheLocality::readFromSysfsTree(tmpdir.path().string()),
+      std::runtime_error);
+}
+
 TEST(CacheLocality, FakeSysfs) {
   folly::test::TemporaryDirectory tmpdir;
   for (const auto& [k, v] : fakeSysfsTree) {
