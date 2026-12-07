@@ -61,6 +61,20 @@ TEST(JSONSchemaTest, TestMultipleOfDouble) {
   ASSERT_TRUE(check(schema, 0.0075));
 }
 
+TEST(JSONSchemaTest, TestMultipleOfNonPositiveDoesNotCrash) {
+  // Callers using makeValidator() directly without first running
+  // makeSchemaValidator() can pass a non-positive multipleOf. Without
+  // guarding divisor <= 0, multipleOf: 0 divides by zero and multipleOf: -1
+  // overflows on INT64_MIN (both raise SIGFPE).
+  EXPECT_FALSE(check(dynamic::object("multipleOf", 0), 10, false));
+  EXPECT_FALSE(check(
+      dynamic::object("multipleOf", -1),
+      std::numeric_limits<int64_t>::min(),
+      false));
+  EXPECT_FALSE(check(dynamic::object("multipleOf", 0.0), 10.0, false));
+  EXPECT_FALSE(check(dynamic::object("multipleOf", -2.0), 4.0, false));
+}
+
 TEST(JSONSchemaTest, TestMinimumIntInclusive) {
   dynamic schema = dynamic::object("minimum", 2);
   ASSERT_TRUE(check(schema, "invalid"));

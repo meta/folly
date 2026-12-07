@@ -146,12 +146,19 @@ struct MultipleOfValidator final : IValidator {
       return none;
     }
     if (schema_.isDouble() || value.isDouble()) {
-      const auto rem = std::remainder(value.asDouble(), schema_.asDouble());
-      if (std::abs(rem) > std::numeric_limits<double>::epsilon()) {
+      const double divisor = schema_.asDouble();
+      if (!(divisor > 0.0)) {
+        return makeError("a multiple of ", schema_, value);
+      }
+      const auto rem = std::remainder(value.asDouble(), divisor);
+      if (!(std::abs(rem) <= std::numeric_limits<double>::epsilon())) {
         return makeError("a multiple of ", schema_, value);
       }
     } else { // both ints
-      if ((value.getInt() % schema_.getInt()) != 0) {
+      const int64_t divisor = schema_.getInt();
+      // Reject non-positive divisors before taking the remainder: 0 and -1
+      // (with INT64_MIN) raise SIGFPE, and JSON Schema requires multipleOf > 0.
+      if (divisor <= 0 || (value.getInt() % divisor) != 0) {
         return makeError("a multiple of ", schema_, value);
       }
     }
