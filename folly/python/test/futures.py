@@ -15,11 +15,31 @@
 
 # pyre-unsafe
 
+import concurrent.futures
+import sys
+import threading
 import unittest
 from sys import platform
 
 # pyre-fixme[21]: Could not find name `simplebridge` in `folly.python.test`.
 from folly.python.test import simplebridge
+
+
+def _errors_without_event_loop(fn, *args):
+    # A joined thread, unlike asyncio.to_thread, has dropped every reference
+    # to the arguments by the time the caller resumes.
+    errors = []
+
+    def target():
+        try:
+            fn(*args)
+        except Exception as ex:
+            errors.append(type(ex))
+
+    thread = threading.Thread(target=target)
+    thread.start()
+    thread.join()
+    return errors
 
 
 class Futures(unittest.IsolatedAsyncioTestCase):
@@ -32,6 +52,33 @@ class Futures(unittest.IsolatedAsyncioTestCase):
         val = 1337
         res = await simplebridge.get_value_x5_semifuture(val)
         self.assertEqual(val * 5, res)
+
+    async def test_bridge_semifuture_without_event_loop(self):
+        fut = concurrent.futures.Future()
+        refcount = sys.getrefcount(fut)
+        self.assertEqual(
+            _errors_without_event_loop(
+                simplebridge.get_value_x5_semifuture_into, fut, 1337
+            ),
+            [RuntimeError],
+        )
+        self.assertEqual(sys.getrefcount(fut), refcount)
+
+    async def test_bridges_raise_instead_of_terminating(self):
+        # An invalid future or a null executor makes each declaration throw
+        # in C++; without `except +` the process terminates.
+        for bridge, args in (
+            (simplebridge.get_empty_future_into, ()),
+            (simplebridge.get_empty_future_with_executor_into, ()),
+            (simplebridge.get_value_x5_semifuture_null_executor_into, (1337,)),
+        ):
+            with self.subTest(bridge=bridge.__name__):
+                fut = concurrent.futures.Future()
+                refcount = sys.getrefcount(fut)
+                with self.assertRaises(RuntimeError):
+                    bridge(fut, *args)
+                self.assertFalse(fut.done())
+                self.assertEqual(sys.getrefcount(fut), refcount)
 
     async def test_bridge_exception(self):
         with self.assertRaises(ValueError, msg="0 is not allowed"):

@@ -13,9 +13,9 @@
 # limitations under the License.
 
 import asyncio
-from folly.futures cimport bridgeFuture, bridgeSemiFuture
+from folly.futures cimport bridgeFuture, bridgeFutureWith, bridgeSemiFuture, bridgeSemiFutureWith
 from folly.fibers cimport bridgeFibers
-from folly cimport cFollyFuture, cFollySemiFuture, cFollyTry
+from folly cimport cFollyExecutor, cFollyFuture, cFollySemiFuture, cFollyTry
 from libc.stdint cimport uint64_t
 from cpython.ref cimport PyObject
 from cython.operator cimport dereference as deref
@@ -24,6 +24,8 @@ cdef extern from "folly/python/test/simple.h" namespace "folly::python::test":
     cdef cFollyFuture[uint64_t] future_getValueX5(uint64_t val)
     cdef cFollySemiFuture[uint64_t] semiFuture_getValueX5(uint64_t val)
     cdef (uint64_t(*)()) getValueX5Fibers(uint64_t val)
+    cdef cFollyFuture[uint64_t] future_empty()
+    cdef cFollyExecutor* loop_executor()
 
 
 def get_value_x5(int val):
@@ -45,6 +47,36 @@ def get_value_x5_semifuture(int val):
         <PyObject *>fut
     )
     return fut
+
+def get_value_x5_semifuture_into(fut, int val):
+    bridgeSemiFuture[uint64_t](
+        semiFuture_getValueX5(val),
+        handle_uint64_t,
+        <PyObject *>fut
+    )
+
+def get_empty_future_into(fut):
+    bridgeFuture[uint64_t](
+        future_empty(),
+        handle_uint64_t,
+        <PyObject *>fut
+    )
+
+def get_empty_future_with_executor_into(fut):
+    bridgeFutureWith[uint64_t](
+        loop_executor(),
+        future_empty(),
+        handle_uint64_t,
+        <PyObject *>fut
+    )
+
+def get_value_x5_semifuture_null_executor_into(fut, int val):
+    bridgeSemiFutureWith[uint64_t](
+        NULL,
+        semiFuture_getValueX5(val),
+        handle_uint64_t,
+        <PyObject *>fut
+    )
 
 def get_value_x5_fibers(int val):
     loop = asyncio.get_event_loop()

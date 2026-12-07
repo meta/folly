@@ -20,6 +20,7 @@
 
 #include <folly/futures/Future.h>
 #include <folly/futures/Promise.h>
+#include <folly/python/executor.h>
 
 namespace folly {
 namespace python {
@@ -47,6 +48,14 @@ folly::SemiFuture<uint64_t> semiFuture_getValueX5(uint64_t val) {
     return val * 5;
   });
   return f;
+}
+
+inline folly::Future<uint64_t> future_empty() {
+  return folly::Future<uint64_t>::makeEmpty();
+}
+
+inline folly::Executor* loop_executor() {
+  return folly::python::getExecutor();
 }
 
 folly::Function<uint64_t()> getValueX5Fibers(uint64_t val) {
