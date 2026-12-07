@@ -2011,3 +2011,12 @@ TEST(String, format_string_for_each_named_arg_with_numeric_args_as_named) {
   EXPECT_THAT(fn("hello{bob}world{sam}go"), testing::ElementsAre("bob", "sam"));
   EXPECT_THAT(fn("{bob}world{sam}"), testing::ElementsAre("bob", "sam"));
 }
+
+TEST(String, prettyInvalidTypeThrows) {
+  // PRETTY_NUM_TYPES is a valid enumerator value of PrettyType, not a valid
+  // table index. Without a runtime check, prettyToDouble() reads past
+  // kPrettySuffixes (and prettyPrint() does so in release builds).
+  std::string_view sv = "1.0";
+  EXPECT_THROW(prettyToDouble(&sv, PRETTY_NUM_TYPES), std::invalid_argument);
+  EXPECT_THROW(prettyPrint(1.0, PRETTY_NUM_TYPES), std::invalid_argument);
+}

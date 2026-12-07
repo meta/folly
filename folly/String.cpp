@@ -204,9 +204,10 @@ void stringAppendfImpl(std::string& output, const char* format, va_list args) {
   }
 
   // Couldn't fit.  Heap allocate a buffer, oh well.
-  std::unique_ptr<char[]> heap_buffer(new char[size_t(bytes_used + 1)]);
-  int final_bytes_used = stringAppendfImplHelper(
-      heap_buffer.get(), size_t(bytes_used + 1), format, args);
+  const size_t buf_size = static_cast<size_t>(bytes_used) + 1;
+  std::unique_ptr<char[]> heap_buffer(new char[buf_size]);
+  int final_bytes_used =
+      stringAppendfImplHelper(heap_buffer.get(), buf_size, format, args);
   if (final_bytes_used < 0) {
     throw std::runtime_error(
         to<std::string>(
@@ -379,8 +380,9 @@ std::string prettyPrint(double val, PrettyType type, bool addSpace) {
   char buf[100];
 
   // pick the suffixes to use
-  assert(type >= 0);
-  assert(type < PRETTY_NUM_TYPES);
+  if (static_cast<size_t>(type) >= static_cast<size_t>(PRETTY_NUM_TYPES)) {
+    throw_exception<std::invalid_argument>("Invalid PrettyType");
+  }
   const PrettySuffix* suffixes = kPrettySuffixes[type];
 
   // find the first suffix we're bigger than -- then use it
@@ -407,8 +409,12 @@ std::string prettyPrint(double val, PrettyType type, bool addSpace) {
 // 1) Benchmark & optimize
 double prettyToDouble(
     std::string_view* const prettyString, const PrettyType type) {
+  if (static_cast<size_t>(type) >= static_cast<size_t>(PRETTY_NUM_TYPES)) {
+    throw_exception<std::invalid_argument>("Invalid PrettyType");
+  }
   auto value = folly::to<double>(prettyString);
-  while (!prettyString->empty() && std::isspace(prettyString->front())) {
+  while (!prettyString->empty() &&
+         std::isspace(static_cast<unsigned char>(prettyString->front()))) {
     prettyString->remove_prefix(1); // Skipping spaces between number and suffix
   }
   const PrettySuffix* suffixes = kPrettySuffixes[type];
