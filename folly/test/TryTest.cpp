@@ -246,6 +246,14 @@ TEST(Try, emplaceWithThrowingConstructor) {
 
     EXPECT_THROW(t.value_or(true), MyException);
   }
+
+  {
+    Try<ThrowingConstructor> t{std::in_place, false};
+    EXPECT_THROW(
+        t.emplaceWith([] { return ThrowingConstructor{true}; }), MyException);
+    EXPECT_FALSE(t.hasValue());
+    EXPECT_FALSE(t.hasException());
+  }
 }
 
 TEST(Try, tryEmplace) {
@@ -327,6 +335,18 @@ TEST(Try, tryEmplaceWith) {
   Try<std::string> t;
   tryEmplaceWith(t, [] { return "hello"; });
   EXPECT_EQ("hello", t.value());
+}
+
+TEST(Try, emplaceWithDoesNotMoveResult) {
+  struct Immovable {
+    [[maybe_unused]] Immovable() = default;
+    Immovable(Immovable&&) = delete;
+    Immovable& operator=(Immovable&&) = delete;
+  };
+
+  Try<Immovable> t;
+  t.emplaceWith([] { return Immovable{}; });
+  tryEmplaceWith(t, [] { return Immovable{}; });
 }
 
 TEST(Try, tryEmplaceWithFunctionThrows) {

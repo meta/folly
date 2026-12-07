@@ -174,6 +174,18 @@ class Try
       std::is_nothrow_constructible<T, Args&&...>::value);
 
   /*
+   * In-place construct the value in the Try object from the result of f().
+   * Unlike emplace(f()), a T returned by f() is not moved.
+   *
+   * Destroys any previous value before calling f.
+   * Leaves *this in an empty state if f or the construction of T throws.
+   *
+   * @returns reference to the newly constructed value.
+   */
+  template <typename F>
+  T& emplaceWith(F&& f);
+
+  /*
    * In-place construct an exception in the Try object.
    *
    * Destroys any previous value prior to constructing the new value.
@@ -658,6 +670,8 @@ inline void tryEmplace(Try<void>& t) noexcept;
 
 /*
  * Try to in-place construct a new value from the result of a function.
+ *
+ * Destroys any previous contents of t before calling the function.
  *
  * If the function completes successfully then attempts to in-place construct
  * a value of type, T, passing the result of the function as the only parameter.

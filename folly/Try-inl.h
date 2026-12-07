@@ -182,6 +182,16 @@ T& Try<T>::emplace(Args&&... args) noexcept(
 }
 
 template <typename T>
+template <typename F>
+T& Try<T>::emplaceWith(F&& f) {
+  this->destroy();
+  ::new (static_cast<void*>(std::addressof(this->value_)))
+      T(static_cast<F&&>(f)());
+  this->contains_ = Contains::VALUE;
+  return this->value_;
+}
+
+template <typename T>
 template <typename... Args>
 exception_wrapper& Try<T>::emplaceException(Args&&... args) noexcept(
     std::is_nothrow_constructible<exception_wrapper, Args&&...>::value) {
@@ -356,10 +366,11 @@ void tryEmplace(Try<void>& t) noexcept {
 template <typename T, typename Func>
 T* tryEmplaceWith(Try<T>& t, Func&& func) noexcept {
   static_assert(
-      std::is_constructible<T, std::invoke_result_t<Func>>::value,
+      std::is_same<T, std::invoke_result_t<Func>>::value ||
+          std::is_constructible<T, std::invoke_result_t<Func>>::value,
       "Unable to initialise a value of type T with the result of 'func'");
   try {
-    return std::addressof(t.emplace(static_cast<Func&&>(func)()));
+    return std::addressof(t.emplaceWith(static_cast<Func&&>(func)));
   } catch (...) {
     t.emplaceException(current_exception());
     return nullptr;
