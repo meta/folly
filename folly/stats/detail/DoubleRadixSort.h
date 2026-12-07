@@ -16,16 +16,19 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace folly {
 namespace detail {
 
+inline constexpr size_t kDoubleRadixSortBucketCount = size_t{256} * 9;
+
 /*
  * Sorts a double[] array using radix sort.
  *
  * n - size of array
- * buckets - must be array of uint64_t of size 256*9.
+ * buckets - must be array of uint64_t of size kDoubleRadixSortBucketCount.
  * in & out - must be double arrays of size n.  in contains input data.
  *
  * output - in array is sorted.

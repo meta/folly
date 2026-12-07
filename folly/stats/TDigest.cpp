@@ -250,8 +250,6 @@ void TDigest::clear() noexcept {
 
 // Merge unsorted values by first sorting them.
 TDigest TDigest::merge(Range<const double*> unsortedValues) const {
-  constexpr size_t kRadixSortThreshold = 700;
-
   auto n = unsortedValues.size();
 
   if (n > kRadixSortThreshold) {
@@ -261,7 +259,7 @@ TDigest TDigest::merge(Range<const double*> unsortedValues) const {
     // very similar to boost::spreadsort.
 
     // We require 256 buckets per byte level, plus one count array we can reuse.
-    size_t kBucketsSize = 256 * 9;
+    constexpr size_t kBucketsSize = detail::kDoubleRadixSortBucketCount;
     static_assert(alignof(double) == alignof(uint64_t));
     Buffer buffer(kBucketsSize * sizeof(uint64_t) + 2 * n * sizeof(double));
     auto* p = buffer.get();
@@ -357,6 +355,23 @@ void TDigest::merge(
   workingBuffer.buf.reserve(
       std::min(maxSize_, centroids_.size() + sortedValues.size()));
   mergeValues(*this, sortedValues, workingBuffer.buf);
+}
+
+void TDigest::merge(
+    Range<double*> unsortedValues, MergeWorkingBuffer& workingBuffer) {
+  auto n = unsortedValues.size();
+  if (n > kRadixSortThreshold) {
+    workingBuffer.radixBuckets.resize(detail::kDoubleRadixSortBucketCount);
+    workingBuffer.radixScratch.resize(n);
+    detail::double_radix_sort(
+        n,
+        workingBuffer.radixBuckets.data(),
+        unsortedValues.data(),
+        workingBuffer.radixScratch.data());
+  } else {
+    std::sort(unsortedValues.begin(), unsortedValues.end());
+  }
+  merge(sorted_equivalent, unsortedValues, workingBuffer);
 }
 
 namespace {

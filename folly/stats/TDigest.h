@@ -17,6 +17,7 @@
 #pragma once
 
 #include <cassert>
+#include <cstdint>
 #include <limits>
 #include <vector>
 
@@ -53,6 +54,7 @@ class TDigest {
   static constexpr size_t kDefaultMaxSize = 100;
   // Recommended number of values to buffer before each merge.
   static constexpr size_t kDefaultBufferSize = 1000;
+  static constexpr size_t kRadixSortThreshold = 700;
 
   class Centroid {
    public:
@@ -82,6 +84,9 @@ class TDigest {
   class MergeWorkingBuffer {
     friend TDigest;
     std::vector<Centroid> buf;
+    // Radix sort storage, grown only by batches large enough to radix sort.
+    std::vector<uint64_t> radixBuckets;
+    std::vector<double> radixScratch;
   };
 
   explicit TDigest(size_t maxSize = kDefaultMaxSize) : maxSize_(maxSize) {}
@@ -123,6 +128,11 @@ class TDigest {
       sorted_equivalent_t,
       Range<const double*> sortedValues,
       MergeWorkingBuffer& workingBuffer);
+
+  /*
+   * Merge in place, using the provided storage. Sorts unsortedValues in place.
+   */
+  void merge(Range<double*> unsortedValues, MergeWorkingBuffer& workingBuffer);
 
   /*
    * Estimates the value of the given quantile.

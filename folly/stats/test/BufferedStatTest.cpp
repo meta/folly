@@ -50,6 +50,12 @@ class SimpleDigest {
     return digest;
   }
 
+  struct MergeWorkingBuffer {};
+
+  void merge(Range<double*> r, MergeWorkingBuffer&) {
+    values_.insert(values_.end(), r.begin(), r.end());
+  }
+
   static SimpleDigest merge(Range<const SimpleDigest**> r) {
     SimpleDigest digest(100);
     for (auto it = r.begin(); it != r.end(); ++it) {

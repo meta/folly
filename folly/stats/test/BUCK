@@ -40,6 +40,7 @@ fb_dirsync_cpp_benchmark(
         "//folly/lang:keep",
         "//folly/portability:gflags",
         "//folly/stats:digest_builder",
+        "//folly/stats:tdigest",
         "//folly/synchronization/test:barrier",
     ],
 )
@@ -51,6 +52,7 @@ fb_dirsync_cpp_unittest(
         "//folly:range",
         "//folly/portability:gtest",
         "//folly/stats:digest_builder",
+        "//folly/stats:tdigest",
     ],
 )
 

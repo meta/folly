@@ -37,6 +37,10 @@ namespace folly {
  * for multiple threads to call build simultaneously. A typical usage is to
  * buffer writes for a period of time, and then have one thread call build to
  * merge the buffer into some other DigestT instance.
+ *
+ * DigestT merges a full cpu local buffer in place through
+ * merge(Range<double*>, DigestT::MergeWorkingBuffer&), which may reorder the
+ * buffer. Each hot cpu local buffer keeps its own MergeWorkingBuffer.
  */
 template <typename DigestT>
 class DigestBuilder {
@@ -60,16 +64,21 @@ class DigestBuilder {
     mutable SpinLock mutex;
     std::vector<double> buffer;
     std::unique_ptr<DigestT> digest;
+    // Allocated when the buffer first fills, so cold stripes stay small.
+    std::unique_ptr<typename DigestT::MergeWorkingBuffer> mergeWorkingBuffer;
 
     CpuLocalBuffer() noexcept = default;
 
     CpuLocalBuffer(CpuLocalBuffer&& other) noexcept
-        : buffer{std::move(other.buffer)}, digest{std::move(other.digest)} {}
+        : buffer{std::move(other.buffer)},
+          digest{std::move(other.digest)},
+          mergeWorkingBuffer{std::move(other.mergeWorkingBuffer)} {}
 
     CpuLocalBuffer& operator=(CpuLocalBuffer&& other) noexcept {
       if (this != &other) {
         buffer = std::move(other.buffer);
         digest = std::move(other.digest);
+        mergeWorkingBuffer = std::move(other.mergeWorkingBuffer);
       }
       return *this;
     }

@@ -15,6 +15,7 @@
  */
 
 #include <folly/stats/DigestBuilder.h>
+#include <folly/stats/TDigest.h>
 
 #include <chrono>
 #include <thread>
@@ -42,6 +43,12 @@ class FreeDigest {
     FreeDigest ret;
     ret.empty_ = empty_ && values.empty();
     return ret;
+  }
+
+  struct MergeWorkingBuffer {};
+
+  void merge(Range<double*> values, MergeWorkingBuffer&) {
+    *this = merge(Range<const double*>(values));
   }
 
   bool empty() const { return empty_; }
@@ -98,6 +105,54 @@ BENCHMARK_RELATIVE_NAMED_PARAM_MULTI(append, 10000x4, 10000, 4)
 BENCHMARK_RELATIVE_NAMED_PARAM_MULTI(append, 10000x8, 10000, 8)
 BENCHMARK_RELATIVE_NAMED_PARAM_MULTI(append, 10000x16, 10000, 16)
 BENCHMARK_RELATIVE_NAMED_PARAM_MULTI(append, 10000x32, 10000, 32)
+
+class ImmutableTDigest {
+ public:
+  explicit ImmutableTDigest(size_t size) : digest_(size) {}
+
+  ImmutableTDigest merge(Range<const double*> values) const {
+    return ImmutableTDigest(digest_.merge(values));
+  }
+
+  struct MergeWorkingBuffer {};
+
+  // Builds a new digest for every batch instead of reusing its storage.
+  void merge(Range<double*> values, MergeWorkingBuffer&) {
+    *this = merge(Range<const double*>(values));
+  }
+
+  bool empty() const { return digest_.empty(); }
+
+ private:
+  explicit ImmutableTDigest(TDigest digest) : digest_(std::move(digest)) {}
+  TDigest digest_;
+};
+
+template <typename DigestT>
+void appendTDigest(unsigned int iters, size_t bufferSize) {
+  DigestBuilder<DigestT> builder(bufferSize, 100);
+  uint64_t state = 1066;
+  for (unsigned int i = 0; i < iters; ++i) {
+    state = state * 6364136223846793005ULL + 1;
+    builder.append(static_cast<double>(state >> 32));
+  }
+  folly::doNotOptimizeAway(builder);
+}
+
+BENCHMARK_DRAW_LINE();
+BENCHMARK(immutableTDigest100, iters) {
+  appendTDigest<ImmutableTDigest>(iters, 100);
+}
+BENCHMARK_RELATIVE(reusedTDigest100, iters) {
+  appendTDigest<TDigest>(iters, 100);
+}
+BENCHMARK_DRAW_LINE();
+BENCHMARK(immutableTDigest1000, iters) {
+  appendTDigest<ImmutableTDigest>(iters, 1000);
+}
+BENCHMARK_RELATIVE(reusedTDigest1000, iters) {
+  appendTDigest<TDigest>(iters, 1000);
+}
 
 /*
  * ./digest_buffer_benchmark

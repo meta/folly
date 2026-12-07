@@ -35,6 +35,7 @@ folly_add_library(
     folly_lang_bits
     folly_memory
     folly_memory_allocator
+    folly_range
     folly_spin_lock
 )
 

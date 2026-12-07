@@ -18,6 +18,7 @@
 
 #include <algorithm>
 
+#include <folly/Range.h>
 #include <folly/concurrency/CacheLocality.h>
 #include <folly/lang/Bits.h>
 
@@ -121,7 +122,12 @@ void DigestBuilder<DigestT>::append(double value) {
     if (!cpuLocalBuf->digest) {
       cpuLocalBuf->digest = std::make_unique<DigestT>(digestSize_);
     }
-    *cpuLocalBuf->digest = cpuLocalBuf->digest->merge(cpuLocalBuf->buffer);
+    if (!cpuLocalBuf->mergeWorkingBuffer) {
+      cpuLocalBuf->mergeWorkingBuffer =
+          std::make_unique<typename DigestT::MergeWorkingBuffer>();
+    }
+    cpuLocalBuf->digest->merge(
+        range(cpuLocalBuf->buffer), *cpuLocalBuf->mergeWorkingBuffer);
     cpuLocalBuf->buffer.clear();
   }
 }
