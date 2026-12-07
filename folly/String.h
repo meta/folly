@@ -827,16 +827,6 @@ inline StringPiece trimWhitespace(StringPiece sp) {
 }
 
 /**
- * DEPRECATED: Use ltrimWhitespace instead
- *
- * Returns a subpiece with all whitespace removed from the front of @sp.
- * Whitespace means any of [' ', '\n', '\r', '\t'].
- */
-inline StringPiece skipWhitespace(StringPiece sp) {
-  return ltrimWhitespace(sp);
-}
-
-/**
  * Specify characters to ltrim.
  *
  * Returns a subpiece with all characters the provided @toTrim returns true
