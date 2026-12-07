@@ -199,10 +199,11 @@ namespace {
 #if FOLLY_HAVE_SO_TIMESTAMPING
 const sock_extended_err* FOLLY_NULLABLE
 cmsgToSockExtendedErr(const cmsghdr& cmsg) {
-  if ((cmsg.cmsg_level == SOL_IP && cmsg.cmsg_type == IP_RECVERR) ||
-      (cmsg.cmsg_level == SOL_IPV6 && cmsg.cmsg_type == IPV6_RECVERR) ||
-      (cmsg.cmsg_level == SOL_PACKET &&
-       cmsg.cmsg_type == PACKET_TX_TIMESTAMP)) {
+  if (((cmsg.cmsg_level == SOL_IP && cmsg.cmsg_type == IP_RECVERR) ||
+       (cmsg.cmsg_level == SOL_IPV6 && cmsg.cmsg_type == IPV6_RECVERR) ||
+       (cmsg.cmsg_level == SOL_PACKET &&
+        cmsg.cmsg_type == PACKET_TX_TIMESTAMP)) &&
+      cmsg.cmsg_len >= CMSG_LEN(sizeof(sock_extended_err))) {
     return reinterpret_cast<const sock_extended_err*>(CMSG_DATA(&cmsg));
   }
   (void)cmsg;
@@ -222,7 +223,8 @@ cmsgToSockExtendedErrTimestamping(const cmsghdr& cmsg) {
 
 const scm_timestamping* FOLLY_NULLABLE
 cmsgToScmTimestamping(const cmsghdr& cmsg) {
-  if (cmsg.cmsg_level == SOL_SOCKET && cmsg.cmsg_type == SCM_TIMESTAMPING) {
+  if (cmsg.cmsg_level == SOL_SOCKET && cmsg.cmsg_type == SCM_TIMESTAMPING &&
+      cmsg.cmsg_len >= CMSG_LEN(sizeof(struct scm_timestamping))) {
     return reinterpret_cast<const struct scm_timestamping*>(CMSG_DATA(&cmsg));
   }
   (void)cmsg;
@@ -1879,8 +1881,9 @@ bool AsyncSocket::containsZeroCopyBuf(folly::IOBuf* ptr) {
 
 bool AsyncSocket::isZeroCopyMsg(const cmsghdr& cmsg) const {
 #ifdef FOLLY_HAVE_MSG_ERRQUEUE
-  if ((cmsg.cmsg_level == SOL_IP && cmsg.cmsg_type == IP_RECVERR) ||
-      (cmsg.cmsg_level == SOL_IPV6 && cmsg.cmsg_type == IPV6_RECVERR)) {
+  if (((cmsg.cmsg_level == SOL_IP && cmsg.cmsg_type == IP_RECVERR) ||
+       (cmsg.cmsg_level == SOL_IPV6 && cmsg.cmsg_type == IPV6_RECVERR)) &&
+      cmsg.cmsg_len >= CMSG_LEN(sizeof(struct sock_extended_err))) {
     auto serr =
         reinterpret_cast<const struct sock_extended_err*>(CMSG_DATA(&cmsg));
     return (
@@ -1893,6 +1896,9 @@ bool AsyncSocket::isZeroCopyMsg(const cmsghdr& cmsg) const {
 
 void AsyncSocket::processZeroCopyMsg(const cmsghdr& cmsg) {
 #ifdef FOLLY_HAVE_MSG_ERRQUEUE
+  if (cmsg.cmsg_len < CMSG_LEN(sizeof(struct sock_extended_err))) {
+    return;
+  }
   auto serr =
       reinterpret_cast<const struct sock_extended_err*>(CMSG_DATA(&cmsg));
   uint32_t hi = serr->ee_data;

@@ -12609,3 +12609,30 @@ TEST_P(AsyncSocketTest, MoveSocketWithAlreadyDetachedReadHandle) {
   movedTwice->close();
   socket->close();
 }
+
+#ifdef FOLLY_HAVE_MSG_ERRQUEUE
+TEST(AsyncSocketTest, TruncatedZeroCopyCmsgIsIgnored) {
+  struct Access : public AsyncSocket {
+    using AsyncSocket::AsyncSocket;
+    using AsyncSocket::isZeroCopyMsg;
+    using AsyncSocket::processZeroCopyMsg;
+  };
+  EventBase evb;
+  std::shared_ptr<Access> sock(
+      new Access(&evb), DelayedDestruction::Destructor());
+
+  // Allocate an exact header-only cmsghdr on the heap with cmsg_len ==
+  // CMSG_LEN(0). Without checking cmsg_len >=
+  // CMSG_LEN(sizeof(sock_extended_err)), isZeroCopyMsg() and
+  // processZeroCopyMsg() read past the end of the buffer.
+  auto raw = std::make_unique<uint8_t[]>(CMSG_SPACE(0));
+  memset(raw.get(), 0, CMSG_SPACE(0));
+  auto* cmsg = reinterpret_cast<cmsghdr*>(raw.get());
+  cmsg->cmsg_level = SOL_IP;
+  cmsg->cmsg_type = IP_RECVERR;
+  cmsg->cmsg_len = CMSG_LEN(0);
+
+  EXPECT_FALSE(sock->isZeroCopyMsg(*cmsg));
+  sock->processZeroCopyMsg(*cmsg);
+}
+#endif
