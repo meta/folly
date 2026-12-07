@@ -82,6 +82,26 @@ TEST(OpenSSLUtilsTest, getCommonNameEmpty) {
 }
 
 // Tests that encodeALPNString returns a serialized version of the ALPN String
+TEST(OpenSSLUtilsTest, validatePeerCertNamesUnsupportedFamily) {
+  // getpeername() on a unix socket gives an address with no IP to match, so
+  // the certificate cannot be validated against it. The call must say so
+  // rather than kill the process.
+  auto x509 = createMinimalX509(kSampleCommonName);
+  // The subjectAltName has to be there, or the check never looks at the
+  // address family.
+  X509ExtensionUniquePtr ext(X509V3_EXT_conf_nid(
+      nullptr, nullptr, NID_subject_alt_name, "IP:127.0.0.1"));
+  ASSERT_NE(ext, nullptr);
+  ASSERT_EQ(1, X509_add_ext(x509.get(), ext.get(), -1));
+
+  sockaddr_storage addr{};
+  addr.ss_family = AF_UNSPEC;
+
+  EXPECT_FALSE(
+      OpenSSLUtils::validatePeerCertNames(
+          x509.get(), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)));
+}
+
 TEST(OpenSSLUtilsTest, encodeALPNString) {
   EXPECT_EQ(OpenSSLUtils::encodeALPNString({"rs"}), "\x2rs");
   EXPECT_EQ(OpenSSLUtils::encodeALPNString({"rs", "h2"}), "\x2rs\x2h2");

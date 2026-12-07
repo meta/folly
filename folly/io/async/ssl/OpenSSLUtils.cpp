@@ -115,7 +115,11 @@ bool OpenSSLUtils::validatePeerCertNames(
     } else if (addr->sa_family == AF_INET6) {
       addr6 = reinterpret_cast<const sockaddr_in6*>(addr);
     } else {
-      LOG(FATAL) << "Unsupported sockaddr family: " << addr->sa_family;
+      // The peer address comes from the socket, which may be a unix socket
+      // or something else with no address to match against. There is nothing
+      // to verify, so the certificate does not match.
+      VLOG(2) << "Unsupported sockaddr family: " << addr->sa_family;
+      return false;
     }
   }
 
