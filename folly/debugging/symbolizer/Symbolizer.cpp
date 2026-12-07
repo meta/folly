@@ -613,7 +613,9 @@ std::string getStackTraceStr(bool showFullInfo, size_t skip) {
 
 std::string getAsyncStackTraceStr(size_t skip) {
   return getStackTraceStrImpl<kMaxStackTraceDepth>(
-      getAsyncStackTraceSafe<kMaxStackTraceDepth>, skip);
+      getAsyncStackTraceSafe<kMaxStackTraceDepth>,
+      /*showFullInfo=*/false,
+      skip);
 }
 
 std::vector<std::string> getSuspendedStackTraces() {

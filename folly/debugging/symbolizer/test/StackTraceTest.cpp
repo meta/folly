@@ -133,6 +133,30 @@ FOLLY_NOINLINE ssize_t captureWithUnreadableCurrentRoot(
 
 } // namespace
 
+TEST(StackTraceTest, AsyncStackTraceStrSkipsFrames) {
+  // Each frame's line starts with its address, after this prefix.
+  auto countFrames = [](std::string_view trace) {
+    constexpr std::string_view kFramePrefix = "    @ ";
+    size_t count = 0;
+    for (auto pos = trace.find(kFramePrefix); pos != std::string_view::npos;
+         pos = trace.find(kFramePrefix, pos + 1)) {
+      ++count;
+    }
+    return count;
+  };
+  AsyncStackFrame frame;
+  std::string all;
+  std::string skipped;
+  {
+    ScopedAsyncStackRootWithFrame activeRoot{frame};
+    all = symbolizer::getAsyncStackTraceStr();
+    skipped = symbolizer::getAsyncStackTraceStr(/*skip=*/1);
+  }
+
+  ASSERT_GT(countFrames(all), 1);
+  EXPECT_EQ(countFrames(all) - 1, countFrames(skipped));
+}
+
 TEST(StackTraceTest, NoActiveAsyncRootLeavesMetadataBuffersUntouched) {
   std::uintptr_t address = 123;
   AsyncStackMetadata metadata{456};
