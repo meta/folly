@@ -22,6 +22,7 @@
 #include <folly/coro/BlockingWait.h>
 #include <folly/coro/Coroutine.h>
 #include <folly/coro/CurrentExecutor.h>
+#include <folly/coro/Invoke.h>
 #include <folly/coro/Task.h>
 #include <folly/coro/WithCancellation.h>
 #include <folly/coro/safe/NowTask.h>
@@ -192,6 +193,36 @@ BENCHMARK(SingleVoidSynchronousTaskNoInlineInLoop, iters) {
   folly::coro::blockingWait([iters, &count]() -> folly::coro::Task<void> {
     for (std::size_t i = 0; i < iters; ++i) {
       co_await completeSynchronouslyNoInline(count);
+    }
+  }());
+  CHECK_EQ(count, iters);
+}
+
+BENCHMARK(CapturingLambdaInLoop, iters) {
+  size_t count = 0;
+  folly::coro::blockingWait([iters, &count]() -> folly::coro::Task<void> {
+    auto lambda = [&count]() -> folly::coro::Task<void> {
+      ++count;
+      folly::doNotOptimizeAway(count);
+      co_return;
+    };
+    for (std::size_t i = 0; i < iters; ++i) {
+      co_await lambda();
+    }
+  }());
+  CHECK_EQ(count, iters);
+}
+
+BENCHMARK(CoInvokeCapturingLambdaInLoop, iters) {
+  size_t count = 0;
+  folly::coro::blockingWait([iters, &count]() -> folly::coro::Task<void> {
+    auto lambda = [&count]() -> folly::coro::Task<void> {
+      ++count;
+      folly::doNotOptimizeAway(count);
+      co_return;
+    };
+    for (std::size_t i = 0; i < iters; ++i) {
+      co_await folly::coro::co_invoke(lambda);
     }
   }());
   CHECK_EQ(count, iters);

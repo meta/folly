@@ -818,9 +818,15 @@ class FOLLY_CORO_TASK_ATTRS Task {
       tag_t<Task, F, A...> /*unused*/,
       F_ f,
       A_... a) {
-    co_yield co_result(
-        co_await co_awaitTry(
-            std::invoke(static_cast<F&&>(f), static_cast<A&&>(a)...)));
+    // skipping std::invoke helps clang to elide a memory allocation
+    if constexpr (std::is_member_function_pointer_v<std::remove_cvref_t<F>>) {
+      co_yield co_result(
+          co_await co_awaitTry(
+              std::invoke(static_cast<F&&>(f), static_cast<A&&>(a)...)));
+    } else {
+      co_yield co_result(
+          co_await co_awaitTry(static_cast<F&&>(f)(static_cast<A&&>(a)...)));
+    }
   }
 
   using PrivateAwaiterTypeForTests = Awaiter;
