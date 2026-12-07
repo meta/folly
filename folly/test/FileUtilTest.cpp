@@ -566,6 +566,37 @@ TEST_F(WriteFileAtomic, WriteWithCustomTempPath) {
   ASSERT_TRUE(success);
   EXPECT_EQ(output, "data_2");
 }
+
+TEST_F(WriteFileAtomic, RejectsEmbeddedNulInDestinationAndTempDir) {
+  auto victim = fs::path{tmpDir_.path().string()} / fs::path{"victim"};
+  writeFileAtomic(victim.string(), "original");
+
+  std::string nulDest = victim.string();
+  nulDest.push_back('\0');
+  nulDest.append("_ignored_suffix");
+
+  auto customTemp = tmpDir_.path().string();
+  int rc = writeFileAtomicNoThrow(
+      nulDest,
+      StringPiece("overwritten"),
+      WriteFileAtomicOptions{}.setTemporaryDirectory(customTemp));
+  EXPECT_EQ(rc, EINVAL);
+
+  std::string contents;
+  ASSERT_TRUE(readFile(victim.c_str(), contents));
+  EXPECT_EQ(contents, "original");
+
+  std::string nulTemp = customTemp;
+  nulTemp.push_back('\0');
+  nulTemp.append("_ignored");
+  auto target = fs::path{tmpDir_.path().string()} / fs::path{"target"};
+  int rcTemp = writeFileAtomicNoThrow(
+      target.string(),
+      StringPiece("data"),
+      WriteFileAtomicOptions{}.setTemporaryDirectory(nulTemp));
+  EXPECT_EQ(rcTemp, EINVAL);
+  EXPECT_FALSE(fs::exists(target));
+}
 #endif // !_WIN32
 
 } // namespace test

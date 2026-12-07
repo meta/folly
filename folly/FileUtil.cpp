@@ -245,6 +245,10 @@ int writeFileAtomicNoThrowImpl(
     iovec* iov,
     int count,
     const WriteFileAtomicOptions& options) {
+  if (filename.find('\0') != std::string_view::npos ||
+      options.temporaryDirectory.find('\0') != std::string::npos) {
+    return EINVAL;
+  }
   // create a null-terminated version of the filename
   auto filePathString = std::string{filename};
   auto temporaryFilePathString = fileutil_detail::getTemporaryFilePathString(
