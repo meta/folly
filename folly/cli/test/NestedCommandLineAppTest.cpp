@@ -330,5 +330,16 @@ TEST(ProgramOptionsTest, ConflictingFlags) {
   callHelper({"--conflict", "43", "foo"}, 1);
 }
 
+TEST(ProgramOptionsTest, ZeroArgcDoesNotCrashOrReadOutOfBounds) {
+  // POSIX execve() allows argc == 0 with argv = {nullptr}.
+  const char* const emptyArgv[] = {nullptr};
+
+  NestedCommandLineApp unnamedApp;
+  EXPECT_EQ(1, unnamedApp.run(0, emptyArgv));
+
+  NestedCommandLineApp namedApp("myprog");
+  EXPECT_EQ(1, namedApp.run(0, emptyArgv));
+}
+
 } // namespace test
 } // namespace folly

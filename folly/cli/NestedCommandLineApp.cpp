@@ -238,7 +238,13 @@ auto NestedCommandLineApp::findCommand(const std::string& name) const
 }
 
 int NestedCommandLineApp::run(int argc, const char* const argv[]) {
-  if (programName_.empty()) {
+  // execve() may invoke a binary with argc == 0 (argv[0] == nullptr).
+  // Without this guard, argv[0] dereferences null and (argv + 1, argv + 0)
+  // is an inverted range that reads past argv into envp.
+  if (argc <= 0 || argv == nullptr) {
+    return run(std::vector<std::string>{});
+  }
+  if (programName_.empty() && argv[0] != nullptr) {
     programName_ = fs::path(argv[0]).filename().string();
   }
   return run(std::vector<std::string>(argv + 1, argv + argc));

@@ -724,8 +724,10 @@ std::vector<std::string> cli_apply_args_files(
     int argc,
     char const* const* argv) {
   std::vector<std::string> args;
-  while (argc--) {
-    args.emplace_back(*argv++);
+  if (argv != nullptr) {
+    for (int i = 0; i < argc; ++i) {
+      args.emplace_back(argv[i]);
+    }
   }
   return cli_apply_args_files(current_dir, args);
 }

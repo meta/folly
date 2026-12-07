@@ -2873,3 +2873,9 @@ TEST_F(ArgsTest, SimpleOverloadRespectsDefaultMaxDepth) {
           "end",
       }));
 }
+
+TEST_F(ArgsTest, negative_argc_does_not_read_out_of_bounds) {
+  const char* const emptyArgv[] = {nullptr};
+  auto result = cli_apply_args_files(temp_dir(), -1, emptyArgv);
+  EXPECT_TRUE(result.empty());
+}
