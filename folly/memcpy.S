@@ -26,45 +26,22 @@
  * - n <=  32: overlapping unaligned 16-byte SSE XMM load/stores
  * - n <= 256: overlapping unaligned 32-byte AVX YMM load/stores
  *
- * For larger n:
- * - if dst is 0..n-1 bytes after src, copy backward in 128 byte batches
- * - n >= rep_min: rep movsb, except
- *   - n >= nt_min and the buffers do not overlap: non-temporal stores
- *   - n < loop_max, or dst is 1..avoid_win bytes ahead of src modulo 4096:
- *     the loop below
- *   nt_min and loop_max are only checked above 64 KiB; the constructor never
- *   sets nt_min below 1 MiB.
- * - otherwise a forward loop:
- *   - zmm_lo <= n < zmm_lo + zmm_len and the buffers do not overlap:
- *     64-byte ZMM vectors, 256 bytes per iteration
- *   - n >= align_min and the buffers do not overlap: 32-byte aligned stores,
- *     or the backward loop when n >= 2048 and dst is 1..alias_win bytes
- *     ahead of src modulo 4096 (no CPU enables these today; the code stays
- *     where it is so the measured layout of the other paths does not move)
- *   - else 32-byte YMM vectors, 128 bytes per iteration
- *
- * __folly_memcpy_init picks the parameters for the CPU before main (see the
- * values there). Until it runs (dynamic loading, earlier constructors), and
- * on CPUs without tuned parameters, copies use YMM and rep movsb from 1 KiB;
- * on AMD CPUs without tuned parameters rep movsb starts at 2 KiB and
- * avoid_win is 32.
+ * For n > 256:
+ * - for src >= dst, forward copy:
+ *   - if n >= REP_MOVSB_THRESHOLD, use rep movsb
+ *   - otherwise, copy in 128 byte batches
+ * - for src < dst && (src + n) <= dst, forward copy:
+ *   - if n >= REP_MOVSB_THRESHOLD, use rep movsb
+ *   - otherwise, copy in 128 byte batches
+ * - for src < dst && (src + n) > dst, backward copy in 128 byte batches:
+ *   - unaligned load the first 4 x 32 bytes & last 32 bytes
+ *   - backward copy (unaligned load + aligned stores) 4 x 32 bytes at a time
+ *   - unaligned store the first 4 x 32 bytes & last 32 bytes
  */
 
 #if defined(__AVX2__)
 
-#define P_REP_MIN   .L_params+0(%rip)
-#define P_LOOP_MAX  .L_params+8(%rip)
-#define P_NT_MIN    .L_params+24(%rip)
-#define P_ZMM_LO    .L_params+32(%rip)
-#define P_ZMM_LEN   .L_params+40(%rip)
-#define P_ALIGN_MIN .L_params+48(%rip)
-#define P_AVOID_WIN .L_params+56(%rip)
-#define P_ALIAS_WIN .L_params+64(%rip)
-#define P_FLAGS     .L_params+72(%rip)
-
-// Flags. The ZMM loop uses only zmm16-zmm31, so it needs no vzeroupper.
-#define F_PREFETCH_BIT 8  // the non-temporal loop prefetches 2 KiB ahead
-#define F_PREFETCH  $F_PREFETCH_BIT
+#define REP_MOVSB_THRESHOLD $1024
 
         .file       "memcpy.S"
         .section    .text,"ax"
@@ -173,9 +150,9 @@ __folly_memcpy:
         .align      2
 .L_GE33:
         cmp         $256, %rdx
-        ja          .L_GT256
+        ja          .L_GE257
 
-.L_GT32:
+.L_GE33_LE256:
         vmovdqu     (%rsi), %ymm0
         vmovdqu     -32(%rsi,%rdx), %ymm7
 
@@ -200,36 +177,31 @@ __folly_memcpy:
         cmp         $256, %rdx
         jbe         .L_GE193_LE256
 
-        .align      16
-.L_GT256:
-        // rep_min first: on Zen 5 (EPYC 9D25), rep movsb from L2 ran up to
-        // 35% slower when the overlap check came before this compare, and on
-        // Intel (Xeon 8339HC) rep movsb was 1-3% slower from L1 with one
-        // more branch before it.
-        cmp         P_REP_MIN, %rdx
-        jae         .L_GE_REP_MIN
-        cmp         $1024, %rdx
-        jae         .L_GE1024
-
-        // 256 < n < 1024: the same instructions as before the CPU-specific
-        // parameters, for every CPU.
+.L_GE257:
         cmp         %rdi, %rsi
-        jae         .L_LOOP_YMM         # src >= dst: copy forward
-        lea         (%rsi,%rdx), %r10
-        cmp         %rdi, %r10
-        ja          .L_OVERLAP_BWD      # dst is 1..n-1 bytes after src
+        jae         .L_COPY_FORWARD     # if src >= dst, copy forward
 
-        // Forward copy, 128 bytes per iteration; the remaining 0..127 bytes
-        // are copied by the code for short copies.
-.L_LOOP_YMM:
-        mov         %rdx, %rcx
+        lea         (%rsi,%rdx), %r10   # r10 = (src + n)
+        cmp         %rdi, %r10          # if src < dst && (src + n) > dst, copy backward
+        ja          .L_OVERLAP_BWD      # otherwise, fall through to copy forward
+
+.L_COPY_FORWARD:
+        mov         %rdx, %rcx          # rcx is the copy length n
+        cmp         REP_MOVSB_THRESHOLD, %rdx
+        jb          .L_COPY_FORWARD_WITH_LOOP
+
+.L_COPY_FORWARD_WITH_REP_MOVSB:
+        rep movsb
+        ret
+
+.L_COPY_FORWARD_WITH_LOOP:
         vmovdqu     -32(%rsi,%rdx), %ymm4
         xor         %r8, %r8            # r8 is the length that has been copied
         shr         $7, %rcx            # rcx = n/128
         shl         $7, %rcx            # rcx is the length that should be copied by the loop
 
-        .p2align    6                   # as before the CPU-specific parameters
-.L_LOOP_YMM_BODY:
+        .align 16
+.L_COPY_FORWARD_LOOP_BODY:
         vmovdqu     (%rsi,%r8), %ymm0
         vmovdqu     32(%rsi,%r8), %ymm1
         vmovdqu     64(%rsi,%r8), %ymm2
@@ -240,7 +212,7 @@ __folly_memcpy:
         vmovdqu     %ymm3, 96(%rdi,%r8)
         add         $128, %r8
         cmp         %rcx, %r8
-        jb          .L_LOOP_YMM_BODY
+        jb          .L_COPY_FORWARD_LOOP_BODY
 
         mov         %rdx, %rcx          # rcx is the original length n
         sub         %r8, %rdx           # rdx is the tail length
@@ -248,262 +220,13 @@ __folly_memcpy:
         jbe         .L_TAIL_LE32
         add         %r8, %rsi           # rsi is the tail of src
         add         %r8, %rdi           # rdi is the tail of dst
-        jmp         .L_GT32
+        jmp         .L_GE33_LE256
 
 .L_TAIL_LE32:
         vmovdqu     %ymm4, -32(%rdi,%rcx)
         vzeroupper
         ret
 
-.L_GE1024:
-        mov         %rdi, %rcx
-        sub         %rsi, %rcx          # rcx = dst - src
-        cmp         %rdx, %rcx
-        jb          .L_OVERLAP_BWD      # dst is 0..n-1 bytes after src
-
-        // Forward copy of n > 256 bytes; rcx = dst - src.
-.L_LOOP:
-        mov         %rdx, %r8
-        sub         P_ZMM_LO, %r8
-        cmp         P_ZMM_LEN, %r8
-        jb          .L_ZMM              # n is in [zmm_lo, zmm_lo + zmm_len)
-        cmp         P_ALIGN_MIN, %rdx
-        jae         .L_LOOP_ALIGNED
-        jmp         .L_LOOP_YMM
-
-
-.L_GE_REP_MIN:
-        mov         %rdi, %rcx
-        sub         %rsi, %rcx          # rcx = dst - src
-        cmp         %rdx, %rcx
-        jb          .L_OVERLAP_BWD      # dst is 0..n-1 bytes after src
-        // Few parameter loads on the way to rep movsb: on Zen 5 (EPYC 9D25)
-        // rep movsb from L2 ran up to 35% slower with four or more of them.
-        // loop_max and nt_min are only checked above 64 KiB.
-        cmp         $65536, %rdx
-        ja          .L_GT64K
-
-        // On AMD rep movsb is slow when dst is 1..32 bytes ahead of src
-        // modulo 4096: up to 17x on Zen 4c (EPYC 9D64), about 2x on Zen 4
-        // (Genoa) and 1.4-1.9x on Zen 5 (EPYC 9D25). No Zen generation
-        // through Zen 5 fixes it; glibc avoids rep movsb on all of Zen 3 and
-        // later partly for this reason (glibc BZ #30994). On Intel (Xeon
-        // 8339HC, Cooper Lake) the loop is slower than rep movsb for these
-        // copies, so the window is 32 on AMD and 0 elsewhere.
-.L_REP_AVOID:
-        lea         -1(%rcx), %r8
-        and         $4095, %r8d         # r8 = (dst - src - 1) mod 4096
-        cmp         P_AVOID_WIN, %r8
-        jb          .L_LOOP
-
-.L_REP_MOVSB:
-        mov         %rdx, %rcx
-        rep movsb
-        ret
-
-.L_GT64K:
-        cmp         P_NT_MIN, %rdx
-        jae         .L_NT
-        cmp         P_LOOP_MAX, %rdx
-        jb          .L_LOOP
-        jmp         .L_REP_AVOID
-
-        // Forward copy with 32-byte aligned stores, 128 bytes per iteration,
-        // when the buffers do not overlap. Unaligned 32-byte stores that cross
-        // a cache line cost two stores on Intel, which halves the loop's speed
-        // from L1. The first 32 and the last 128 bytes are loaded first and
-        // stored last with unaligned stores.
-.L_LOOP_ALIGNED:
-        mov         %rcx, %r8
-        neg         %r8                 # r8 = src - dst
-        cmp         %rdx, %r8
-        jb          .L_LOOP_YMM         # src is less than n bytes after dst
-        cmp         $2048, %rdx
-        jb          .L_LOOP_ALIGNED_FWD
-
-        // A forward loop stalls on 4 KiB aliasing when dst is a little ahead
-        // of src modulo 4096 (Intel; the window is 0 elsewhere), so copy
-        // backward instead. Below 2 KiB the backward loop is slower.
-        lea         -1(%rcx), %r8
-        and         $4095, %r8d         # r8 = (dst - src - 1) mod 4096
-        cmp         P_ALIAS_WIN, %r8
-        jb          .L_OVERLAP_BWD
-
-.L_LOOP_ALIGNED_FWD:
-        lea         (%rdi,%rdx), %r9    # r9 = end of dst
-        vmovdqu     (%rsi), %ymm4
-        vmovdqu     -128(%rsi,%rdx), %ymm5
-        vmovdqu     -96(%rsi,%rdx), %ymm6
-        vmovdqu     -64(%rsi,%rdx), %ymm7
-        vmovdqu     -32(%rsi,%rdx), %ymm8
-        mov         %rdi, %rcx
-        or          $31, %rcx
-        inc         %rcx                # rcx = dst rounded up to 32
-        sub         %rdi, %rcx          # rcx = 1..32
-        add         %rcx, %rsi
-        add         %rcx, %rdi
-        lea         -128(%r9), %r10     # the loop stores below r10 + 128
-
-        .align      32
-.L_LOOP_ALIGNED_BODY:
-        vmovdqu     (%rsi), %ymm0
-        vmovdqu     32(%rsi), %ymm1
-        vmovdqu     64(%rsi), %ymm2
-        vmovdqu     96(%rsi), %ymm3
-        sub         $-128, %rsi
-        vmovdqa     %ymm0, (%rdi)
-        vmovdqa     %ymm1, 32(%rdi)
-        vmovdqa     %ymm2, 64(%rdi)
-        vmovdqa     %ymm3, 96(%rdi)
-        sub         $-128, %rdi
-        cmp         %r10, %rdi
-        jb          .L_LOOP_ALIGNED_BODY
-
-        vmovdqu     %ymm4, (%rax)       # rax = the original dst
-        vmovdqu     %ymm5, -128(%r9)
-        vmovdqu     %ymm6, -96(%r9)
-        vmovdqu     %ymm7, -64(%r9)
-        vmovdqu     %ymm8, -32(%r9)
-        vzeroupper
-        ret
-
-        // 64-byte vectors, n > 256.
-.L_ZMM:
-        mov         %rcx, %r8
-        neg         %r8                 # r8 = src - dst
-        cmp         %rdx, %r8
-        jb          .L_LOOP_YMM         # src is less than n bytes after dst
-
-        // Forward copy, 256 bytes per iteration, when the buffers do not
-        // overlap. The last 256 bytes are loaded first and stored last.
-        vmovdqu64   -256(%rsi,%rdx), %zmm20
-        vmovdqu64   -192(%rsi,%rdx), %zmm21
-        vmovdqu64   -128(%rsi,%rdx), %zmm22
-        vmovdqu64   -64(%rsi,%rdx), %zmm23
-        lea         -256(%rdx), %rcx
-        xor         %r8d, %r8d
-
-        .align      16
-.L_LOOP_ZMM_BODY:
-        vmovdqu64   (%rsi,%r8), %zmm16
-        vmovdqu64   64(%rsi,%r8), %zmm17
-        vmovdqu64   128(%rsi,%r8), %zmm18
-        vmovdqu64   192(%rsi,%r8), %zmm19
-        vmovdqu64   %zmm16, (%rdi,%r8)
-        vmovdqu64   %zmm17, 64(%rdi,%r8)
-        vmovdqu64   %zmm18, 128(%rdi,%r8)
-        vmovdqu64   %zmm19, 192(%rdi,%r8)
-        add         $256, %r8
-        cmp         %rcx, %r8
-        jb          .L_LOOP_ZMM_BODY
-
-        vmovdqu64   %zmm20, -256(%rdi,%rdx)
-        vmovdqu64   %zmm21, -192(%rdi,%rdx)
-        vmovdqu64   %zmm22, -128(%rdi,%rdx)
-        vmovdqu64   %zmm23, -64(%rdi,%rdx)
-        ret
-
-        // Forward copy with non-temporal stores to a 64-byte aligned
-        // destination, 256 bytes per iteration, when the buffers do not
-        // overlap. The first 64 and the last 256 bytes use ordinary stores.
-.L_NT:
-        mov         %rcx, %r8
-        neg         %r8                 # r8 = src - dst
-        cmp         %rdx, %r8
-        jb          .L_REP_AVOID        # src is less than n bytes after dst
-        lea         (%rsi,%rdx), %r10   # r10 = end of src
-        lea         (%rdi,%rdx), %r11   # r11 = end of dst
-        lea         64(%rdi), %rcx
-        and         $-64, %rcx
-        sub         %rdi, %rcx          # rcx = 1..64 bytes to the aligned dst
-
-        vmovdqu     (%rsi), %ymm0
-        vmovdqu     32(%rsi), %ymm1
-        vmovdqu     %ymm0, (%rdi)
-        vmovdqu     %ymm1, 32(%rdi)
-        add         %rcx, %rsi
-        add         %rcx, %rdi
-        sub         %rcx, %rdx
-        testb       F_PREFETCH, P_FLAGS
-        jnz         .L_NT_YMM_PF_BODY
-
-        .align      16
-.L_NT_YMM_BODY:
-        vmovdqu     (%rsi), %ymm0
-        vmovdqu     32(%rsi), %ymm1
-        vmovdqu     64(%rsi), %ymm2
-        vmovdqu     96(%rsi), %ymm3
-        vmovdqu     128(%rsi), %ymm4
-        vmovdqu     160(%rsi), %ymm5
-        vmovdqu     192(%rsi), %ymm6
-        vmovdqu     224(%rsi), %ymm7
-        vmovntdq    %ymm0, (%rdi)
-        vmovntdq    %ymm1, 32(%rdi)
-        vmovntdq    %ymm2, 64(%rdi)
-        vmovntdq    %ymm3, 96(%rdi)
-        vmovntdq    %ymm4, 128(%rdi)
-        vmovntdq    %ymm5, 160(%rdi)
-        vmovntdq    %ymm6, 192(%rdi)
-        vmovntdq    %ymm7, 224(%rdi)
-        add         $256, %rsi
-        add         $256, %rdi
-        sub         $256, %rdx
-        cmp         $256, %rdx
-        ja          .L_NT_YMM_BODY
-
-        jmp         .L_NT_TAIL
-
-        .align      16
-.L_NT_YMM_PF_BODY:
-        prefetcht0  2048(%rsi)
-        prefetcht0  2112(%rsi)
-        prefetcht0  2176(%rsi)
-        prefetcht0  2240(%rsi)
-        vmovdqu     (%rsi), %ymm0
-        vmovdqu     32(%rsi), %ymm1
-        vmovdqu     64(%rsi), %ymm2
-        vmovdqu     96(%rsi), %ymm3
-        vmovdqu     128(%rsi), %ymm4
-        vmovdqu     160(%rsi), %ymm5
-        vmovdqu     192(%rsi), %ymm6
-        vmovdqu     224(%rsi), %ymm7
-        vmovntdq    %ymm0, (%rdi)
-        vmovntdq    %ymm1, 32(%rdi)
-        vmovntdq    %ymm2, 64(%rdi)
-        vmovntdq    %ymm3, 96(%rdi)
-        vmovntdq    %ymm4, 128(%rdi)
-        vmovntdq    %ymm5, 160(%rdi)
-        vmovntdq    %ymm6, 192(%rdi)
-        vmovntdq    %ymm7, 224(%rdi)
-        add         $256, %rsi
-        add         $256, %rdi
-        sub         $256, %rdx
-        cmp         $256, %rdx
-        ja          .L_NT_YMM_PF_BODY
-
-.L_NT_TAIL:
-        sfence
-        vmovdqu     -256(%r10), %ymm0
-        vmovdqu     -224(%r10), %ymm1
-        vmovdqu     -192(%r10), %ymm2
-        vmovdqu     -160(%r10), %ymm3
-        vmovdqu     -128(%r10), %ymm4
-        vmovdqu     -96(%r10), %ymm5
-        vmovdqu     -64(%r10), %ymm6
-        vmovdqu     -32(%r10), %ymm7
-        vmovdqu     %ymm0, -256(%r11)
-        vmovdqu     %ymm1, -224(%r11)
-        vmovdqu     %ymm2, -192(%r11)
-        vmovdqu     %ymm3, -160(%r11)
-        vmovdqu     %ymm4, -128(%r11)
-        vmovdqu     %ymm5, -96(%r11)
-        vmovdqu     %ymm6, -64(%r11)
-        vmovdqu     %ymm7, -32(%r11)
-        vzeroupper
-        ret
-
-        // Keeps the backward loop below at the address it was measured at.
-        .skip       16, 0xcc
 .L_OVERLAP_BWD:
         # Save last 32 bytes.
         vmovdqu     -32(%rsi, %rdx), %ymm8
@@ -548,208 +271,10 @@ __folly_memcpy:
         vmovdqu     %ymm8, (%r9)
 
         vzeroupper
-        ret
+	ret
 
         .cfi_endproc
         .size       __folly_memcpy, .-__folly_memcpy
-
-// Runs before main and picks the copy parameters for the CPU from CPUID and
-// XGETBV. Tuned parameters need AVX-512F and AVX-512VL with the OS saving the
-// ZMM state, and ERMS; other CPUs keep the defaults above. nt_min is the size
-// of one L3 cache (CPUID leaf 4 on Intel, 0x8000001d on AMD) shifted right:
-// it scales with the L3 like glibc's non-temporal threshold. On Intel it is
-// the whole L3: on a Xeon Gold 6138 (27.5 MiB L3) non-temporal stores at
-// 16 MiB were 24% slower than rep movsb, from cache and from L3.
-//
-// Measured on Xeon 8339HC (Cooper Lake, family 6 model 0x55, which also covers
-// Skylake-SP and Cascade Lake), EPYC 9D64 (Zen 4c, family 0x19, the same core
-// as Zen 4) and EPYC 9D25 (Zen 5, family 0x1a).
-#define INTEL_FLAGS       $F_PREFETCH_BIT
-#define INTEL_REP_MIN     $1024
-#define INTEL_NT_SHIFT    $0          // only copies that cannot stay in L3
-#define ZEN4_FLAGS        $F_PREFETCH_BIT
-#define ZEN4_REP_MIN      $16384
-#define ZEN4_NT_SHIFT     $1
-#define ZEN5_FLAGS        $0
-#define ZEN5_REP_MIN      $2048
-#define ZEN5_ZMM_LO       $1024
-#define ZEN5_ZMM_LEN      $(32768 - 1024)
-#define ZEN5_NT_SHIFT     $1
-
-        .type       __folly_memcpy_init, @function
-__folly_memcpy_init:
-        .cfi_startproc
-        push        %rbx
-        .cfi_adjust_cfa_offset 8
-        .cfi_offset %rbx, -16
-
-        xor         %eax, %eax
-        cpuid
-        mov         %eax, %r8d          # r8d = highest standard leaf
-        mov         $4, %r9d            # r9d = cache parameters leaf
-        cmp         $0x68747541, %ebx   # "Auth"
-        jne         .L_INIT_NOT_AMD
-        cmp         $0x69746e65, %edx   # "enti"
-        jne         .L_INIT_DONE
-        cmp         $0x444d4163, %ecx   # "cAMD"
-        jne         .L_INIT_DONE
-        movq        $2048, P_REP_MIN
-        movq        $32, P_AVOID_WIN
-        mov         $0x8000001d, %r9d
-        jmp         .L_INIT_FEATURES
-
-.L_INIT_NOT_AMD:
-        cmp         $0x756e6547, %ebx   # "Genu"
-        jne         .L_INIT_DONE
-        cmp         $0x49656e69, %edx   # "ineI"
-        jne         .L_INIT_DONE
-        cmp         $0x6c65746e, %ecx   # "ntel"
-        jne         .L_INIT_DONE
-
-.L_INIT_FEATURES:
-        cmp         $7, %r8d
-        jb          .L_INIT_DONE
-        mov         $1, %eax
-        cpuid
-        bt          $27, %ecx           # OSXSAVE
-        jnc         .L_INIT_DONE
-        mov         %eax, %r10d         # r10d = family
-        shr         $8, %r10d
-        and         $0xf, %r10d
-        mov         %eax, %r11d         # r11d = model
-        shr         $4, %r11d
-        and         $0xf, %r11d
-        cmp         $6, %r10d
-        je          .L_INIT_EXT_MODEL
-        cmp         $0xf, %r10d
-        jne         .L_INIT_FAMILY_DONE
-        mov         %eax, %ecx
-        shr         $20, %ecx
-        and         $0xff, %ecx
-        add         %ecx, %r10d
-.L_INIT_EXT_MODEL:
-        mov         %eax, %ecx
-        shr         $12, %ecx
-        and         $0xf0, %ecx
-        or          %ecx, %r11d
-.L_INIT_FAMILY_DONE:
-
-        mov         $7, %eax
-        xor         %ecx, %ecx
-        cpuid
-        and         $0x80010200, %ebx   # AVX-512VL, AVX-512F, ERMS
-        cmp         $0x80010200, %ebx
-        jne         .L_INIT_DONE
-        xor         %ecx, %ecx
-        xgetbv
-        and         $0xe6, %eax         # SSE, AVX, opmask, ZMM_Hi256, Hi16_ZMM
-        cmp         $0xe6, %eax
-        jne         .L_INIT_DONE
-
-        cmp         $6, %r10d
-        je          .L_INIT_INTEL
-        cmp         $0x19, %r10d
-        je          .L_INIT_ZEN4
-        cmp         $0x1a, %r10d
-        jne         .L_INIT_DONE
-
-        movq        ZEN5_REP_MIN, P_REP_MIN
-        movq        ZEN5_ZMM_LO, P_ZMM_LO
-        movq        ZEN5_ZMM_LEN, P_ZMM_LEN
-        movq        ZEN5_FLAGS, P_FLAGS
-        mov         ZEN5_NT_SHIFT, %r8d
-        jmp         .L_INIT_NT
-
-.L_INIT_ZEN4:
-        movq        ZEN4_REP_MIN, P_REP_MIN
-        movq        ZEN4_FLAGS, P_FLAGS
-        mov         ZEN4_NT_SHIFT, %r8d
-        jmp         .L_INIT_NT
-
-.L_INIT_INTEL:
-        cmp         $0x55, %r11d
-        jne         .L_INIT_DONE
-        movq        INTEL_REP_MIN, P_REP_MIN
-        movq        INTEL_FLAGS, P_FLAGS
-        mov         INTEL_NT_SHIFT, %r8d
-
-        // nt_min = (size of one L3 cache) >> r8d, from the deterministic
-        // cache parameters leaf in r9d.
-.L_INIT_NT:
-        xor         %esi, %esi
-.L_INIT_NT_NEXT_CACHE:
-        mov         %r9d, %eax
-        mov         %esi, %ecx
-        cpuid
-        test        $0x1f, %al          # cache type, 0 = no more caches
-        jz          .L_INIT_DONE
-        shr         $5, %eax
-        and         $7, %eax            # cache level
-        cmp         $3, %eax
-        je          .L_INIT_NT_L3
-        inc         %esi
-        cmp         $16, %esi
-        jb          .L_INIT_NT_NEXT_CACHE
-        jmp         .L_INIT_DONE
-.L_INIT_NT_L3:
-        mov         %ecx, %ecx
-        inc         %rcx                # sets
-        mov         %ebx, %eax
-        and         $0xfff, %eax
-        inc         %eax                # line size
-        imul        %rax, %rcx
-        mov         %ebx, %eax
-        shr         $12, %eax
-        and         $0x3ff, %eax
-        inc         %eax                # partitions
-        imul        %rax, %rcx
-        shr         $22, %ebx
-        inc         %ebx                # ways
-        imul        %rcx, %rbx
-        mov         %r8d, %ecx
-        shr         %cl, %rbx
-        // At least 1 MiB, far above the 64 KiB below which nt_min is not
-        // checked, for CPUs or VMs that report a small L3.
-        mov         $(1 << 20), %eax
-        cmp         %rax, %rbx
-        cmovb       %rax, %rbx
-        mov         %rbx, P_NT_MIN
-        // The non-temporal check runs only for n >= rep_min.
-        cmp         P_REP_MIN, %rbx
-        jae         .L_INIT_DONE
-        mov         %rbx, P_REP_MIN
-
-.L_INIT_DONE:
-        pop         %rbx
-        .cfi_adjust_cfa_offset -8
-        .cfi_restore %rbx
-        ret
-        .cfi_endproc
-        .size       __folly_memcpy_init, .-__folly_memcpy_init
-
-        .section    .init_array,"aw"
-        .p2align    3
-        .quad       __folly_memcpy_init
-
-// Copy parameters, see the comment at the top. Global so that tests can force
-// each parameter set; the code above only uses the local name.
-        .data
-        .p2align    6
-        .globl      __folly_memcpy_params
-        .type       __folly_memcpy_params, @object
-        .size       __folly_memcpy_params, 80
-__folly_memcpy_params:
-.L_params:
-        .quad       1024                # rep_min
-        .quad       0                   # loop_max
-        .quad       0                   # unused
-        .quad       -1                  # nt_min
-        .quad       0                   # zmm_lo
-        .quad       0                   # zmm_len
-        .quad       -1                  # align_min
-        .quad       0                   # avoid_win
-        .quad       0                   # alias_win
-        .quad       0                   # flags
 
 #ifdef FOLLY_MEMCPY_IS_MEMCPY
         .weak       memcpy
