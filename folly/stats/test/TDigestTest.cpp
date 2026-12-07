@@ -573,3 +573,35 @@ INSTANTIATE_TEST_SUITE_P(
             std::make_pair(false, 10)),
         ::testing::Values(0.001, 0.01, 0.25, 0.50, 0.75, 0.99, 0.999),
         ::testing::Bool()));
+
+TEST(TDigest, MergeWithNaNValuesDoesNotCorruptMemory) {
+  const double qnan = std::numeric_limits<double>::quiet_NaN();
+  // Small batch (<= kRadixSortThreshold = 700) hits stack std::sort(in, in +
+  // n). Interleaving NaNs with descending finite values violates strict weak
+  // ordering and drives libstdc++ __unguarded_linear_insert out of bounds.
+  std::vector<double> smallVals;
+  smallVals.reserve(200);
+  for (int i = 0; i < 100; ++i) {
+    smallVals.push_back(double(100 - i));
+    smallVals.push_back(qnan);
+  }
+  TDigest dSmall = TDigest(100).merge(smallVals);
+  EXPECT_EQ(dSmall.count(), 100.0);
+  EXPECT_EQ(dSmall.min(), 1.0);
+  EXPECT_EQ(dSmall.max(), 100.0);
+
+  // Large batch (> 700) hits double_radix_sort_rec -> std::sort on <256
+  // buckets.
+  std::vector<double> largeVals;
+  largeVals.reserve(1000);
+  for (int i = 0; i < 800; ++i) {
+    largeVals.push_back(double(800 - i));
+  }
+  for (int i = 0; i < 200; ++i) {
+    largeVals.push_back(qnan);
+  }
+  TDigest dLarge = TDigest(100).merge(largeVals);
+  EXPECT_EQ(dLarge.count(), 800.0);
+  EXPECT_EQ(dLarge.min(), 1.0);
+  EXPECT_EQ(dLarge.max(), 800.0);
+}

@@ -17,6 +17,7 @@
 #include <folly/stats/detail/DoubleRadixSort.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 #include <glog/logging.h>
@@ -40,6 +41,7 @@ static void double_radix_sort_rec(
     uint64_t* buckets,
     uint8_t shift,
     bool inout,
+    bool mayHaveNaN,
     double* in,
     double* out) {
   // First pass: calculate bucket counts.
@@ -68,14 +70,31 @@ static void double_radix_sort_rec(
   if (shift < 56) {
     tot = 0;
     for (int i = 0; i < 256; i++) {
+      // At shift == 0, IEEE-754 NaNs map exclusively to bucket 0 (negative
+      // NaNs) or bucket 255 (positive NaNs); buckets 1..254 are guaranteed
+      // NaN-free and use plain operator< with zero NaN-check overhead.
+      const bool bucketMayHaveNaN =
+          shift == 0 ? (i == 0 || i == 255) : mayHaveNaN;
       if (buckets[i] < 256) {
-        std::sort(out + tot, out + tot + buckets[i]);
+        if (bucketMayHaveNaN) [[unlikely]] {
+          std::sort(out + tot, out + tot + buckets[i], [](double a, double b) {
+            return !std::isnan(a) && (std::isnan(b) || a < b);
+          });
+        } else {
+          std::sort(out + tot, out + tot + buckets[i]);
+        }
         if (!inout) {
           memcpy(in + tot, out + tot, buckets[i] * sizeof(double));
         }
       } else {
         double_radix_sort_rec(
-            buckets[i], buckets + 256, shift + 8, !inout, out + tot, in + tot);
+            buckets[i],
+            buckets + 256,
+            shift + 8,
+            !inout,
+            bucketMayHaveNaN,
+            out + tot,
+            in + tot);
       }
       tot += buckets[i];
     }
@@ -83,7 +102,7 @@ static void double_radix_sort_rec(
 }
 
 void double_radix_sort(uint64_t n, uint64_t* buckets, double* in, double* tmp) {
-  detail::double_radix_sort_rec(n, buckets, 0, false, in, tmp);
+  detail::double_radix_sort_rec(n, buckets, 0, false, true, in, tmp);
   DCHECK(std::is_sorted(in, in + n));
 }
 

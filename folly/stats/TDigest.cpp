@@ -252,6 +252,31 @@ void TDigest::clear() noexcept {
 TDigest TDigest::merge(Range<const double*> unsortedValues) const {
   auto n = unsortedValues.size();
 
+  auto copyNonNaN = [](Range<const double*> srcRange, double* dst) -> size_t {
+    const size_t count = srcRange.size();
+    const double* src = srcRange.data();
+    // Use an associative bitwise-OR reduction over (v != v) rather than a
+    // short-circuiting branch or FP sum so Clang unrolls and auto-vectorizes
+    // the NaN scan (e.g. AVX2 vcmpunordpd) alongside memcpy on the common
+    // NaN-free path.
+    uint32_t hasNaN = 0;
+    for (size_t i = 0; i < count; ++i) {
+      const double v = src[i];
+      dst[i] = v;
+      hasNaN |= static_cast<uint32_t>(v != v);
+    }
+    if (hasNaN) [[unlikely]] {
+      size_t validCount = 0;
+      for (size_t i = 0; i < count; ++i) {
+        if (!std::isnan(dst[i])) {
+          dst[validCount++] = dst[i];
+        }
+      }
+      return validCount;
+    }
+    return count;
+  };
+
   if (n > kRadixSortThreshold) {
     // Use radix sort if the set is large enough.  This implementation puts all
     // additional memory in the heap, so that if
@@ -269,17 +294,23 @@ TDigest TDigest::merge(Range<const double*> unsortedValues) const {
     p += n * sizeof(double);
     double* out = reinterpret_cast<double*>(p);
 
-    std::copy(unsortedValues.begin(), unsortedValues.end(), in);
-    detail::double_radix_sort(n, buckets, in, out);
+    const size_t validCount = copyNonNaN(unsortedValues, in);
+    if (validCount == 0) {
+      return *this;
+    }
+    detail::double_radix_sort(validCount, buckets, in, out);
 
-    return merge(sorted_equivalent, Range<const double*>(in, in + n));
+    return merge(sorted_equivalent, Range<const double*>(in, in + validCount));
   } else {
     // Set is small, prefer avoiding allocations. Temporary buffer is small
     // enough that we can keep it on the stack.
     double in[kRadixSortThreshold];
-    std::copy(unsortedValues.begin(), unsortedValues.end(), in);
-    std::sort(in, in + n);
-    return merge(sorted_equivalent, Range<const double*>(in, in + n));
+    const size_t validCount = copyNonNaN(unsortedValues, in);
+    if (validCount == 0) {
+      return *this;
+    }
+    std::sort(in, in + validCount);
+    return merge(sorted_equivalent, Range<const double*>(in, in + validCount));
   }
 }
 
