@@ -1187,6 +1187,25 @@ TEST(Observer, HazptrObserverExplicitDomain) {
   EXPECT_EQ(1, *obs.getSnapshot());
 }
 
+TEST(Observer, HazptrObserverExplicitDomainLocalSnapshotProtected) {
+  SimpleObservable<std::string> observable{"initial_payload_longer_than_sso"};
+  folly::hazptr_domain<> domain;
+  HazptrObserver obs{observable.getObserver(), domain};
+
+  // getLocalSnapshot() must protect State in the observer's custom domain
+  // (falling back from hazptr_local<1> to a domain-bound hazptr_holder) so
+  // domain.cleanup() does not reclaim State while the snapshot is alive.
+  {
+    auto snap = obs.getLocalSnapshot();
+    observable.setValue("updated_payload_longer_than_sso");
+    folly::observer_detail::ObserverManager::waitForAllUpdates();
+    domain.cleanup();
+    EXPECT_EQ(*snap, "initial_payload_longer_than_sso");
+  }
+  domain.cleanup();
+  EXPECT_EQ(*obs.getLocalSnapshot(), "updated_payload_longer_than_sso");
+}
+
 TEST(Observer, HazptrObserverRecursiveReclamation) {
   // in this scenario:
   // * in scope is a domain instance with no executor

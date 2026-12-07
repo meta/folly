@@ -17,6 +17,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 
 #include <folly/CppAttributes.h>
@@ -48,13 +49,54 @@ namespace observer {
  */
 template <typename T, template <typename> class Atom = std::atomic>
 class HazptrObserver {
+  struct LocalHolder {
+    explicit LocalHolder(uintptr_t taggedDomain)
+        : isDefaultDomain_((taggedDomain & uintptr_t{1}) != 0) {
+      if (isDefaultDomain_) {
+        new (&local_) hazptr_local<1, Atom>();
+      } else {
+        // Bottom bit is 0 for non-default domains, so taggedDomain is already
+        // the raw hazptr_domain<Atom>* with no unmasking needed.
+        new (&holder_) hazptr_holder<Atom>(folly::make_hazard_pointer(
+            *reinterpret_cast<hazptr_domain<Atom>*>(taggedDomain)));
+      }
+    }
+    LocalHolder(const LocalHolder&) = delete;
+    LocalHolder& operator=(const LocalHolder&) = delete;
+    LocalHolder(LocalHolder&&) = delete;
+    LocalHolder& operator=(LocalHolder&&) = delete;
+    ~LocalHolder() {
+      if (isDefaultDomain_) {
+        local_.~hazptr_local<1, Atom>();
+      } else {
+        holder_.~hazptr_holder<Atom>();
+      }
+    }
+
+    hazptr_holder<Atom>& get() {
+      return isDefaultDomain_ ? local_[0] : holder_;
+    }
+
+   private:
+    bool isDefaultDomain_;
+    union {
+      hazptr_local<1, Atom> local_;
+      hazptr_holder<Atom> holder_;
+    };
+  };
+
   template <typename Holder>
   struct HazptrSnapshot {
     template <typename State>
     explicit HazptrSnapshot(
         const Atom<State*>& state, hazptr_domain<Atom>& domain)
-        : holder_() {
-      make(holder_, domain);
+        : holder_(folly::make_hazard_pointer(domain)) {
+      ptr_ = get(holder_).protect(state)->snapshot_.get();
+    }
+
+    template <typename State>
+    explicit HazptrSnapshot(const Atom<State*>& state, uintptr_t taggedDomain)
+        : holder_(taggedDomain) {
       ptr_ = get(holder_).protect(state)->snapshot_.get();
     }
 
@@ -67,15 +109,11 @@ class HazptrObserver {
     const T* get() const [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] { return ptr_; }
 
    private:
-    static void make(hazptr_holder<Atom>& holder, hazptr_domain<Atom>& domain) {
-      holder = folly::make_hazard_pointer(domain);
-    }
-    static void make(hazptr_local<1, Atom>&, hazptr_domain<Atom>&) {}
     static hazptr_holder<Atom>& get(hazptr_holder<Atom>& holder) {
       return holder;
     }
-    static hazptr_holder<Atom>& get(hazptr_local<1>& holder) {
-      return holder[0];
+    static hazptr_holder<Atom>& get(LocalHolder& holder) {
+      return holder.get();
     }
 
     Holder holder_;
@@ -84,12 +122,12 @@ class HazptrObserver {
 
  public:
   using DefaultSnapshot = HazptrSnapshot<hazptr_holder<Atom>>;
-  using LocalSnapshot = HazptrSnapshot<hazptr_local<1>>;
+  using LocalSnapshot = HazptrSnapshot<LocalHolder>;
 
   explicit HazptrObserver(
       Observer<T> observer,
       hazptr_domain<Atom>& domain = default_hazptr_domain<Atom>())
-      : domain_{domain},
+      : taggedDomain_{tagDomain(domain)},
         observer_(observer),
         updateObserver_(
             makeObserver([o = std::move(observer), alive = alive_, this]() {
@@ -100,13 +138,13 @@ class HazptrObserver {
               }
               auto oldState = state_.exchange(
                   new State(snapshot), std::memory_order_acq_rel);
-              auto& domain = domain_;
+              auto& dom = this->domain();
               // Release the alive lock before retiring the old state to avoid a
               // potential deadlock due to inline hazptr reclamation
               alivePtr.unlock();
               // At this point, this instance may have already been destroyed
               if (oldState != nullptr) {
-                oldState->retire(domain);
+                oldState->retire(dom);
               }
               return folly::unit;
             })) {}
@@ -114,7 +152,7 @@ class HazptrObserver {
   // updateObserver_ captures this, so we cannot move it, hence only the copy
   // constructor is defined (moves will fall back to copy).
   HazptrObserver(const HazptrObserver& r)
-      : HazptrObserver(r.observer_, r.domain_) {}
+      : HazptrObserver(r.observer_, r.domain()) {}
   HazptrObserver& operator=(const HazptrObserver& r) {
     if (&r != this) {
       this->~HazptrObserver();
@@ -127,7 +165,7 @@ class HazptrObserver {
     *alive_->wlock() = false;
     auto* state = state_.load(std::memory_order_acquire);
     if (state) {
-      state->retire(domain_);
+      state->retire(domain());
     }
   }
 
@@ -136,7 +174,7 @@ class HazptrObserver {
       // Wait for updates
       updateObserver_.getSnapshot();
     }
-    return DefaultSnapshot(state_, domain_);
+    return DefaultSnapshot(state_, domain());
   }
 
   LocalSnapshot getLocalSnapshot() const {
@@ -144,7 +182,7 @@ class HazptrObserver {
       // Wait for updates
       updateObserver_.getSnapshot();
     }
-    return LocalSnapshot(state_, domain_);
+    return LocalSnapshot(state_, taggedDomain_);
   }
 
   /**
@@ -177,10 +215,25 @@ class HazptrObserver {
     Snapshot<T> snapshot_;
   };
 
+  static uintptr_t tagDomain(hazptr_domain<Atom>& domain) {
+    static_assert(alignof(hazptr_domain<Atom>) >= 2);
+    const auto addr = reinterpret_cast<uintptr_t>(&domain);
+    return &domain == &default_hazptr_domain<Atom>()
+        ? (addr | uintptr_t{1})
+        : addr;
+  }
+
+  hazptr_domain<Atom>& domain() const {
+    return *reinterpret_cast<hazptr_domain<Atom>*>(
+        taggedDomain_ & ~uintptr_t{1});
+  }
+
   Atom<State*> state_{nullptr};
   std::shared_ptr<Synchronized<bool>> alive_{
       std::make_shared<Synchronized<bool>>(true)};
-  hazptr_domain<Atom>& domain_;
+  // Pointer to hazptr_domain<Atom> with bottom bit set iff it is
+  // default_hazptr_domain<Atom>().
+  uintptr_t taggedDomain_;
   Observer<T> observer_;
   Observer<folly::Unit> updateObserver_;
 };
