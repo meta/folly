@@ -2240,9 +2240,6 @@ fb_dirsync_cpp_library(
 
 fb_dirsync_cpp_library(
     name = "virtual_executor",
-    headers = [
-        "VirtualExecutor.h",
-    ],
     use_raw_headers = True,
     exported_deps = [
         "//folly/executors:virtual_executor",

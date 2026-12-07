@@ -1384,7 +1384,6 @@ folly_add_library(
 
 folly_add_library(
   NAME virtual_executor
-  HEADERS VirtualExecutor.h
   EXPORTED_DEPS folly_executors_virtual_executor
 )
 
