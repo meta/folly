@@ -137,6 +137,7 @@ class AsyncStackTraceWithMetadataAwaitable {
 // Entries are ordered from leaf to root. The first entry describes the
 // currently executing instruction and has no metadata. Metadata from
 // `co_withMetadata` is attached to the visible wrapper entry.
+// See folly/docs/AsyncStackMetadata.md for the metadata capture contract.
 inline constexpr AsyncStackTraceWithMetadataAwaitable
     co_current_async_stack_trace_with_metadata = {};
 

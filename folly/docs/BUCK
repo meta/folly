@@ -8,6 +8,12 @@ load("@fbsource//xplat/folly/docs:defs.bzl", "copy", "html")
 oncall("fbcode_entropy_wardens_folly")
 
 fb_dirsync_rule(
+    name = "AsyncStackMetadata.html",
+    src = "AsyncStackMetadata.md",
+    fbcode_rule = html,
+)
+
+fb_dirsync_rule(
     name = "AtomicHashMap.html",
     src = "AtomicHashMap.md",
     fbcode_rule = html,

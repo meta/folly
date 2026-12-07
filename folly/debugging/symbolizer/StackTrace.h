@@ -64,9 +64,10 @@ ssize_t getStackTraceSafe(uintptr_t* addresses, size_t maxAddresses);
 ssize_t getStackTraceHeap(uintptr_t* addresses, size_t maxAddresses);
 
 /**
- * Get the current async stack trace into addresses, which has room for at least
- * maxAddresses frames. If no async operation is in progress, then this will
- * write 0 frames.
+ * Get the current async stack trace. `addresses` may be null when
+ * `maxAddresses` is zero; otherwise, it must have room for at least
+ * `maxAddresses` frames. If no async operation is in progress, this writes 0
+ * frames.
  *
  * This will include both async and non-async frames. For example, the stack
  * trace could look something like this:
@@ -89,12 +90,12 @@ getAsyncStackTraceSafe(uintptr_t* addresses, size_t maxAddresses);
  * frame. When `maxAddresses` is nonzero, both pointers must be non-null and
  * each array must have room for at least `maxAddresses` entries.
  *
- * A `co_withMetadata()` scope adds a visible wrapper frame. The corresponding
- * entry in `metadata` contains the scope's value; all other entries are empty.
- * Metadata markers are omitted from `addresses` and do not consume output
- * slots.
+ * `co_withMetadata()` values appear beside their visible wrapper frames;
+ * unannotated entries are empty. Metadata markers are omitted from
+ * `addresses` and do not consume output slots. See
+ * `folly/docs/AsyncStackMetadata.md` for the complete contract.
  *
- * Returns the number of entries written to both arrays.
+ * Returns the number of entries written to both arrays; never returns -1.
  *
  * Async-signal-safe, but likely slower.
  */

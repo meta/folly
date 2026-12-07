@@ -10,6 +10,10 @@ a brief description of each.
 Simple arena for memory allocation: multiple allocations get freed all
 at once. With threaded version.
 
+#### [Async-stack metadata](AsyncStackMetadata.md)
+
+Attach numeric context to a coroutine scope and read it from async stack traces.
+
 #### [`AtomicHashMap.h`](AtomicHashMap.md), `AtomicHashArray.h`, `AtomicLinkedList.h`, ...
 
 High-performance atomic data-structures. Many of these are built with very specific

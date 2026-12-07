@@ -61,6 +61,9 @@ WithMetadataTask<SemiAwaitable> withMetadataImpl(
 // Wraps an asynchronous operation in a visible async-stack scope and attaches
 // `metadata` to it. The returned task preserves the input's safety and
 // immediate-await properties.
+//
+// See folly/docs/AsyncStackMetadata.md for the full producer and reader
+// contract.
 template <typename SemiAwaitable>
 detail::WithMetadataTask<SemiAwaitable> co_withMetadata(
     std::uintptr_t metadata, SemiAwaitable semiAwaitable) {

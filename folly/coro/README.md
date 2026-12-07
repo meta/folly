@@ -55,6 +55,8 @@ int main() {
 * Full-compatibility with `folly::Future` and `folly::SemiFuture`
 * Asynchronous synchronization primitives (e.g. `coro::Baton`, `coro::Mutex`, `coro::SharedMutex`)
 * Compatible with other libraries based on C++20 coroutines
+* [Scoped async-stack metadata](../docs/AsyncStackMetadata.md) for profiler
+  and debugger context
 
 ## Overview
 
