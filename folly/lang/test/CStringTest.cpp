@@ -35,6 +35,16 @@ TEST_F(CStringTest, memrchr) {
 
   EXPECT_EQ(nullptr, folly::detail::memrchr_fallback(cdata, 'x', 6));
   EXPECT_EQ(nullptr, folly::detail::memrchr_fallback(mdata, 'x', 6));
+
+  EXPECT_EQ(nullptr, folly::detail::memrchr_fallback(cdata, 'f', 0));
+  EXPECT_EQ(nullptr, folly::detail::memrchr_fallback(mdata, 'f', 0));
+  EXPECT_EQ(
+      nullptr,
+      folly::detail::memrchr_fallback(
+          static_cast<const void*>(nullptr), 'a', 0));
+  EXPECT_EQ(
+      nullptr,
+      folly::detail::memrchr_fallback(static_cast<void*>(nullptr), 'a', 0));
 }
 
 TEST_F(CStringTest, strlcpy) {

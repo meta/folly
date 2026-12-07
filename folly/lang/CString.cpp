@@ -40,9 +40,9 @@ void* memrchr_fallback(void* s, int c, std::size_t len) noexcept {
 
 void const* memrchr_fallback(void const* s, int c, std::size_t len) noexcept {
   auto const ss = static_cast<unsigned char const*>(s);
-  for (auto it = ss + len - 1; it >= ss; --it) {
-    if (*it == static_cast<unsigned char>(c)) {
-      return it;
+  for (std::size_t i = len; i > 0; --i) {
+    if (ss[i - 1] == static_cast<unsigned char>(c)) {
+      return ss + (i - 1);
     }
   }
   return nullptr;
