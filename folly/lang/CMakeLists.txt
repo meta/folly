@@ -205,6 +205,11 @@ folly_add_library(
 )
 
 folly_add_library(
+  NAME pointer
+  HEADERS pointer.h
+)
+
+folly_add_library(
   NAME pretty
   HEADERS Pretty.h
   EXPORTED_DEPS

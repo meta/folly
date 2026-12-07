@@ -429,3 +429,10 @@ fb_dirsync_cpp_library(
     apple_sdks = (IOS, APPLETVOS, MACOSX, WATCHOS),
     use_raw_headers = True,
 )
+
+fb_dirsync_cpp_library(
+    name = "pointer",
+    headers = ["pointer.h"],
+    apple_sdks = (IOS, APPLETVOS, MACOSX, WATCHOS),
+    use_raw_headers = True,
+)

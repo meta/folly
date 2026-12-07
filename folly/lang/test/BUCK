@@ -327,3 +327,12 @@ fb_dirsync_cpp_unittest(
         "//folly/portability:gtest",
     ],
 )
+
+fb_dirsync_cpp_unittest(
+    name = "pointer_test",
+    srcs = ["pointer_test.cpp"],
+    deps = [
+        "//folly/lang:pointer",
+        "//folly/portability:gtest",
+    ],
+)
