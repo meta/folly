@@ -358,6 +358,21 @@ const PrettySuffix* const kPrettySuffixes[PRETTY_NUM_TYPES] = {
     kPrettyBitsMetricSuffixes,
 };
 
+// Base-unit suffixes carry trailing spaces ("s ", "B  ") so that prettyPrint
+// output lines up; accept them with or without that padding.
+int prettySuffixMatchLength(
+    std::string_view prettyString, const PrettySuffix& suffix) {
+  std::string_view padded(suffix.suffix);
+  if (prettyString.starts_with(padded)) {
+    return int(padded.size());
+  }
+  auto unpadded = padded.substr(0, padded.find_last_not_of(' ') + 1);
+  if (unpadded.size() < padded.size() && prettyString.starts_with(unpadded)) {
+    return int(unpadded.size());
+  }
+  return 0;
+}
+
 } // namespace
 
 std::string prettyPrint(double val, PrettyType type, bool addSpace) {
@@ -405,8 +420,9 @@ double prettyToDouble(
         longestPrefixLen = 0; // No characters to skip
         bestPrefixId = j;
       }
-    } else if (prettyString->starts_with(suffixes[j].suffix)) {
-      int suffixLen = int(strlen(suffixes[j].suffix));
+    } else if (int suffixLen =
+                   prettySuffixMatchLength(*prettyString, suffixes[j]);
+               suffixLen > 0) {
       // We are looking for a longest suffix matching prefix of the string
       // after numeric value. We need this in case suffixes have common prefix.
       if (suffixLen > longestPrefixLen) {

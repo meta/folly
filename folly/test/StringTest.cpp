@@ -614,6 +614,23 @@ TEST(PrettyToDouble, Basic) {
   EXPECT_EQ(testString, "x");
 }
 
+TEST(PrettyToDouble, BaseUnitWithoutPadding) {
+  // prettyPrint pads base-unit suffixes ("30s ", "512B "); parsing must not
+  // require the padding.
+  EXPECT_DOUBLE_EQ(30, prettyToDouble("30s", PRETTY_TIME));
+  EXPECT_DOUBLE_EQ(30, prettyToDouble("30s", PRETTY_TIME_HMS));
+  EXPECT_DOUBLE_EQ(5, prettyToDouble("5m", PRETTY_TIME_HMS) / 60);
+  EXPECT_DOUBLE_EQ(5e-3, prettyToDouble("5ms", PRETTY_TIME_HMS));
+  EXPECT_DOUBLE_EQ(512, prettyToDouble("512B", PRETTY_BYTES_METRIC));
+  EXPECT_DOUBLE_EQ(512, prettyToDouble("512 B", PRETTY_BYTES));
+  EXPECT_DOUBLE_EQ(512, prettyToDouble("512B", PRETTY_BYTES_IEC));
+  EXPECT_DOUBLE_EQ(512, prettyToDouble("512b", PRETTY_BITS_METRIC));
+
+  std::string_view rest = "30s ago";
+  EXPECT_DOUBLE_EQ(30, prettyToDouble(&rest, PRETTY_TIME));
+  EXPECT_EQ("ago", rest);
+}
+
 TEST(PrettyPrint, HexDump) {
   std::string a("abc\x00\x02\xa0", 6); // embedded NUL
   EXPECT_EQ(
