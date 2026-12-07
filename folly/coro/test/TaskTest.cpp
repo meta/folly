@@ -386,6 +386,17 @@ TEST_F(TaskTest, FutureTailCall) {
           })));
 }
 
+TEST_F(TaskTest, CoInvokeMemberFunctionPointer) {
+  struct Adder {
+    int base;
+    folly::coro::Task<int> add(int x) const { co_return base + x; }
+  };
+  const Adder adder{40};
+  EXPECT_EQ(
+      42,
+      folly::coro::blockingWait(folly::coro::co_invoke(&Adder::add, adder, 2)));
+}
+
 TEST_F(TaskTest, FutureRoundtrip) {
   folly::coro::blockingWait([]() -> folly::coro::Task<void> {
     co_yield folly::coro::co_result(

@@ -496,6 +496,7 @@ fb_dirsync_cpp_benchmark(
         "//folly:portability",
         "//folly/coro:blocking_wait",
         "//folly/coro:current_executor",
+        "//folly/coro:invoke",
         "//folly/coro:task",
     ],
 )
