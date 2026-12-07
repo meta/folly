@@ -18,6 +18,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <memory>
 
 #include <glog/logging.h>
@@ -33,6 +34,30 @@
 #include <folly/synchronization/detail/Spin.h>
 
 namespace folly {
+
+/// UnboundedQueueOptions
+///
+/// The queue publishes retired segments to the hazard pointer domain when their
+/// pending count exceeds `retire_buffer_limit`, which must be in [0, 255].
+/// SPSC queues do not buffer retired segments.
+///
+/// With a buffer limit of `N` and no overlapping retirements, only 1 in every
+/// `N + 1` segment retirements to the cohort pushes a batch to the domain.
+/// The default limit of 19 comes from the cohort and preserves the previous
+/// flush threshold of 20.
+///
+/// Lower limits leave fewer retired segments buffered when the queue goes idle,
+/// but increase pushes to the shared domain. Even though segments are untagged,
+/// a push can make the retiring thread run a domain reclamation pass to find
+/// unprotected, and therefore reclamation-safe, objects.
+///
+/// A larger buffer makes it more likely that consecutive retired segments
+/// are checked in the same hazard-pointer scan. Reclaiming a segment drops
+/// its reference to the next, so one pass can reclaim multiple unprotected
+/// segments in the chain.
+struct UnboundedQueueOptions {
+  uint8_t retire_buffer_limit = hazptr_obj_cohort_options{}.retire_buffer_limit;
+};
 
 /// UnboundedQueue supports a variety of options for unbounded
 /// dynamically expanding an shrinking queues, including variations of:
@@ -248,7 +273,8 @@ class UnboundedQueue {
     Atom<Segment*> head;
     Atom<Ticket> ticket;
     hazptr_obj_cohort<Atom> cohort;
-    explicit Consumer(Segment* s) : head(s), ticket(0) {
+    Consumer(Segment* s, hazptr_obj_cohort_options options)
+        : head(s), ticket(0), cohort(options) {
       s->set_cohort_no_tag(&cohort); // defined in hazptr_obj
     }
   };
@@ -266,8 +292,12 @@ class UnboundedQueue {
   using size_type = size_t;
 
   /** constructor */
-  UnboundedQueue()
-      : c_(new Segment(0)), p_(c_.head.load(std::memory_order_relaxed)) {}
+  UnboundedQueue() : UnboundedQueue(UnboundedQueueOptions{}) {}
+
+  explicit UnboundedQueue(UnboundedQueueOptions options)
+      : c_(new Segment(0),
+           {.retire_buffer_limit = options.retire_buffer_limit}),
+        p_(c_.head.load(std::memory_order_relaxed)) {}
 
   /** destructor */
   ~UnboundedQueue() {
