@@ -1754,6 +1754,13 @@ TEST(IOBuf, CoalesceEmptyBuffers) {
   EXPECT_TRUE(ByteRange(StringPiece("hello")) == br);
 }
 
+TEST(IOBuf, CreateChainRejectsZeroMaxBufCapacity) {
+  auto empty = IOBuf::createChain(0, 0);
+  ASSERT_NE(empty, nullptr);
+  EXPECT_EQ(empty->capacity(), 0u);
+  EXPECT_THROW(IOBuf::createChain(1, 0), std::invalid_argument);
+}
+
 TEST(IOBuf, CloneCoalescedChain) {
   auto b = IOBuf::createChain(1000, 100);
   b->advance(10);

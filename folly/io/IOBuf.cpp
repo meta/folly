@@ -446,6 +446,10 @@ unique_ptr<IOBuf> IOBuf::createSeparate(std::size_t capacity) {
 
 unique_ptr<IOBuf> IOBuf::createChain(
     size_t totalCapacity, std::size_t maxBufCapacity) {
+  if (totalCapacity > 0 && maxBufCapacity == 0) {
+    throw_exception<std::invalid_argument>(
+        "IOBuf::createChain: maxBufCapacity and totalCapacity disagree");
+  }
   unique_ptr<IOBuf> out =
       create(std::min(totalCapacity, size_t(maxBufCapacity)));
   size_t allocatedCapacity = out->capacity();
