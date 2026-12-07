@@ -24,6 +24,8 @@ jobs:
     runs-on: 16-core-ubuntu
     timeout-minutes: 60
     env:
+      CC: clang-21
+      CXX: clang++-21
       SCCACHE_GHA_ENABLED: "on"
     steps:
 
@@ -39,6 +41,17 @@ jobs:
       uses: mozilla-actions/sccache-action@v0.0.10
       with:
         version: "v0.14.0"
+
+    - name: Install clang 21
+      run: |
+        wget -qO /tmp/llvm.asc https://apt.llvm.org/llvm-snapshot.gpg.key
+        keys=$(gpg --show-keys --with-colons /tmp/llvm.asc | awk -F: '$1 == "pub" { pub = 1 } $1 == "fpr" && pub { print $10; pub = 0 }')
+        test "$keys" = 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
+        sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg /tmp/llvm.asc
+        codename=$(lsb_release -cs)
+        echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/$codename/ llvm-toolchain-$codename-21 main" | sudo tee /etc/apt/sources.list.d/llvm.list
+        sudo apt-get update
+        sudo apt-get install -y clang-21
 
     - name: Show disk space at start
       run: df -h
@@ -56,9 +69,9 @@ jobs:
       name: Query paths
       run: python3 build/fbcode_builder/getdeps.py --allow-system-packages query-paths --recursive --src-dir=. rebalancer  >> "$GITHUB_OUTPUT"
 
-    - name: Fetch clang19
-      if: ${{ steps.paths.outputs.clang19_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests clang19
+    - name: Fetch clang21
+      if: ${{ steps.paths.outputs.clang21_SOURCE }}
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests clang21
     - name: Fetch ninja
       if: ${{ steps.paths.outputs.ninja_SOURCE }}
       run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests ninja

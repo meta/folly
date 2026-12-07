@@ -1,0 +1,15 @@
+[manifest]
+name = clang21
+
+# Allow callers to claim clang21 is already on PATH by setting
+# CLANG21_PREINSTALLED=1 in the environment. Used by hosts that bring
+# their own toolchain (e.g. the manylinux CI container which installs
+# clang via a workflow pre-step).
+[preinstalled.env]
+CLANG21_PREINSTALLED
+
+[debs.os=linux]
+clang-21
+
+[rpms.os=linux]
+clang

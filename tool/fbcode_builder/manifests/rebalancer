@@ -32,6 +32,9 @@ PACKAGING_TEST=ON
 EXAMPLES=ON
 TESTS=ON
 
+[github.actions]
+clang_version = 21
+
 [dependencies]
 boost
 # Rebalancer only uses fbthrift's codegen + (de)serialization. Skip the RPC
@@ -49,11 +52,11 @@ sqlite3
 xxhash
 
 [dependencies.os=linux]
-clang19
+clang21
 
 [cmake.defines.os=linux]
-CMAKE_C_COMPILER=clang-19
-CMAKE_CXX_COMPILER=clang++-19
+CMAKE_C_COMPILER=clang-21
+CMAKE_CXX_COMPILER=clang++-21
 
 [shipit.strip]
 ^.*/fb/.*$
@@ -64,8 +67,8 @@ fbcode/algopt/rebalancer = algopt/rebalancer
 fbcode/algopt/lp = algopt/lp
 
 [dependencies.all(distro_family=rhel,distro_vers=9)]
-clang19
+clang21
 
 [cmake.defines.all(distro_family=rhel,distro_vers=9)]
-CMAKE_C_COMPILER=clang-19
-CMAKE_CXX_COMPILER=clang++-19
+CMAKE_C_COMPILER=clang-21
+CMAKE_CXX_COMPILER=clang++-21

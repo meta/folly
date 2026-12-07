@@ -43,11 +43,11 @@ re2
 xxhash
 
 [dependencies.os=linux]
-clang19
+clang21
 
 [cmake.defines.os=linux]
-CMAKE_C_COMPILER=clang-19
-CMAKE_CXX_COMPILER=clang++-19
+CMAKE_C_COMPILER=clang-21
+CMAKE_CXX_COMPILER=clang++-21
 
 [shipit.strip]
 ^.*/fb/.*$
@@ -61,8 +61,8 @@ fbcode/algopt/lp = algopt/lp
 fbcode/rebalancer/explorer = rebalancer/explorer
 
 [dependencies.all(distro_family=rhel,distro_vers=9)]
-clang19
+clang21
 
 [cmake.defines.all(distro_family=rhel,distro_vers=9)]
-CMAKE_C_COMPILER=clang-19
-CMAKE_CXX_COMPILER=clang++-19
+CMAKE_C_COMPILER=clang-21
+CMAKE_CXX_COMPILER=clang++-21
