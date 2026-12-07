@@ -16,6 +16,8 @@
 
 #include <folly/Try.h>
 
+#include <tuple>
+
 #include <glog/logging.h>
 
 #include <folly/Traits.h>
@@ -557,6 +559,21 @@ TEST(Try, makeTryWith) {
   auto result = makeTryWith(func);
   EXPECT_TRUE(result.hasValue());
   EXPECT_EQ(*result.value(), 1);
+}
+
+TEST(Try, makeTryWithNoUnwrapImmobileCallableAndResult) {
+  struct Immobile {
+    explicit Immobile(int v) : value(v) {}
+    Immobile(const Immobile&) = delete;
+    Immobile(Immobile&&) = delete;
+    Immobile& operator=(const Immobile&) = delete;
+    Immobile& operator=(Immobile&&) = delete;
+
+    int value;
+  };
+
+  auto callable = [capture = Immobile{42}] { return Immobile{capture.value}; };
+  static_cast<void>(makeTryWithNoUnwrap(std::move(callable)));
 }
 
 TEST(Try, makeTryWithThrow) {
