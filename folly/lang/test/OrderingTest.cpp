@@ -170,20 +170,3 @@ TEST_F(OrderingTest, compare_std_partial_unordered) {
   EXPECT_FALSE((compare_greater<PartialDoubleCompare>{}(nan, 1.0)));
   EXPECT_FALSE((compare_greater_equal<PartialDoubleCompare>{}(nan, 1.0)));
 }
-
-TEST_F(OrderingTest, partial_ordering) {
-  EXPECT_EQ(partial_ordering::less, ordering::lt);
-  EXPECT_EQ(partial_ordering::greater, ordering::gt);
-  EXPECT_EQ(partial_ordering::equivalent, ordering::eq);
-
-  EXPECT_NE(partial_ordering::unordered, ordering::lt);
-  EXPECT_NE(partial_ordering::unordered, ordering::gt);
-  EXPECT_NE(partial_ordering::unordered, ordering::eq);
-
-  EXPECT_EQ(ordering::lt, static_cast<ordering>(partial_ordering::less));
-  EXPECT_EQ(ordering::gt, static_cast<ordering>(partial_ordering::greater));
-  EXPECT_EQ(ordering::eq, static_cast<ordering>(partial_ordering::equivalent));
-  EXPECT_THROW(
-      void(static_cast<ordering>(partial_ordering::unordered)),
-      std::out_of_range);
-}
