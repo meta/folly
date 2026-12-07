@@ -17,6 +17,7 @@
 #include <folly/lang/Ordering.h>
 
 #include <compare>
+#include <limits>
 
 #include <folly/portability/GTest.h>
 
@@ -26,6 +27,19 @@ template <typename T>
 struct OddCompare {
   constexpr ordering operator()(T const& a, T const& b) const {
     return b < a ? ordering::lt : a < b ? ordering::gt : ordering::eq;
+  }
+};
+
+template <typename T>
+struct OddStdCompare {
+  constexpr std::strong_ordering operator()(T const& a, T const& b) const {
+    return (b <=> a);
+  }
+};
+
+struct PartialDoubleCompare {
+  constexpr std::partial_ordering operator()(double a, double b) const {
+    return (a <=> b);
   }
 };
 
@@ -103,6 +117,58 @@ TEST_F(OrderingTest, compare_greater_equal) {
   EXPECT_TRUE(op(3, 4));
   EXPECT_TRUE(op(3, 3));
   EXPECT_FALSE(op(4, 3));
+}
+
+TEST_F(OrderingTest, compare_equal_to_std) {
+  compare_equal_to<OddStdCompare<int>> op;
+  EXPECT_FALSE(op(3, 4));
+  EXPECT_TRUE(op(3, 3));
+  EXPECT_FALSE(op(4, 3));
+}
+
+TEST_F(OrderingTest, compare_not_equal_to_std) {
+  compare_not_equal_to<OddStdCompare<int>> op;
+  EXPECT_TRUE(op(3, 4));
+  EXPECT_FALSE(op(3, 3));
+  EXPECT_TRUE(op(4, 3));
+}
+
+TEST_F(OrderingTest, compare_less_std) {
+  compare_less<OddStdCompare<int>> op;
+  EXPECT_FALSE(op(3, 4));
+  EXPECT_FALSE(op(3, 3));
+  EXPECT_TRUE(op(4, 3));
+}
+
+TEST_F(OrderingTest, compare_less_equal_std) {
+  compare_less_equal<OddStdCompare<int>> op;
+  EXPECT_FALSE(op(3, 4));
+  EXPECT_TRUE(op(3, 3));
+  EXPECT_TRUE(op(4, 3));
+}
+
+TEST_F(OrderingTest, compare_greater_std) {
+  compare_greater<OddStdCompare<int>> op;
+  EXPECT_TRUE(op(3, 4));
+  EXPECT_FALSE(op(3, 3));
+  EXPECT_FALSE(op(4, 3));
+}
+
+TEST_F(OrderingTest, compare_greater_equal_std) {
+  compare_greater_equal<OddStdCompare<int>> op;
+  EXPECT_TRUE(op(3, 4));
+  EXPECT_TRUE(op(3, 3));
+  EXPECT_FALSE(op(4, 3));
+}
+
+TEST_F(OrderingTest, compare_std_partial_unordered) {
+  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_FALSE((compare_equal_to<PartialDoubleCompare>{}(nan, 1.0)));
+  EXPECT_TRUE((compare_not_equal_to<PartialDoubleCompare>{}(nan, 1.0)));
+  EXPECT_FALSE((compare_less<PartialDoubleCompare>{}(nan, 1.0)));
+  EXPECT_FALSE((compare_less_equal<PartialDoubleCompare>{}(nan, 1.0)));
+  EXPECT_FALSE((compare_greater<PartialDoubleCompare>{}(nan, 1.0)));
+  EXPECT_FALSE((compare_greater_equal<PartialDoubleCompare>{}(nan, 1.0)));
 }
 
 TEST_F(OrderingTest, partial_ordering) {
