@@ -191,6 +191,7 @@ folly_add_library(
     folly_constexpr_math
     folly_container_range_traits
     folly_lang_exception
+    folly_lang_pointer
     folly_memory_memory_resource
     folly_scope_guard
     folly_utility

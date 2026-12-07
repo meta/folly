@@ -80,6 +80,7 @@ fb_dirsync_cpp_library(
         "//folly:scope_guard",
         "//folly:utility",
         "//folly/lang:exception",
+        "//folly/lang:pointer",
         "//folly/memory:memory_resource",
     ],
 )

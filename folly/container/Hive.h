@@ -38,6 +38,7 @@
 #include <folly/Utility.h>
 #include <folly/container/range_traits.h>
 #include <folly/lang/Exception.h>
+#include <folly/lang/pointer.h>
 #include <folly/memory/MemoryResource.h>
 
 namespace folly {
@@ -53,14 +54,6 @@ struct hive_limits {
 };
 
 namespace detail {
-
-// Relational operators on pointers into distinct allocations are unspecified,
-// while std::less over pointers is required to be a total order.
-inline bool hive_pointer_in_range(
-    const void* pointer, const void* first, const void* last) noexcept {
-  auto less = std::less<const void*>{};
-  return !less(pointer, first) && less(pointer, last);
-}
 
 // The range a container may be built from or extended by: exactly the
 // standard's container-compatible-range<T>.
@@ -2406,8 +2399,8 @@ class hive {
   /// a live element at that address.
   static constexpr SkipType liveIndexOf(
       const Block* block, const T* element) noexcept {
-    const bool inUsedSlots = detail::hive_pointer_in_range(
-        element, block->slots, block->slots + block->used);
+    const bool inUsedSlots =
+        pointer_in_range(block->slots, block->slots + block->used, element);
     if (!inUsedSlots) {
       return kNullIndex;
     }
