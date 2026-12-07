@@ -34,7 +34,9 @@ int fcntl(int fd, int cmd, ...) {
       if (h != INVALID_HANDLE_VALUE) {
         DWORD flags;
         if (GetHandleInformation(h, &flags)) {
-          res = int(flags & HANDLE_FLAG_INHERIT);
+          // POSIX FD_CLOEXEC means do not inherit across exec; Win32
+          // HANDLE_FLAG_INHERIT is the opposite (1 = inherit, 0 = do not).
+          res = (flags & HANDLE_FLAG_INHERIT) ? 0 : FD_CLOEXEC;
         }
       }
       break;
@@ -43,8 +45,8 @@ int fcntl(int fd, int cmd, ...) {
       int flags = va_arg(args, int);
       HANDLE h = (HANDLE)_get_osfhandle(fd);
       if (h != INVALID_HANDLE_VALUE) {
-        if (SetHandleInformation(
-                h, HANDLE_FLAG_INHERIT, (DWORD)(flags & FD_CLOEXEC))) {
+        const DWORD inherit = (flags & FD_CLOEXEC) ? 0 : HANDLE_FLAG_INHERIT;
+        if (SetHandleInformation(h, HANDLE_FLAG_INHERIT, inherit)) {
           res = 0;
         }
       }

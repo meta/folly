@@ -17,6 +17,10 @@
 #include <folly/portability/Fcntl.h>
 #include <folly/portability/Unistd.h>
 
+#ifdef _WIN32
+#include <io.h>
+#endif
+
 #include <gtest/gtest.h>
 
 using namespace ::testing;
@@ -40,6 +44,36 @@ TEST(FcntlTest, OpenDevNull) {
     ASSERT_EQ(buf[2], 3);
     ASSERT_EQ(buf[3], 4);
   }
+
+  ASSERT_EQ(0, folly::fileops::close(fd));
+}
+
+TEST(FcntlTest, SetAndGetCloseOnExec) {
+  int fd = folly::fileops::open("/dev/null", O_RDWR);
+  ASSERT_GE(fd, 0);
+
+  // Setting FD_CLOEXEC must disable handle inheritance (and report FD_CLOEXEC
+  // back from F_GETFD), not enable inheritance.
+  ASSERT_EQ(0, fcntl(fd, F_SETFD, FD_CLOEXEC));
+  int flags = fcntl(fd, F_GETFD);
+  ASSERT_GE(flags, 0);
+  EXPECT_NE(0, flags & FD_CLOEXEC);
+#ifdef _WIN32
+  HANDLE h = reinterpret_cast<HANDLE>(_get_osfhandle(fd));
+  ASSERT_NE(INVALID_HANDLE_VALUE, h);
+  DWORD winFlags = 0;
+  ASSERT_TRUE(GetHandleInformation(h, &winFlags));
+  EXPECT_EQ(0u, winFlags & HANDLE_FLAG_INHERIT);
+#endif
+
+  ASSERT_EQ(0, fcntl(fd, F_SETFD, 0));
+  flags = fcntl(fd, F_GETFD);
+  ASSERT_GE(flags, 0);
+  EXPECT_EQ(0, flags & FD_CLOEXEC);
+#ifdef _WIN32
+  ASSERT_TRUE(GetHandleInformation(h, &winFlags));
+  EXPECT_NE(0u, winFlags & HANDLE_FLAG_INHERIT);
+#endif
 
   ASSERT_EQ(0, folly::fileops::close(fd));
 }
