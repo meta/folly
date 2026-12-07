@@ -36,11 +36,22 @@ std::string getOpenSSLErrorString(unsigned long err) {
 std::string asn1ToString(const ASN1_STRING* a) {
   auto strType = ASN1_STRING_type(a);
   if (strType == V_ASN1_UTF8STRING || strType == V_ASN1_OCTET_STRING) {
-    long len = ASN1_STRING_length(a);
-    int type, xclass;
     const unsigned char* data = ASN1_STRING_get0_data(a);
-    ASN1_get_object(&data, &len, &type, &xclass, len);
-    return std::string(reinterpret_cast<const char*>(data), len);
+    long len = ASN1_STRING_length(a);
+    if (!data || len <= 0) {
+      return std::string();
+    }
+    const unsigned char* body = data;
+    long bodyLen = 0;
+    int type, xclass;
+    // ASN1_get_object() reports a body that runs past the end of the value by
+    // setting 0x80 in its result, and it still writes the declared length. So
+    // the flag has to be checked before the length is used.
+    int ret = ASN1_get_object(&body, &bodyLen, &type, &xclass, len);
+    if ((ret & 0x80) || bodyLen < 0 || bodyLen > len - (body - data)) {
+      return std::string();
+    }
+    return std::string(reinterpret_cast<const char*>(body), bodyLen);
   } else {
     unsigned char* data = const_cast<unsigned char*>(ASN1_STRING_get0_data(a));
     int len = ASN1_STRING_length(a);

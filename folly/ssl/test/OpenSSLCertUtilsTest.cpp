@@ -210,11 +210,8 @@ static void validateTestCertWithSAN(X509* x509) {
   EXPECT_EQ("*.thirdexample.com", altNames[1]);
 }
 
-static void addCustomExt(
-    X509* x509, const std::string& oid, const std::string& data) {
-  std::string extValue("\x0C");
-  extValue.push_back(static_cast<char>(data.length()));
-  extValue.append(data);
+static void addExtWithRawValue(
+    X509* x509, const std::string& oid, const std::string& extValue) {
   folly::ssl::ASN1StrUniquePtr asn1String(ASN1_UTF8STRING_new());
   ASN1_STRING_set(asn1String.get(), extValue.c_str(), extValue.size());
   folly::ssl::ASN1ObjUniquePtr object(OBJ_txt2obj(oid.c_str(), 1));
@@ -228,6 +225,14 @@ static void addCustomExt(
     throw std::runtime_error(
         folly::to<std::string>("Could not add extension ", oid));
   }
+}
+
+static void addCustomExt(
+    X509* x509, const std::string& oid, const std::string& data) {
+  std::string extValue("\x0C");
+  extValue.push_back(static_cast<char>(data.length()));
+  extValue.append(data);
+  addExtWithRawValue(x509, oid, extValue);
 }
 
 TEST_P(OpenSSLCertUtilsTest, TestX509CN) {
@@ -469,6 +474,31 @@ TEST_P(OpenSSLCertUtilsTest, TestGetExtension) {
         folly::ssl::OpenSSLCertUtils::getExtension(*x509, name);
     EXPECT_EQ(extensionValues.size(), 1);
     EXPECT_EQ(extensionValues[0], value);
+  }
+}
+
+TEST_P(OpenSSLCertUtilsTest, TestExtensionWithTruncatedBody) {
+  auto x509 = readCertFromData(kTestCertWithSan);
+  EXPECT_NE(x509, nullptr);
+  // A UTF8String header that claims 127 bytes of content, with only 4 bytes
+  // present. Reading the declared length runs past the end of the value.
+  addExtWithRawValue(
+      x509.get(),
+      "1.2.3.4.3",
+      std::string(
+          "\x0C\x7f"
+          "abcd",
+          6));
+
+  auto values = folly::ssl::OpenSSLCertUtils::getExtension(*x509, "1.2.3.4.3");
+  ASSERT_EQ(values.size(), 1);
+  EXPECT_EQ(values[0], "");
+
+  for (const auto& [oid, value] :
+       folly::ssl::OpenSSLCertUtils::getAllExtensions(*x509)) {
+    if (oid == "1.2.3.4.3") {
+      EXPECT_EQ(value, "");
+    }
   }
 }
 
