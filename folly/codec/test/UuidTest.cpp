@@ -89,6 +89,21 @@ TEST_P(UuidParseTest, InvalidUuidWrongDashes) {
   EXPECT_EQ(result, folly::UuidParseCode::INVALID_CHAR);
 }
 
+TEST_P(UuidParseTest, FailedParseLeavesNoOutput) {
+  // The output buffer is resized before the input is validated, so a parse
+  // that stops in the middle must not leave the raw bytes of that buffer
+  // behind for a caller that ignores the result.
+  for (const std::string& input :
+       {std::string("123e4567-e89b-12d3-a456-42661417400z"),
+        std::string("z23e4567-e89b-12d3-a456-426614174000"),
+        std::string("123e4567e-89b-12d3-a456-426614174000")}) {
+    ASSERT_EQ(36, input.size());
+    std::string output = "untouched";
+    EXPECT_EQ(parse(output, input), folly::UuidParseCode::INVALID_CHAR);
+    EXPECT_EQ(output, "") << "left " << output.size() << " bytes for " << input;
+  }
+}
+
 TEST_P(UuidParseTest, InvalidUuidInvalidCharacters) {
   const std::string good_input = "123e4567-e89b-12d3-a456-42661417400f";
   std::string test_input{};

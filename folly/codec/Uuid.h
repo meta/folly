@@ -44,7 +44,14 @@ uuid_parse_generic(std::string& out, std::string_view s) {
     return UuidParseCode::WRONG_LENGTH;
   }
   folly::resizeWithoutInitialization(out, 16);
-  return buffer_to_buffer_func(out.data(), s.data());
+  auto code = buffer_to_buffer_func(out.data(), s.data());
+  if (code != UuidParseCode::SUCCESS) {
+    // The parse can stop in the middle, so part of the output is whatever the
+    // allocation held. Leave nothing behind for a caller that reads the output
+    // without checking the result.
+    out.clear();
+  }
+  return code;
 }
 
 // The case is a template parameter, not a runtime argument: picking it must
