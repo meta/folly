@@ -173,52 +173,10 @@ auto msvcSuppressAbortOnInvalidParams(Func func) -> decltype(func()) {
 }
 
 /**
- * Easy PCRE regex matching. Note that pattern must match the ENTIRE target,
- * so use .* at the start and end of the pattern, as appropriate.  See
- * http://regex101.com/ for a PCRE simulator.
- */
-#define EXPECT_PCRE_MATCH(pattern_stringpiece, target_stringpiece) \
-  EXPECT_PRED2(                                                    \
-      ::folly::test::detail::hasPCREPatternMatch,                  \
-      pattern_stringpiece,                                         \
-      target_stringpiece)
-#define EXPECT_NO_PCRE_MATCH(pattern_stringpiece, target_stringpiece) \
-  EXPECT_PRED2(                                                       \
-      ::folly::test::detail::hasNoPCREPatternMatch,                   \
-      pattern_stringpiece,                                            \
-      target_stringpiece)
-
-namespace detail {
-bool hasPCREPatternMatch(StringPiece pattern, StringPiece target);
-bool hasNoPCREPatternMatch(StringPiece pattern, StringPiece target);
-} // namespace detail
-
-/**
- * Use these patterns together with CaptureFD and EXPECT_PCRE_MATCH() to
- * test for the presence (or absence) of log lines at a particular level:
- *
- *   CaptureFD stderr(2);
- *   LOG(INFO) << "All is well";
- *   EXPECT_NO_PCRE_MATCH(glogErrOrWarnPattern(), stderr.readIncremental());
- *   LOG(ERROR) << "Uh-oh";
- *   EXPECT_PCRE_MATCH(glogErrorPattern(), stderr.readIncremental());
- */
-inline std::string glogErrorPattern() {
-  return ".*(^|\n)E[0-9].*";
-}
-inline std::string glogWarningPattern() {
-  return ".*(^|\n)W[0-9].*";
-}
-// Error OR warning
-inline std::string glogErrOrWarnPattern() {
-  return ".*(^|\n)[EW][0-9].*";
-}
-
-/**
  * Temporarily capture a file descriptor by redirecting it into a file.
  * You can consume its entire output thus far via read(), incrementally
  * via readIncremental(), or via callback using chunk_cob.
- * Great for testing logging (see also glog*Pattern()).
+ * Great for testing logging.
  */
 class CaptureFD {
  private:

@@ -16,9 +16,11 @@
 
 #include <folly/io/FsUtil.h>
 
+#include <algorithm>
 #include <array>
 #include <fstream>
 #include <random>
+#include <string_view>
 
 #include <fmt/core.h>
 #include <glog/logging.h>
@@ -26,7 +28,6 @@
 #include <folly/String.h>
 #include <folly/portability/GMock.h>
 #include <folly/portability/GTest.h>
-#include <folly/testing/TestUtil.h>
 
 using namespace folly;
 using namespace folly::fs;
@@ -45,6 +46,16 @@ class TempDir {
   TempDir() { fs::create_directory(path); }
   ~TempDir() { fs::remove_all(path); }
 };
+
+// Returns whether name is model with each '%' replaced by a lowercase hex
+// digit.
+bool matchesModel(std::string_view model, std::string_view name) {
+  auto matches = [](char m, char c) {
+    return m == '%' ? (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') : m == c;
+  };
+  return std::equal(
+      model.begin(), model.end(), name.begin(), name.end(), matches);
+}
 
 } // namespace
 
@@ -118,11 +129,10 @@ TEST(Simple, UniquePath) {
   constexpr auto tags =
       std::array{"foo", "bar", "baz", "cat", "dog", "bat", "rat", "tar", "bar"};
   auto const model = join("-%%-", tags);
-  auto const pattern = join("-[0-9a-f]{2}-", tags);
   std::unordered_set<std::string> paths;
   for (size_t i = 0; i < size; ++i) {
     auto res = std_fs_unique_path(std_fs::path(model)).string();
-    EXPECT_PCRE_MATCH(pattern, res);
+    EXPECT_TRUE(matchesModel(model, res)) << res;
     paths.insert(std::move(res));
   }
   EXPECT_EQ(size, paths.size());
@@ -130,11 +140,10 @@ TEST(Simple, UniquePath) {
 
 TEST(Simple, UniquePathDefaultModel) {
   constexpr auto size = size_t(1) << 10;
-  auto const pattern = "([0-9a-f]{4}-){3}[0-9a-f]{4}";
   std::unordered_set<std::string> paths;
   for (size_t i = 0; i < size; ++i) {
     auto res = std_fs_unique_path().string();
-    EXPECT_PCRE_MATCH(pattern, res);
+    EXPECT_TRUE(matchesModel("%%%%-%%%%-%%%%-%%%%", res)) << res;
     paths.insert(std::move(res));
   }
   EXPECT_EQ(size, paths.size());

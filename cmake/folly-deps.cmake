@@ -740,9 +740,8 @@ else ()
   set(FOLLY_BOOST_PROGRAM_OPTIONS "")
 endif ()
 
-# Likewise for the libraries that need Boost.Regex: JSONSchema, RegexMatchCache
-# and the PCRE matching in testing/TestUtil. Their installed headers don't
-# include Boost, and Boost.Regex is header-only, so a fetched one serves too.
+# Likewise for the libraries that need Boost.Regex: JSONSchema and
+# RegexMatchCache.
 if (TARGET Boost::regex)
   set(FOLLY_BUILD_REGEX ON)
   set(FOLLY_BOOST_REGEX regex)
@@ -750,8 +749,8 @@ else ()
   set(FOLLY_BUILD_REGEX OFF)
   set(FOLLY_BOOST_REGEX "")
   if (Boost_FOUND)
-    message(STATUS "Boost.Regex not found, so JSONSchema, RegexMatchCache, "
-                   "EXPECT_PCRE_MATCH and the tests that use them are left out.")
+    message(STATUS "Boost.Regex not found, so JSONSchema, RegexMatchCache "
+                   "and the tests that use them are left out.")
   endif ()
 endif ()
 

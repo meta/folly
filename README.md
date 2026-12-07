@@ -139,9 +139,9 @@ Optional dependencies enable more features:
   * gflags: flag parsing in `folly::Init` and `cli`.
   * OpenSSL: `folly/ssl` and `folly/io/async/ssl` (`-DFOLLY_BUILD_OPENSSL=ON`
     builds it).
-  * Boost: `JSONSchema`, `RegexMatchCache`, `EXPECT_PCRE_MATCH` and
-    `cli/ProgramOptions` (`-DFOLLY_FETCH_BOOST=ON` fetches it;
-    `ProgramOptions` needs an installed Boost).
+  * Boost: `JSONSchema`, `RegexMatchCache` and `cli/ProgramOptions`
+    (`-DFOLLY_FETCH_BOOST=ON` fetches it; `ProgramOptions` needs an installed
+    Boost).
   * Compression codecs (zlib, bzip2, LZMA, LZ4, zstd, Snappy), libsodium,
     libunwind, libiberty, libaio and liburing.
 

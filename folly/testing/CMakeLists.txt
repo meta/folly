@@ -21,11 +21,6 @@ folly_add_library(
   DEPS folly_portability_sockets
 )
 
-set(FOLLY_TESTING_TEST_UTIL_REGEX_DEPS)
-if (FOLLY_BUILD_REGEX)
-  list(APPEND FOLLY_TESTING_TEST_UTIL_REGEX_DEPS folly_testing_test_util_pcre)
-endif ()
-
 folly_add_library(
   NAME test_util
   SRCS TestUtil.cpp
@@ -43,23 +38,4 @@ folly_add_library(
     folly_io_fs_util
     folly_range
     folly_scope_guard
-    ${FOLLY_TESTING_TEST_UTIL_REGEX_DEPS}
 )
-
-# test_util_pcre requires Boost.Regex
-if (FOLLY_BUILD_REGEX)
-  folly_add_library(
-    NAME test_util_pcre
-    SRCS TestUtilPCRE.cpp
-    DEPS
-      Boost::regex
-      folly_range
-  )
-  set_property(
-    GLOBAL
-    APPEND
-    PROPERTY
-      FOLLY_MONOLITHIC_EXTERNAL_DEPS
-      Boost::regex
-  )
-endif ()

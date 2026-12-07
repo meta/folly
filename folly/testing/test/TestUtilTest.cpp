@@ -16,6 +16,8 @@
 
 #include <folly/testing/TestUtil.h>
 
+#include <initializer_list>
+#include <string_view>
 #include <system_error>
 
 #include <glog/logging.h>
@@ -277,43 +279,30 @@ TEST(ChangeToTempDir, ChangeDir) {
   EXPECT_EQ(pwd1, fs::current_path());
 }
 
-TEST(PCREPatternMatch, Simple) {
-  EXPECT_PCRE_MATCH(".*a.c.*", "gabca");
-  EXPECT_NO_PCRE_MATCH("a.c", "gabca");
-  EXPECT_NO_PCRE_MATCH(".*ac.*", "gabca");
-}
-
-TEST(CaptureFD, GlogPatterns) {
-  CaptureFD err(fileno(stderr));
-  LOG(INFO) << "All is well";
-  EXPECT_NO_PCRE_MATCH(glogErrOrWarnPattern(), err.readIncremental());
-  {
-    LOG(ERROR) << "Uh-oh";
-    auto s = err.readIncremental();
-    EXPECT_PCRE_MATCH(glogErrorPattern(), s);
-    EXPECT_NO_PCRE_MATCH(glogWarningPattern(), s);
-    EXPECT_PCRE_MATCH(glogErrOrWarnPattern(), s);
-  }
-  {
-    LOG(WARNING) << "Oops";
-    auto s = err.readIncremental();
-    EXPECT_NO_PCRE_MATCH(glogErrorPattern(), s);
-    EXPECT_PCRE_MATCH(glogWarningPattern(), s);
-    EXPECT_PCRE_MATCH(glogErrOrWarnPattern(), s);
-  }
-}
-
 TEST(CaptureFD, ChunkCob) {
+  // Returns whether all parts occur in s in the given order.
+  auto containsInOrder =
+      [](const std::string& s, std::initializer_list<std::string_view> parts) {
+        size_t pos = 0;
+        for (auto part : parts) {
+          pos = s.find(part, pos);
+          if (pos == std::string::npos) {
+            return false;
+          }
+          pos += part.size();
+        }
+        return true;
+      };
   std::vector<std::string> chunks;
   {
     CaptureFD err(fileno(stderr), [&](StringPiece p) {
       chunks.emplace_back(p.str());
       switch (chunks.size()) {
         case 1:
-          EXPECT_PCRE_MATCH(".*foo.*bar.*", p);
+          EXPECT_TRUE(containsInOrder(p.str(), {"foo", "bar"})) << p;
           break;
         case 2:
-          EXPECT_PCRE_MATCH("[^\n]*baz.*", p);
+          EXPECT_LT(p.find("baz"), p.find('\n')) << p;
           break;
         default:
           FAIL() << "Got too many chunks: " << chunks.size();
@@ -321,11 +310,11 @@ TEST(CaptureFD, ChunkCob) {
     });
     LOG(INFO) << "foo";
     LOG(INFO) << "bar";
-    EXPECT_PCRE_MATCH(".*foo.*bar.*", err.read());
+    EXPECT_TRUE(containsInOrder(err.read(), {"foo", "bar"}));
     auto chunk = err.readIncremental();
     EXPECT_EQ(chunks.at(0), chunk);
     LOG(INFO) << "baz";
-    EXPECT_PCRE_MATCH(".*foo.*bar.*baz.*", err.read());
+    EXPECT_TRUE(containsInOrder(err.read(), {"foo", "bar", "baz"}));
   }
   EXPECT_EQ(2, chunks.size());
 }

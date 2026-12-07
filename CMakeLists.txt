@@ -1260,6 +1260,10 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     traits_test.cpp
     DIRECTORY
     io/test/
+    TEST
+    io_fs_util_test
+    SOURCES
+    FsUtilTest.cpp
     BENCHMARK
     io_iobuf_benchmark
     WINDOWS_DISABLED
@@ -2106,6 +2110,10 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     SOURCES
     DynamicOtherTest.cpp
     TEST
+    json_dynamic_parser_test
+    SOURCES
+    DynamicParserTest.cpp
+    TEST
     json_dynamic_test
     SOURCES
     DynamicTest.cpp # MSVC Preprocessor stringizing raw string literals bug
@@ -2130,6 +2138,12 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     json_json_pointer_test
     SOURCES
     json_pointer_test.cpp
+    DIRECTORY
+    testing/test/
+    TEST
+    testing_test_util_test
+    SOURCES
+    TestUtilTest.cpp
   )
 
   folly_add_test_module(
@@ -2213,32 +2227,15 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     )
   endif ()
 
-  # These use Boost.Regex through TestUtil's EXPECT_PCRE_MATCH, or through
-  # JSONSchema and RegexMatchCache.
+  # These use Boost.Regex through JSONSchema and RegexMatchCache.
   if (FOLLY_BUILD_REGEX)
     folly_define_tests(
       DIRECTORY
-      io/test/
-      TEST
-      io_fs_util_test
-      SOURCES
-      FsUtilTest.cpp
-      DIRECTORY
       json/test/
-      TEST
-      json_dynamic_parser_test
-      SOURCES
-      DynamicParserTest.cpp
       TEST
       json_json_schema_test
       SOURCES
       JSONSchemaTest.cpp
-      DIRECTORY
-      testing/test/
-      TEST
-      testing_test_util_test
-      SOURCES
-      TestUtilTest.cpp
     )
     if (FOLLY_HAVE_OPENSSL)
       folly_define_tests(

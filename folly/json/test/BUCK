@@ -150,8 +150,8 @@ fb_dirsync_cpp_unittest(
     deps = [
         "//folly:optional",
         "//folly/json:dynamic_parser",
+        "//folly/portability:gmock",
         "//folly/portability:gtest",
-        "//folly/testing:test_util",
     ],
 )
 

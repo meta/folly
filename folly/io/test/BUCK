@@ -161,6 +161,5 @@ fb_dirsync_cpp_unittest(
         "//folly/io:fs_util",
         "//folly/portability:gmock",
         "//folly/portability:gtest",
-        "//folly/testing:test_util",
     ],
 )

@@ -17,10 +17,12 @@
 #include <folly/json/DynamicParser.h>
 
 #include <folly/Optional.h>
+#include <folly/portability/GMock.h>
 #include <folly/portability/GTest.h>
-#include <folly/testing/TestUtil.h>
 
 using namespace folly;
+using ::testing::HasSubstr;
+using ::testing::MatchesRegex;
 
 // NB Auto-conversions are exercised by all the tests, there's not a great
 // reason to test all of them explicitly, since any uncaught bugs will fail
@@ -43,10 +45,11 @@ void checkMaybeCoercedKeys(bool coerce, dynamic good_k, dynamic missing_k) {
 
   auto parse_error = errors.at("nested").at(coerce_fn(good_k));
   EXPECT_EQ(d.at(good_k), parse_error.at("value"));
-  EXPECT_PCRE_MATCH(".*failsauce.*", parse_error.at("error").getString());
+  EXPECT_THAT(parse_error.at("error").getString(), HasSubstr("failsauce"));
 
   auto key_error = errors.at("key_errors").at(coerce_fn(missing_k));
-  EXPECT_PCRE_MATCH(".*Couldn't find key .* in .*", key_error.getString());
+  EXPECT_THAT(
+      key_error.getString(), MatchesRegex(".*Couldn't find key .* in .*"));
 
   // clang-format off
   EXPECT_EQ(dynamic(dynamic::object
@@ -91,9 +94,10 @@ TEST(TestDynamicParser, OnErrorThrowError) {
     auto error = ex.error();
     const auto& message =
         error.at("nested").at("0").at("nested").at("int").at("error");
-    EXPECT_PCRE_MATCH(".*Invalid leading.*", message.getString());
-    EXPECT_PCRE_MATCH(
-        "DynamicParserParseError: .*Invalid leading.*", ex.what());
+    EXPECT_THAT(message.getString(), HasSubstr("Invalid leading"));
+    EXPECT_THAT(
+        ex.what(),
+        MatchesRegex("DynamicParserParseError: .*Invalid leading.*"));
     // clang-format off
     EXPECT_EQ(dynamic(dynamic::object
       ("nested", dynamic::object
@@ -215,16 +219,20 @@ TEST(TestDynamicParser, AllParserFeaturesSuccess) {
 // We can hit multiple key lookup errors, but only one parse error.
 template <typename Fn>
 void checkXYKeyErrorsAndParseError(
-    const dynamic& d, Fn fn, std::string key_re, std::string parse_re) {
+    const dynamic& d,
+    Fn fn,
+    std::string x_key_re,
+    std::string y_key_re,
+    std::string parse_re) {
   DynamicParser p(DynamicParser::OnError::RECORD, &d);
   fn(p);
   auto errors = p.releaseErrors();
   auto x_key_msg = errors.at("key_errors").at("x");
-  EXPECT_PCRE_MATCH(key_re, x_key_msg.getString());
+  EXPECT_THAT(x_key_msg.getString(), MatchesRegex(x_key_re));
   auto y_key_msg = errors.at("key_errors").at("y");
-  EXPECT_PCRE_MATCH(key_re, y_key_msg.getString());
+  EXPECT_THAT(y_key_msg.getString(), MatchesRegex(y_key_re));
   auto parse_msg = errors.at("error");
-  EXPECT_PCRE_MATCH(parse_re, parse_msg.getString());
+  EXPECT_THAT(parse_msg.getString(), MatchesRegex(parse_re));
   // clang-format off
   EXPECT_EQ(dynamic(dynamic::object
     ("key_errors", dynamic::object("x", x_key_msg)("y", y_key_msg))
@@ -243,7 +251,8 @@ TEST(TestDynamicParser, TestKeyAndParseErrors) {
         p.required("y", [&]() {}); // key
         p.arrayItems([&]() {}); // parse
       },
-      "Couldn't find key (x|y) .*",
+      "Couldn't find key x .*",
+      "Couldn't find key y .*",
       "^TypeError: .*");
   checkXYKeyErrorsAndParseError(
       dynamic::array(),
@@ -252,6 +261,7 @@ TEST(TestDynamicParser, TestKeyAndParseErrors) {
         p.optional("y", [&]() {}); // key
         p.objectItems([&]() {}); // parse
       },
+      "^TypeError: .*",
       "^TypeError: .*",
       "^TypeError: .*");
 }
@@ -265,10 +275,10 @@ TEST(TestDynamicParser, TestRequiredOptionalParseErrors) {
   p.required("y", [&](int64_t) {});
   p.required("z", [&](int64_t) { throw std::runtime_error("CUSTOM"); });
   auto errors = p.releaseErrors();
-  auto get_expected_error_fn = [&](const dynamic& k, std::string pcre) {
+  auto get_expected_error_fn = [&](const dynamic& k, std::string regex) {
     auto error = errors.at("nested").at(k);
     EXPECT_EQ(d.at(k), error.at("value"));
-    EXPECT_PCRE_MATCH(pcre, error.at("error").getString());
+    EXPECT_THAT(error.at("error").getString(), MatchesRegex(regex));
     return dynamic::object("value", d.at(k))("error", error.at("error"));
   };
   // clang-format off
@@ -292,7 +302,7 @@ void checkItemParseError(
   auto errors = p.releaseErrors();
   auto error = errors.at("nested").at(err_k);
   EXPECT_EQ(d.at(real_k), error.at("value"));
-  EXPECT_PCRE_MATCH(re, error.at("error").getString());
+  EXPECT_THAT(error.at("error").getString(), MatchesRegex(re));
   // clang-format off
   EXPECT_EQ(dynamic(dynamic::object("nested", dynamic::object(
     err_k, dynamic::object("value", d.at(real_k))("error", error.at("error"))
@@ -396,7 +406,7 @@ TEST(TestDynamicParser, TestRecordThrowOnDoubleParseErrors) {
     p.objectItems([&]() {});
     FAIL() << "Should throw on double-parsing a value with an error";
   } catch (const DynamicParserLogicError& ex) {
-    EXPECT_PCRE_MATCH(".*Overwriting error: TypeError: .*", ex.what());
+    EXPECT_THAT(ex.what(), HasSubstr("Overwriting error: TypeError: "));
   }
 }
 
@@ -409,10 +419,9 @@ TEST(TestDynamicParser, TestRecordThrowOnChangingValue) {
     p.objectItems([&]() {}); // Will detect the changed value
     FAIL() << "Should throw on second error with a changing value";
   } catch (const DynamicParserLogicError& ex) {
-    EXPECT_PCRE_MATCH(
-        // Accept 0 or null since folly used to mis-print null as 0.
-        ".*Overwriting value: (0|null) with 5 for error TypeError: .*",
-        ex.what());
+    EXPECT_THAT(
+        ex.what(),
+        HasSubstr("Overwriting value: null with 5 for error TypeError: "));
   }
 }
 
