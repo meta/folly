@@ -51,7 +51,6 @@ fb_dirsync_cpp_library(
         "//folly/system:thread_name",
     ],
     exported_deps = [
-        "fbsource//third-party/boost:boost",  # @manual
         "fbsource//third-party/glog:glog",
         ":async_base_fwd",
         ":delayed_destruction",
