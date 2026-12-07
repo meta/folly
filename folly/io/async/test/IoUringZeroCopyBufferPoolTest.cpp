@@ -373,6 +373,10 @@ TEST(IoUringZeroCopyBufferPoolTest, RequestedFlushDrainsRingBelowThreshold) {
   EXPECT_EQ(helper.getRingFreeCount(), 5);
   EXPECT_EQ(helper.getPendingBuffersSize(), 0);
 
+  helper.flushRefillQueueIfNeeded();
+  EXPECT_EQ(helper.getRingUsedCount(), 3);
+
+  pool->requestRefillQueueFlush();
   pool->requestRefillQueueFlush();
   EXPECT_TRUE(helper.isRefillFlushPending());
 

@@ -625,11 +625,12 @@ void IoUringZeroCopyBufferPoolImpl::requestRefillQueueFlush() noexcept {
 
 void IoUringZeroCopyBufferPoolImpl::flushRefillQueueIfNeeded(
     struct io_uring* ring, uint32_t zcrxId) noexcept {
-  if (!refillFlushPending_.exchange(false, std::memory_order_acq_rel)) {
+  if (!supportedFeatures_.flushRq ||
+      !refillFlushPending_.load(std::memory_order_relaxed)) {
     return;
   }
 
-  if (!supportedFeatures_.flushRq) {
+  if (!refillFlushPending_.exchange(false, std::memory_order_acq_rel)) {
     return;
   }
 
