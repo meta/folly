@@ -555,4 +555,23 @@ TEST(CommandLineParserTest, HelpMessage) {
   EXPECT_EQ(expectedSize, msg.size());
 }
 
+TEST(CommandLineParserTest, NonPositiveArgcDoesNotAccessOutOfBounds) {
+  Snapshot snap;
+  SettingsAccessorProxy proxy(snap);
+  char* emptyArgvStorage[] = {nullptr};
+  char** argv = emptyArgvStorage;
+  int argc = 0;
+  CommandLineParser parser(argc, argv, proxy);
+  EXPECT_EQ(parser.parse(), ArgParsingResult::OK);
+  EXPECT_EQ(argc, 0);
+  EXPECT_EQ(argv, emptyArgvStorage);
+
+  int negArgc = -1;
+  char** negArgv = emptyArgvStorage;
+  CommandLineParser negParser(negArgc, negArgv, proxy);
+  EXPECT_EQ(negParser.parse(), ArgParsingResult::OK);
+  EXPECT_EQ(negArgc, -1);
+  EXPECT_EQ(negArgv, emptyArgvStorage);
+}
+
 } // namespace folly::settings::test

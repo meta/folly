@@ -58,18 +58,32 @@ std::string_view stripPrefix(std::string_view str, char ch) {
 class CommandLineParser::Impl {
  public:
   explicit Impl(int& argc, char**& argv, SettingsAccessorProxy& flags_info)
-      : end_(argc), argc_(argc), argv_(argv), flagsInfo_(flags_info) {
+      : end_(argc > 0 ? argc : 0),
+        argc_(argc),
+        argv_(argv),
+        flagsInfo_(flags_info) {
+    if (argc <= 1 || argv_ == nullptr) {
+      pos_ = 0;
+      end_ = 0;
+      last_ = 0;
+      return;
+    }
     end_ =
         std::find_if(
             argv_ + pos_,
             argv_ + end_,
-            [](const auto& arg) { return std::strcmp(arg, "--") == 0; }) -
+            [](const auto& arg) {
+              return arg != nullptr && std::strcmp(arg, "--") == 0;
+            }) -
         argv_;
     last_ = end_;
   }
 
   ArgParsingResult parse() {
     result_ = ArgParsingResult::OK;
+    if (argc_ <= 1 || argv_ == nullptr) {
+      return result_;
+    }
 
     State state = parseFlagState();
     while (state) {
