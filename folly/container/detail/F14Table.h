@@ -817,11 +817,7 @@ struct alignas(constexpr_max(kRequiredVectorAlignment, alignof(ItemType)))
   // resolve the common no-match branch without waiting on the mask extraction.
   std::pair<SparseMaskIter, bool> tagMatchIter(uint8x16_t needleV) const {
     svbool_t pred = svwhilelt_b8_u32(0, kCapacity);
-    // Plain-NEON 16-byte load v.s. SVE predicated 12/14-byte load: some of the
-    // remaining bytes will be needed for outboundOverflowCount(). If they are
-    // already in a register from a 16-byte load, the optimizer will get these
-    // bytes from the register and avoid issuing an additional scalar load.
-    svuint8_t tagV = svset_neonq_u8(svundef_u8(), vld1q_u8(&tags_[0]));
+    svuint8_t tagV = svld1_u8(pred, &tags_[0]);
     svbool_t matchPred =
         svmatch_u8(pred, tagV, svset_neonq_u8(svundef_u8(), needleV));
     // get info from every byte into the bottom half of every uint16_t
@@ -842,9 +838,7 @@ struct alignas(constexpr_max(kRequiredVectorAlignment, alignof(ItemType)))
   template <typename F>
   FOLLY_F14_SVE_INLINE bool forEachTagMatch(uint8x16_t needleV, F func) const {
     svbool_t pred = svwhilelt_b8_u32(0, kCapacity);
-    // Plain-NEON 16-byte load v.s. SVE predicated 12/14-byte load: see matching
-    // line in tagMatchIter().
-    svuint8_t tagV = svset_neonq_u8(svundef_u8(), vld1q_u8(&tags_[0]));
+    svuint8_t tagV = svld1_u8(pred, &tags_[0]);
     svbool_t rem =
         svmatch_u8(pred, tagV, svset_neonq_u8(svundef_u8(), needleV));
     // svmatch and svbic both set the condition flags, so this test is free.
