@@ -20,6 +20,7 @@
 
 #include <memory>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -1147,3 +1148,59 @@ static_assert(!libstdcxx_fast_hash_v<std::unique_ptr<int>>);
 static_assert(!libstdcxx_fast_hash_v<std::shared_ptr<int>>);
 } // namespace
 #endif
+
+namespace {
+struct ThrowingHashKey {};
+} // namespace
+
+namespace folly {
+template <>
+struct hasher<ThrowingHashKey> {
+  [[noreturn]] size_t operator()(ThrowingHashKey const&) const {
+    throw std::runtime_error("hash");
+  }
+};
+} // namespace folly
+
+namespace {
+template <typename T>
+constexpr bool nothrow_hasher_v =
+    std::is_nothrow_invocable_v<folly::hasher<T>, T const&>;
+
+// The pair and tuple hashers are noexcept exactly when every member's hasher
+// is, wherever the member that can throw sits.
+using ThrowingSecond = std::pair<int, ThrowingHashKey>;
+using ThrowingLast = std::tuple<int, uint64_t, ThrowingHashKey>;
+static_assert(nothrow_hasher_v<std::pair<int, uint64_t>>);
+static_assert(nothrow_hasher_v<std::tuple<int, uint64_t, bool>>);
+static_assert(!nothrow_hasher_v<ThrowingSecond>);
+static_assert(!nothrow_hasher_v<ThrowingLast>);
+static_assert(!noexcept(folly::hash::detail::hash_sequence(
+    folly::detail::hash_one, 1, ThrowingHashKey{})));
+
+// Hashers that only read bytes or a pointer cannot throw.
+static_assert(nothrow_hasher_v<std::string>);
+static_assert(nothrow_hasher_v<std::string_view>);
+static_assert(nothrow_hasher_v<folly::cstring_view>);
+static_assert(nothrow_hasher_v<int*>);
+static_assert(nothrow_hasher_v<std::unique_ptr<int>>);
+static_assert(nothrow_hasher_v<std::shared_ptr<int>>);
+
+// hash_tuple can be evaluated at compile time.
+static_assert(
+    folly::hash::detail::hash_tuple(
+        folly::detail::hash_one, std::tuple<int, int>{1, 2}) ==
+    folly::hash::hash_128_to_64(
+        folly::hasher<int>{}(1), folly::hasher<int>{}(2)));
+} // namespace
+
+TEST(Hash, pairAndTupleHashersPropagateAMemberHasherException) {
+  // hash_sequence used to be noexcept whenever its first element's hasher was,
+  // so a throwing later member called std::terminate.
+  EXPECT_THROW(
+      folly::hasher<ThrowingSecond>{}(ThrowingSecond{1, {}}),
+      std::runtime_error);
+  EXPECT_THROW(
+      folly::hasher<ThrowingLast>{}(ThrowingLast{1, 2, {}}),
+      std::runtime_error);
+}

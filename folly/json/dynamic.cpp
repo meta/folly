@@ -361,7 +361,7 @@ FOLLY_ERASE D static_cast_unchecked(S s) {
 
 } // namespace
 
-std::size_t dynamic::hash() const {
+std::size_t dynamic::hash() const noexcept {
   switch (type()) {
     case NULLT:
       return 0xBAAAAAAD;

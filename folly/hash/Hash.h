@@ -91,18 +91,25 @@ constexpr uint64_t hash_sequence(const H& h, const T& v) noexcept(
 
 template <typename H, typename T, typename... Ts>
 constexpr uint64_t hash_sequence(
-    const H& h, const T& v, const Ts&... ts) noexcept(noexcept(h(v))) {
+    const H& h,
+    const T& v,
+    const Ts&... ts) noexcept(noexcept(h(v)) && (noexcept(h(ts)) && ...)) {
   return hash::hash_128_to_64(h(v), hash_sequence(h, ts...));
 }
 
 template <typename H, typename Tuple, size_t... Is>
-uint64_t hash_tuple_sequence(
-    const H& h, const Tuple& t, std::index_sequence<Is...>) {
+constexpr uint64_t hash_tuple_sequence(
+    const H& h,
+    const Tuple& t,
+    std::index_sequence<
+        Is...>) noexcept(noexcept(hash_sequence(h, std::get<Is>(t)...))) {
   return hash_sequence(h, std::get<Is>(t)...);
 }
 
 template <typename H, typename... Ts>
-constexpr uint64_t hash_tuple(const H& h, const std::tuple<Ts...>& t) {
+constexpr uint64_t
+hash_tuple(const H& h, const std::tuple<Ts...>& t) noexcept(noexcept(
+    hash_tuple_sequence(h, t, std::make_index_sequence<sizeof...(Ts)>()))) {
   return hash_tuple_sequence(h, t, std::make_index_sequence<sizeof...(Ts)>());
 }
 
@@ -492,7 +499,7 @@ struct hasher<std::string> {
   using folly_is_avalanching = std::true_type;
   using folly_libstdcxx_is_fast_hash = std::false_type;
 
-  size_t operator()(const std::string& key) const {
+  size_t operator()(const std::string& key) const noexcept {
     return static_cast<size_t>(
         hash::SpookyHashV2::Hash64(key.data(), key.size(), 0));
   }
@@ -505,7 +512,7 @@ struct hasher<std::string_view> {
   using folly_is_avalanching = std::true_type;
   using folly_libstdcxx_is_fast_hash = std::false_type;
 
-  size_t operator()(const std::string_view& key) const {
+  size_t operator()(const std::string_view& key) const noexcept {
     return static_cast<size_t>(
         hash::SpookyHashV2::Hash64(key.data(), key.size(), 0));
   }
@@ -549,7 +556,8 @@ struct hasher<std::pair<T1, T2>> {
   using folly_is_avalanching = std::true_type;
   using folly_libstdcxx_is_fast_hash = std::false_type;
 
-  size_t operator()(const std::pair<T1, T2>& key) const {
+  size_t operator()(const std::pair<T1, T2>& key) const noexcept(noexcept(
+      hash::detail::hash_sequence(detail::hash_one, key.first, key.second))) {
     return hash::detail::hash_sequence(detail::hash_one, key.first, key.second);
   }
 };
@@ -557,7 +565,8 @@ struct hasher<std::pair<T1, T2>> {
 template <typename... Ts>
 struct hasher<std::tuple<Ts...>> {
   using folly_libstdcxx_is_fast_hash = std::false_type;
-  size_t operator()(const std::tuple<Ts...>& key) const {
+  size_t operator()(const std::tuple<Ts...>& key) const
+      noexcept(noexcept(hash::detail::hash_tuple(detail::hash_one, key))) {
     return hash::detail::hash_tuple(detail::hash_one, key);
   }
 };
@@ -567,7 +576,7 @@ struct hasher<T*> {
   using folly_is_avalanching = hasher<std::uintptr_t>::folly_is_avalanching;
   using folly_libstdcxx_is_fast_hash = std::false_type;
 
-  size_t operator()(T* key) const {
+  size_t operator()(T* key) const noexcept {
     auto val = std::bit_cast<std::uintptr_t>(key);
     return hasher<decltype(val)>{}(val);
   }
@@ -578,7 +587,8 @@ struct hasher<std::unique_ptr<T>> {
   using folly_is_avalanching = typename hasher<T*>::folly_is_avalanching;
   using folly_libstdcxx_is_fast_hash = std::false_type;
 
-  size_t operator()(const std::unique_ptr<T>& key) const {
+  size_t operator()(const std::unique_ptr<T>& key) const
+      noexcept(noexcept(hasher<T*>{}(key.get()))) {
     return hasher<T*>{}(key.get());
   }
 };
@@ -588,7 +598,8 @@ struct hasher<std::shared_ptr<T>> {
   using folly_is_avalanching = typename hasher<T*>::folly_is_avalanching;
   using folly_libstdcxx_is_fast_hash = std::false_type;
 
-  size_t operator()(const std::shared_ptr<T>& key) const {
+  size_t operator()(const std::shared_ptr<T>& key) const
+      noexcept(noexcept(hasher<T*>{}(key.get()))) {
     return hasher<T*>{}(key.get());
   }
 };

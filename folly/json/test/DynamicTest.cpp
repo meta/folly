@@ -860,6 +860,12 @@ static_assert(!std::__is_fast_hash<std::hash<dynamic>>::value);
 static_assert(!std::__is_fast_hash<folly::detail::DynamicHasher>::value);
 #endif
 
+// Hashing a dynamic cannot throw.
+static_assert(noexcept(std::declval<dynamic const&>().hash()));
+static_assert(std::is_nothrow_invocable_v<std::hash<dynamic>, dynamic const&>);
+static_assert(
+    std::is_nothrow_invocable_v<folly::detail::DynamicHasher, dynamic const&>);
+
 TEST(Dynamic, HashDoesNotThrow) {
   for (const auto& value : getUniqueOrderedValuesForAllTypes()) {
     EXPECT_NO_THROW(std::hash<dynamic>()(value)) << value;

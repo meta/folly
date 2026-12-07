@@ -1147,7 +1147,7 @@ struct dynamic {
    * intentionally hash to the hash of INT64_MAX (2^63 - 1) given that a double
    * cannot represent this value.
    */
-  std::size_t hash() const;
+  std::size_t hash() const noexcept;
 
  private:
   friend struct const_dynamic_view;
@@ -1403,7 +1403,9 @@ template <>
 struct hash<::folly::dynamic> {
   using folly_is_avalanching = std::true_type;
 
-  size_t operator()(::folly::dynamic const& d) const { return d.hash(); }
+  size_t operator()(::folly::dynamic const& d) const noexcept {
+    return d.hash();
+  }
 };
 
 } // namespace std

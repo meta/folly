@@ -23,6 +23,7 @@
 #include <list>
 #include <random>
 #include <sstream>
+#include <utility>
 
 #include <glog/logging.h>
 
@@ -36,6 +37,12 @@
 #include <folly/portability/GMock.h>
 #include <folly/portability/GTest.h>
 #include <folly/test/TestUtils.h>
+
+// Reading a string's characters cannot throw, so generic code (such as F14's
+// choice of rehash) can rely on it.
+static_assert(noexcept(std::declval<folly::fbstring const&>().data()));
+static_assert(noexcept(std::declval<folly::fbstring const&>().c_str()));
+static_assert(noexcept(std::declval<folly::fbstring const&>().size()));
 
 using namespace std;
 using namespace folly;

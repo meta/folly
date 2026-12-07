@@ -341,7 +341,7 @@ class fbstring_core {
   }
 
   // In C++11 data() and c_str() are 100% equivalent.
-  const Char* data() const { return c_str(); }
+  const Char* data() const noexcept { return c_str(); }
 
   Char* data() { return c_str(); }
 
@@ -358,7 +358,7 @@ class fbstring_core {
     }
   }
 
-  const Char* c_str() const {
+  const Char* c_str() const noexcept {
     const Char* ptr = ml_.data_;
     // With this syntax, GCC and Clang generate a CMOV instead of a branch.
     ptr = (category() == Category::isSmall) ? small_ : ptr;
@@ -404,7 +404,7 @@ class fbstring_core {
 
   void push_back(Char c) { *expandNoinit(1, /* expGrowth = */ true) = c; }
 
-  size_t size() const {
+  size_t size() const noexcept {
     size_t ret = ml_.size_;
     if constexpr (kIsLittleEndian) {
       // We can save a couple instructions, because the category is
@@ -936,7 +936,7 @@ class dummy_fbstring_core {
       : backend_(another.backend_) {}
   dummy_fbstring_core(const Char* s, size_t n) : backend_(s, n) {}
   void swap(dummy_fbstring_core& rhs) { backend_.swap(rhs.backend_); }
-  const Char* data() const { return backend_.data(); }
+  const Char* data() const noexcept { return backend_.data(); }
   Char* mutableData() { return const_cast<Char*>(backend_.data()); }
   void shrink(size_t delta) {
     assert(delta <= size());
@@ -948,7 +948,7 @@ class dummy_fbstring_core {
     return backend_.data() + sz;
   }
   void push_back(Char c) { backend_.push_back(c); }
-  size_t size() const { return backend_.size(); }
+  size_t size() const noexcept { return backend_.size(); }
   size_t capacity() const { return backend_.capacity(); }
   bool isShared() const { return false; }
   size_t useCount() const { return 1; }
@@ -1230,7 +1230,9 @@ class basic_fbstring {
   }
 
   // C++11 21.4.4 capacity:
-  size_type size() const { return store_.size(); }
+  size_type size() const noexcept(noexcept(store_.size())) {
+    return store_.size();
+  }
 
   size_type length() const { return size(); }
 
@@ -1638,9 +1640,13 @@ class basic_fbstring {
 
   void swap(basic_fbstring& rhs) { store_.swap(rhs.store_); }
 
-  const value_type* c_str() const { return store_.c_str(); }
+  const value_type* c_str() const noexcept(noexcept(store_.c_str())) {
+    return store_.c_str();
+  }
 
-  const value_type* data() const { return c_str(); }
+  const value_type* data() const noexcept(noexcept(store_.c_str())) {
+    return c_str();
+  }
 
   value_type* data() { return store_.data(); }
 

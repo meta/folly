@@ -34,7 +34,7 @@ struct DynamicHasher {
   using is_transparent = void;
   using folly_is_avalanching = std::true_type;
 
-  size_t operator()(dynamic const& d) const { return d.hash(); }
+  size_t operator()(dynamic const& d) const noexcept { return d.hash(); }
 
   template <typename T>
     requires std::is_convertible_v<T, StringPiece>
