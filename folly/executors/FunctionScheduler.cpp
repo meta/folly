@@ -554,10 +554,10 @@ void FunctionScheduler::addFunctionToHeap(
 
   func->resetNextRunTime(steady_clock::now());
   functionsMap_.emplace(func->name, func.get());
-  functions_.push(func.release()); // heap takes ownership
-  if (running_) {
-    // Signal the running thread to wake up and see if it needs to change
-    // its current scheduling decision.
+  auto* added = func.release();
+  functions_.push(added); // heap takes ownership
+  // Wake the running thread only if its next deadline moved earlier.
+  if (running_ && functions_.top() == added) {
     runningCondvar_.notify_one();
   }
 }
