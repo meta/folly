@@ -471,7 +471,9 @@ struct TrivialCopyTemplateAssign {
   int value = 0;
   explicit TrivialCopyTemplateAssign(int v) : value(v) {}
   TrivialCopyTemplateAssign(const TrivialCopyTemplateAssign&) = default;
-  TrivialCopyTemplateAssign& operator=(TrivialCopyTemplateAssign&) = default;
+  // Keep the special member ineligible and nonviable for lvalue destinations.
+  TrivialCopyTemplateAssign& operator=(const TrivialCopyTemplateAssign&) && =
+      delete;
   template <typename U>
     requires std::same_as<U, TrivialCopyTemplateAssign>
   TrivialCopyTemplateAssign& operator=(const U& other) {
