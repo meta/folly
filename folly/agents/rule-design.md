@@ -70,6 +70,14 @@ Keep operational instructions direct and token-efficient. To decide whether a
 rule change needs a maintainer-note update, follow
 `{FA}/write/contributor-notes.md`.
 
+## Report experiments
+
+When reporting evidence for a rule change, show the exact intervention beside a
+representative pair of outputs on the same task, one under the rules in use
+before the investigation and one under the candidate. Explain what that
+difference means for the user's decision. Name any changes in inputs or workflow
+that could account for the result.
+
 ## Validate and review
 
 Use the cheapest evidence that covers each material effect the change can have,
