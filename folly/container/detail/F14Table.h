@@ -2397,7 +2397,10 @@ class F14Table : public Policy {
           auto i = iter.next();
           auto& srcItem = srcChunk->item(i);
           auto&& srcArg = std::forward<T>(src).buildArgForItem(srcItem);
-          auto const& srcKey = src.keyForValue(srcArg);
+          // Read the key through this table: for F14Vector, beforeBuild has
+          // already moved (or, for a copy, copied) src's values into ours, at
+          // the same indices.
+          auto const& srcKey = this->keyForValue(srcArg);
           auto hp = computeHash(srcKey);
           FOLLY_SAFE_CHECK(hp.second == srcChunk->tag(i), "");
           insertAtBlank(

@@ -2239,6 +2239,41 @@ TEST(F14Set, unequalAllocatorMoveThatThrowsEmptiesSource) {
 }
 #endif // FOLLY_F14_VECTOR_INTRINSICS_AVAILABLE
 
+namespace {
+// Homes every key in chunk 0, so the keys that do not fit overflow into
+// other chunks; the high bits still give the keys different tags.
+struct Chunk0StringHasher {
+  using folly_is_avalanching = std::true_type;
+  size_t operator()(std::string const& s) const {
+    return std::hash<std::string>{}(s) & ~size_t{0xFFFFFFFF};
+  }
+};
+} // namespace
+
+TEST(F14VectorSet, shrinkingUnequalAllocatorMoveFindsEveryKey) {
+  // An oversized source whose chunks host overflow is rebuilt into fewer
+  // chunks by rehashing each key, after its values have moved to the
+  // destination.
+  using A = IdentifiedAlloc<std::string>;
+  using S = F14VectorSet<std::string, Chunk0StringHasher, std::equal_to<>, A>;
+  S src{0, Chunk0StringHasher{}, std::equal_to<>{}, A{1}};
+  src.reserve(1000);
+  for (int i = 0; i < 40; ++i) {
+    src.insert(heapKey(i));
+  }
+  auto srcBuckets = src.bucket_count();
+  S dst{std::move(src), A{2}};
+#if FOLLY_F14_VECTOR_INTRINSICS_AVAILABLE
+  EXPECT_LT(dst.bucket_count(), srcBuckets);
+#else
+  (void)srcBuckets;
+#endif
+  EXPECT_EQ(dst.size(), 40);
+  for (int i = 0; i < 40; ++i) {
+    EXPECT_TRUE(dst.contains(heapKey(i))) << "key " << i;
+  }
+}
+
 #if FOLLY_F14_CONSTINIT_AVAILABLE
 template <typename Set>
 constinit Set constinitSet; // NOLINT
