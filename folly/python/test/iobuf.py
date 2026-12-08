@@ -17,6 +17,7 @@
 
 import array
 import ctypes
+import pickle
 import struct
 import unittest
 import weakref
@@ -24,12 +25,14 @@ import weakref
 from folly.build_mode import folly_is_asan_build, folly_is_debug_build
 from folly.iobuf import copy_from_buffer, IOBuf, WritableIOBuf
 from folly.python.test.iobuf_helper import (
+    FlagIgnoringReadOnlyBuffer,
     FortranOrderBuffer,
     get_empty_chain,
     get_empty_writable_chain,
     iobuf_from_strided_view,
     make_chain,
     make_oversized_chain,
+    RequestHonoringBuffer,
     SuboffsetBuffer,
     to_uppercase_string,
     to_uppercase_string_heap,
@@ -270,6 +273,24 @@ class WritableIOBufTests(unittest.TestCase):
         xb = WritableIOBuf(x)
         memoryview(xb)[:] = b"456"
         self.assertEqual(x, b"456")  # xb wrapped x, so by mutating xb we mutated x
+
+    def test_read_only_buffer_rejected(self) -> None:
+        data = bytes(bytearray(b"hello"))
+        # The last source ignores PyBUF_WRITABLE and exports read-only memory anyway.
+        sources = (
+            memoryview(data),
+            pickle.PickleBuffer(data),
+            FlagIgnoringReadOnlyBuffer(data),
+        )
+        for source in sources:
+            with self.assertRaises(BufferError):
+                WritableIOBuf(source)
+        self.assertEqual(data, b"hello")
+
+        # A source that exports writable memory when asked is still accepted.
+        honoring = RequestHonoringBuffer(bytearray(b"hello"))
+        memoryview(WritableIOBuf(honoring))[0] = ord("J")
+        self.assertEqual(bytes(memoryview(IOBuf(honoring))), b"Jello")
 
     def test_buffer_write_out_of_bounds(self) -> None:
         start = bytearray(9)

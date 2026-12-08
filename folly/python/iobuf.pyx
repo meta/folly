@@ -16,7 +16,7 @@ import sys
 from builtins import memoryview as py_memoryview
 from folly.executor cimport cAsyncioExecutor, get_running_executor
 from cpython cimport Py_buffer
-from cpython.buffer cimport PyBuffer_IsContiguous
+from cpython.buffer cimport PyBUF_WRITABLE, PyBuffer_IsContiguous
 from cpython.bytes cimport PyBytes_AS_STRING, PyBytes_FromStringAndSize
 from weakref import WeakValueDictionary
 from cpython.object cimport Py_LT, Py_LE, Py_EQ, Py_NE, Py_GT, Py_GE
@@ -339,7 +339,10 @@ cdef class WritableIOBuf(IOBuf):
         if isinstance(buffer, bytes):
             raise ValueError("Buffer must not be of type bytes.")
 
-        cdef memoryview view = memoryview(buffer, PyBUF_C_CONTIGUOUS)
+        cdef memoryview view = memoryview(buffer, PyBUF_C_CONTIGUOUS | PyBUF_WRITABLE)
+        # Some exporters ignore PyBUF_WRITABLE and hand back read-only memory anyway.
+        if view.view.readonly:
+            raise BufferError("WritableIOBuf needs a writable buffer")
         self._ours = from_python_buffer(view)
 
         self._this = self._ours.get()

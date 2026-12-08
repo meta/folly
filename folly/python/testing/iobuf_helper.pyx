@@ -20,6 +20,8 @@ from folly.iobuf cimport from_python_buffer
 from folly.iobuf cimport const_uchar, createChain, from_unique_ptr, IOBuf, wrapBuffer, WritableIOBuf, writable_from_unique_ptr
 from cython.view cimport memoryview
 from cpython.bytearray cimport PyByteArray_AS_STRING
+
+from cpython.buffer cimport PyBUF_WRITABLE, PyBuffer_FillInfo
 from cpython.bytes cimport PyBytes_AS_STRING
 from libcpp.memory cimport unique_ptr
 from libcpp.utility cimport move
@@ -149,6 +151,33 @@ cdef class FortranOrderBuffer:
         buffer.strides = self._strides
         buffer.suboffsets = NULL
         buffer.internal = NULL
+
+cdef class FlagIgnoringReadOnlyBuffer:
+    """Read-only exporter that ignores PyBUF_WRITABLE instead of refusing it."""
+    cdef bytes _data
+
+    def __cinit__(self, bytes data not None):
+        self._data = data
+
+    def __getbuffer__(self, Py_buffer *buffer, int flags):
+        PyBuffer_FillInfo(
+            buffer, self, PyBytes_AS_STRING(self._data), len(self._data), 1, flags & ~PyBUF_WRITABLE
+        )
+
+    def __releasebuffer__(self, Py_buffer *buffer):
+        pass
+
+
+cdef class RequestHonoringBuffer:
+    """Exports writable memory only when PyBUF_WRITABLE is requested, as the protocol expects."""
+    cdef bytearray _data
+
+    def __cinit__(self, bytearray data not None):
+        self._data = data
+
+    def __getbuffer__(self, Py_buffer *buffer, int flags):
+        cdef bint readonly = 0 if (flags & PyBUF_WRITABLE) else 1
+        PyBuffer_FillInfo(buffer, self, PyByteArray_AS_STRING(self._data), len(self._data), readonly, flags)
 
     def __releasebuffer__(self, Py_buffer *buffer):
         pass
