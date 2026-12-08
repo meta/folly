@@ -309,4 +309,70 @@ TEST_F(QuotientMultiSetTest, RunendRightBeforeFirstOccupiedRunend) {
   buildAndValidate(keys, 8, 0.95);
 }
 
+TEST_F(QuotientMultiSetTest, CorruptedMetadataAndBlockOffsetsRejected) {
+  // Build a minimal valid 1-block QuotientMultiSet so we know the exact
+  // layout (1 block of 32 bytes for remainderBits == 0 + 26-byte Metadata).
+  folly::QuotientMultiSetBuilder builder(8, 1, 0.95);
+  builder.insert(0);
+  folly::IOBufQueue q;
+  builder.close(q);
+  std::string valid;
+  q.appendToString(valid);
+
+  // Case 1: numBlocks * blockSize wraps mod 2^64 to match buffer size.
+  // With blockSize == 32 (remainderBits == 0), (1ULL << 59) + 1 blocks wraps
+  // to 32 bytes, bypassing the unchecked CHECK_EQ(data.size(), numBlocks *
+  // blockSize + sizeof(Metadata)) and allowing out-of-bounds block reads.
+  {
+    std::string wrapped(32 + 26, '\0');
+    uint64_t numBlocks = (uint64_t{1} << 59) + 1;
+    uint64_t numKeys = 1;
+    uint64_t divisor = 1;
+    uint8_t keyBits = 64;
+    uint8_t remainderBits = 0;
+    size_t off = 32;
+    memcpy(&wrapped[off], &numBlocks, 8);
+    memcpy(&wrapped[off + 8], &numKeys, 8);
+    memcpy(&wrapped[off + 16], &divisor, 8);
+    wrapped[off + 24] = static_cast<char>(keyBits);
+    wrapped[off + 25] = static_cast<char>(remainderBits);
+    EXPECT_THROW(
+        ([&] {
+          folly::QuotientMultiSet<> qms(wrapped);
+          (void)qms.equalRange(1000000);
+        }()),
+        std::invalid_argument);
+  }
+
+  // Case 2: divisor == 0 would trigger SIGFPE in getInverse(0).
+  {
+    std::string zeroDiv = valid;
+    uint64_t zero = 0;
+    memcpy(&zeroDiv[zeroDiv.size() - 10], &zero, 8);
+    EXPECT_THROW(folly::QuotientMultiSet<> qms(zeroDiv), std::invalid_argument);
+  }
+
+  // Case 3: corrupted block offset (firstRunend) pointing far past numBlocks_
+  // and missing runends must throw std::out_of_range rather than reading past
+  // the buffer in findRunend().
+  {
+    std::string badOffset = valid;
+    uint64_t hugeOffset = uint64_t{1} << 30;
+    // Block layout: payload(8), occupieds(8), offset(8), runends(8).
+    memcpy(&badOffset[16], &hugeOffset, 8);
+    folly::QuotientMultiSet<> qms(badOffset);
+    EXPECT_THROW((void)qms.equalRange(0), std::out_of_range);
+  }
+
+  // Case 4: sparse keyBits=64, divisor=1, numBlocks=1 buffer is valid; querying
+  // a key whose quotient exceeds numSlots_ must safely return an empty range.
+  {
+    std::string sparse = valid;
+    sparse[sparse.size() - 2] = static_cast<char>(64); // keyBits = 64
+    folly::QuotientMultiSet<> qms(sparse);
+    auto r = qms.equalRange(1000);
+    EXPECT_EQ(r.begin, r.end);
+  }
+}
+
 #endif // FOLLY_QUOTIENT_MULTI_SET_SUPPORTED

@@ -22,11 +22,14 @@
 #include <string>
 #include <utility>
 
+#include <stdexcept>
 #include <fmt/format.h>
 #include <folly/Portability.h>
 #include <folly/compression/Select64.h>
 #include <folly/lang/Bits.h>
 #include <folly/lang/BitsClass.h>
+
+#include <folly/lang/Exception.h>
 #include <folly/lang/SafeAssert.h>
 
 #include <glog/logging.h>
@@ -168,22 +171,40 @@ QuotientMultiSet<Instructions>::QuotientMultiSet(StringPiece data) {
   static_assert(
       kIsLittleEndian, "QuotientMultiSet requires little endianness.");
   StringPiece sp = data;
-  CHECK_GE(sp.size(), sizeof(Metadata));
+  if (sp.size() < sizeof(Metadata)) {
+    throw_exception<std::invalid_argument>(
+        "QuotientMultiSet: buffer smaller than Metadata");
+  }
   sp.advance(sp.size() - sizeof(Metadata));
   metadata_ = reinterpret_cast<const Metadata*>(sp.data());
   VLOG(2) << "Metadata: " << metadata_->debugString();
 
+  if (metadata_->divisor == 0) {
+    throw_exception<std::invalid_argument>(
+        "QuotientMultiSet: divisor must be non-zero");
+  }
+  if (metadata_->keyBits > 64 || metadata_->remainderBits > 56) {
+    throw_exception<std::invalid_argument>(
+        "QuotientMultiSet: invalid keyBits or remainderBits");
+  }
+
   numBlocks_ = metadata_->numBlocks;
+  remainderBits_ = metadata_->remainderBits;
+  blockSize_ = Block::blockSize(remainderBits_);
+  const size_t bodySize = data.size() - sizeof(Metadata);
+  if (numBlocks_ > std::numeric_limits<uint64_t>::max() / kBlockSize ||
+      numBlocks_ > bodySize / blockSize_ ||
+      numBlocks_ * blockSize_ != bodySize) {
+    throw_exception<std::invalid_argument>(
+        "QuotientMultiSet: metadata numBlocks does not match buffer size");
+  }
+
   numSlots_ = numBlocks_ * kBlockSize;
   divisor_ = metadata_->divisor;
   fraction_ = qms_detail::getInverse(divisor_);
   keyBits_ = metadata_->keyBits;
   maxKey_ = qms_detail::maxValue(keyBits_);
-  remainderBits_ = metadata_->remainderBits;
   remainderMask_ = qms_detail::maxValue(remainderBits_);
-  blockSize_ = Block::blockSize(remainderBits_);
-
-  CHECK_EQ(data.size(), numBlocks_ * blockSize_ + sizeof(Metadata));
   data_ = data.data();
 }
 
@@ -196,7 +217,7 @@ auto QuotientMultiSet<Instructions>::equalRange(uint64_t key) const
   const auto qr = qms_detail::getQuotientAndRemainder(key, divisor_, fraction_);
   const auto& quotient = qr.first;
   const auto& remainder = qr.second;
-  const size_t blockIndex = quotient / kBlockSize;
+  const uint64_t blockIndex = quotient / kBlockSize;
   const size_t offsetInBlock = quotient % kBlockSize;
 
   if (blockIndex >= numBlocks_) [[unlikely]] {
@@ -260,20 +281,26 @@ auto QuotientMultiSet<Instructions>::findRunend(
     uint64_t occupiedRank, uint64_t firstRunend) const
     -> std::pair<uint64_t, const Block*> {
   // Look for the right runend.
-  size_t slotBlockIndex = firstRunend / kBlockSize;
+  uint64_t slotBlockIndex = firstRunend / kBlockSize;
+  if (slotBlockIndex >= numBlocks_) {
+    throw_exception<std::out_of_range>(
+        "QuotientMultiSet: block offset out of range");
+  }
   auto block = getBlock(slotBlockIndex);
   uint64_t runendWord =
       block->runends & (uint64_t(-1) << (firstRunend % kBlockSize));
 
   while (true) {
-    DCHECK_LE(slotBlockIndex, numBlocks_);
-
     const size_t numRuns = Instructions::popcount(runendWord);
     if (numRuns > occupiedRank) [[likely]] {
       break;
     }
     occupiedRank -= numRuns;
     ++slotBlockIndex;
+    if (slotBlockIndex >= numBlocks_) {
+      throw_exception<std::out_of_range>(
+          "QuotientMultiSet: missing runend before end of blocks");
+    }
     block = getBlock(slotBlockIndex);
     runendWord = block->runends;
   }
@@ -313,6 +340,9 @@ bool QuotientMultiSet<Instructions>::Iterator::next() {
     pos_++;
   }
 
+  if (pos_ / kBlockSize >= qms_->numBlocks_) {
+    return setEnd();
+  }
   const Block* block = qms_->getBlock(pos_ / kBlockSize);
   uint64_t quotient =
       (occBlockIndex_ * kBlockSize + occOffsetInBlock_) * qms_->divisor_;
