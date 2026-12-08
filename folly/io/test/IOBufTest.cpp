@@ -2272,3 +2272,15 @@ TEST(IOBuf, WithMemoryResource) {
 }
 
 #endif /* FOLLY_HAS_MEMORY_RESOURCE */
+
+TEST(IOBuf, GoodSizeRejectsOverflowingCapacity) {
+  // Without checking minCapacity > kMaxIOBufSize, (minCapacity + 7) & ~7 +
+  // overhead wraps modulo 2^64 and returns a tiny size (e.g. 8 bytes) or
+  // underflows goodSize - overhead.
+  const size_t huge = std::numeric_limits<size_t>::max() - 7;
+  EXPECT_THROW(IOBuf::goodSize(huge), std::bad_alloc);
+  EXPECT_THROW(
+      IOBuf::goodSize(huge, IOBuf::CombinedOption::COMBINED), std::bad_alloc);
+  EXPECT_THROW(
+      IOBuf::goodSize(huge, IOBuf::CombinedOption::SEPARATE), std::bad_alloc);
+}

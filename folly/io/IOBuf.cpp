@@ -465,6 +465,9 @@ unique_ptr<IOBuf> IOBuf::createChain(
 }
 
 size_t IOBuf::goodSize(size_t minCapacity, CombinedOption combined) {
+  if (minCapacity > kMaxIOBufSize) {
+    throw_exception<std::bad_alloc>();
+  }
   if (combined == CombinedOption::DEFAULT) {
     combined = minCapacity <= kDefaultCombinedBufSize
         ? CombinedOption::COMBINED
