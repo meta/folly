@@ -47,9 +47,26 @@ HistogramBuckets<T, BucketT>::HistogramBuckets(
         "HistogramBuckets: min must be less than max: ", min_, " vs. ", max_));
   }
 
+  // The quotient has to be representable before it can be counted in
+  // buckets. For floating point types a tiny bucket size over a wide range
+  // runs past what an int64_t holds, and the conversion below is undefined.
+  // Note: double(INT64_MAX - 2) rounds up to 2^63, which is itself out of
+  // range for int64_t, so require strict inequality against 2^63 and ensure
+  // room for the +1 rounding and +2 sentinel buckets.
+  constexpr double kTwoTo63 = 9223372036854775808.0; // 0x1p63
+  const double quotient = double(max - min) / double(bucketSize);
+  if (!(quotient < kTwoTo63)) {
+    throw_exception<std::invalid_argument>(to<std::string>(
+        "HistogramBuckets: too many buckets between ", min, " and ", max));
+  }
+
   // Deliberately make this a signed type, because we're about
   // to compare it against max-min, which is nominally signed, too.
   int64_t numBuckets = int64_t((max - min) / bucketSize);
+  if (numBuckets > std::numeric_limits<int64_t>::max() - 3) {
+    throw_exception<std::invalid_argument>(to<std::string>(
+        "HistogramBuckets: too many buckets between ", min, " and ", max));
+  }
   // Round up if the bucket size does not fit evenly
   if (numBuckets * bucketSize < max - min) {
     ++numBuckets;
@@ -61,7 +78,10 @@ HistogramBuckets<T, BucketT>::HistogramBuckets(
 
 template <typename T, typename BucketType>
 size_t HistogramBuckets<T, BucketType>::getBucketIdx(ValueType value) const {
-  if (value < min_) {
+  // Negated form: NaN must land in the below-min bucket, and NaN >= min_ is
+  // false. Letting it through would convert NaN to an index, which is
+  // undefined and can read or write outside the bucket list.
+  if (!(value >= min_)) {
     return 0;
   } else if (value >= max_) {
     return buckets_.size() - 1;

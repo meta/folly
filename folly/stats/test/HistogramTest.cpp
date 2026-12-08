@@ -782,3 +782,25 @@ TEST(Histogram, RepeatedValueMatchesClampedLoop) {
   checkRepeatedAgainstReference<int64_t>(50'000, 1'000'000);
   checkRepeatedAgainstReference<uint64_t>(50'000, 1'000'000);
 }
+
+TEST(Histogram, NonFiniteValueIsBucketed) {
+  // NaN compares false against both bounds, so without a check it reaches
+  // the conversion from value to bucket index, which is undefined for NaN
+  // and can index outside the bucket list.
+  folly::Histogram<double> hist(1.0, 0.0, 100.0);
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  hist.addValue(nan);
+  EXPECT_EQ(1, hist.getBucketByIndex(0).count);
+  EXPECT_EQ(1, hist.computeTotalCount());
+
+  hist.addValue(-std::numeric_limits<double>::infinity());
+  EXPECT_EQ(2, hist.getBucketByIndex(0).count);
+  hist.addValue(std::numeric_limits<double>::infinity());
+  EXPECT_EQ(1, hist.getBucketByIndex(hist.getNumBuckets() - 1).count);
+}
+
+TEST(Histogram, TooManyBucketsThrows) {
+  // The number of buckets between these bounds does not fit in an int64_t.
+  EXPECT_THROW(
+      folly::Histogram<double>(1e-300, 0.0, 1e300), std::invalid_argument);
+}
