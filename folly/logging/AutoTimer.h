@@ -18,6 +18,7 @@
 
 #include <chrono>
 #include <string>
+#include <string_view>
 #include <type_traits>
 
 #include <fmt/format.h>
@@ -53,7 +54,7 @@ struct GoogleLogger;
  * was created.
  *
  * You can customize what you use as the logger and clock. The logger needs
- * to have an operator()(StringPiece, std::chrono::duration<double>) that
+ * to have an operator()(std::string_view, std::chrono::duration<double>) that
  * gets a message and a duration. The clock needs to model Clock from
  * std::chrono.
  *
@@ -92,7 +93,9 @@ class AutoTimer final {
     }
   }
 
-  DoubleSeconds log(StringPiece msg = "") { return logImpl(Clock::now(), msg); }
+  DoubleSeconds log(std::string_view msg = "") {
+    return logImpl(Clock::now(), msg);
+  }
 
   template <typename... Args>
   DoubleSeconds log(Args&&... args) {
@@ -109,7 +112,8 @@ class AutoTimer final {
  private:
   // We take in the current time so that we don't measure time to call
   // to<std::string> or format() in the duration.
-  DoubleSeconds logImpl(std::chrono::time_point<Clock> now, StringPiece msg) {
+  DoubleSeconds logImpl(
+      std::chrono::time_point<Clock> now, std::string_view msg) {
     auto duration = now - start_;
     if (duration >= minTimeToLog_) {
       logger_(msg, duration);
@@ -139,7 +143,7 @@ auto makeAutoTimer(
 template <GoogleLoggerStyle Style>
 struct GoogleLogger final {
   void operator()(
-      StringPiece msg, const std::chrono::duration<double>& sec) const {
+      std::string_view msg, const std::chrono::duration<double>& sec) const {
     if (msg.empty()) {
       return;
     }

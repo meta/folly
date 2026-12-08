@@ -16,20 +16,26 @@
 
 #include <folly/logging/AutoTimer.h>
 
+#include <array>
+#include <string_view>
+
 #include <folly/portability/GTest.h>
 
 using namespace folly;
 using namespace std;
 
 struct StubLogger {
-  void operator()(StringPiece msg, std::chrono::duration<double> sec) {
-    m = msg.str();
+  void operator()(std::string_view msg, std::chrono::duration<double> sec) {
+    data = msg.data();
+    m = std::string(msg);
     t = sec.count();
   }
+  static const char* data;
   static std::string m;
   static double t;
 };
 
+const char* StubLogger::data = nullptr;
 std::string StubLogger::m;
 double StubLogger::t = 0;
 
@@ -45,7 +51,7 @@ struct StubClock {
 int StubClock::t = 0;
 
 TEST(TestAutoTimer, HandleBasicClosure) {
-  auto logger = [](StringPiece mesg, auto sec) {
+  auto logger = [](std::string_view mesg, auto sec) {
     return StubLogger()(mesg, sec);
   };
   StubClock::t = 1;
@@ -73,6 +79,16 @@ TEST(TestAutoTimer, HandleBasic) {
   timer.logFormat(fmt::runtime("bar {}"), 5e-2);
   ASSERT_EQ("bar 0.05", StubLogger::m);
   ASSERT_EQ(0, StubLogger::t);
+
+  const std::array<char, 3> bytes{'f', '\0', 'x'};
+  const std::string_view sv(bytes.data(), bytes.size());
+  ASSERT_EQ(std::chrono::duration<double>::zero(), timer.log(sv));
+  ASSERT_EQ(std::string("f\0x", 3), StubLogger::m);
+  ASSERT_EQ(
+      static_cast<const void*>(bytes.data()),
+      static_cast<const void*>(StubLogger::data));
+  ASSERT_EQ(std::chrono::duration<double>::zero(), timer.log());
+  ASSERT_TRUE(StubLogger::m.empty());
 }
 
 TEST(TestAutoTimer, HandleLogOnDestruct) {
@@ -93,7 +109,7 @@ TEST(TestAutoTimer, HandleRealTimerClosure) {
   auto t = makeAutoTimer(
       "Third message on destruction",
       std::chrono::duration<double>::zero(),
-      [](StringPiece mesg, auto sec) {
+      [](std::string_view mesg, auto sec) {
         GoogleLogger<GoogleLoggerStyle::PRETTY>()(mesg, sec);
       });
   t.log("First message");
@@ -129,7 +145,7 @@ TEST(TestAutoTimer, MovedObjectDestructionDoesntLog) {
         "END",
         std::chrono::duration<double>::zero(),
         [&expectedMsgs,
-         &current](StringPiece msg, const std::chrono::duration<double>&) {
+         &current](std::string_view msg, const std::chrono::duration<double>&) {
           EXPECT_EQ(expectedMsgs.at(current), msg);
           current++;
         });
