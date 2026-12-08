@@ -44,6 +44,7 @@
 #include <folly/lang/CheckedMath.h>
 #include <folly/lang/Exception.h>
 #include <folly/lang/Ordering.h>
+#include <folly/lang/pointer.h>
 #include <folly/memory/Malloc.h>
 
 #include <compare>
@@ -872,7 +873,9 @@ inline Char* fbstring_core<Char>::expandNoinit(
   size_t sz, newSz;
   if (category() == Category::isSmall) {
     sz = smallSize();
-    newSz = sz + delta;
+    if (!folly::checked_add(&newSz, sz, delta)) {
+      throw_exception<std::length_error>("");
+    }
     if (!disableSSO && FOLLY_LIKELY(newSz <= maxSmallSize)) {
       setSmallSize(newSz);
       return small_ + sz;
@@ -881,7 +884,9 @@ inline Char* fbstring_core<Char>::expandNoinit(
         expGrowth ? std::max(newSz, 2 * maxSmallSize) : newSz, disableSSO);
   } else {
     sz = ml_.size_;
-    newSz = sz + delta;
+    if (!folly::checked_add(&newSz, sz, delta)) {
+      throw_exception<std::length_error>("");
+    }
     if (newSz > capacity()) [[unlikely]] {
       // ensures not shared
       reserve(expGrowth ? std::max(newSz, 1 + capacity() * 3 / 2) : newSz);
@@ -2026,19 +2031,20 @@ FOLLY_NOINLINE basic_fbstring<E, T, A, S>& basic_fbstring<E, T, A, S>::append(
   }
   auto const oldSize = size();
   auto const oldData = data();
+
+  // Check for aliasing (rare) before expandNoinit() can free oldData. Include
+  // the NUL terminator at oldData + oldSize, which is part of the readable
+  // range (for example append(c_str() + size(), 1)).
+  const bool aliased =
+      folly::pointer_in_range(oldData, oldData + oldSize + 1, s);
+  const size_type aliasOffset = aliased ? size_type(s - oldData) : 0;
+
   auto pData = store_.expandNoinit(n, /* expGrowth = */ true);
 
-  // Check for aliasing (rare). We could use "<=" here but in theory
-  // those do not work for pointers unless the pointers point to
-  // elements in the same array. For that reason we use
-  // std::less_equal, which is guaranteed to offer a total order
-  // over pointers. See discussion at http://goo.gl/Cy2ya for more
-  // info.
-  std::less_equal<const value_type*> le;
-  if (le(oldData, s) && !le(oldData + oldSize, s)) [[unlikely]] {
-    assert(le(s + n, oldData + oldSize));
+  if (aliased) [[unlikely]] {
+    assert(aliasOffset + n <= oldSize + 1);
     // expandNoinit() could have moved the storage, restore the source.
-    s = data() + (s - oldData);
+    s = data() + aliasOffset;
     fbstring_detail::podMove(s, s + n, pData);
   } else {
     fbstring_detail::podCopy(s, s + n, pData);

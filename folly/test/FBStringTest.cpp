@@ -2205,3 +2205,32 @@ TEST(FBString, SpaceshipOperator) {
   EXPECT_TRUE((a <=> "0") == std::strong_ordering::greater);
   EXPECT_TRUE(("0" <=> a) == std::strong_ordering::less);
 }
+
+TEST(FBString, appendOverflowThrows) {
+  // Without an overflow check in expandNoinit(), sz + delta wraps to a small
+  // number so no room is allocated and podFill() writes past the buffer.
+  fbstring smallStr = "abcde";
+  EXPECT_THROW(
+      smallStr.append(std::numeric_limits<size_t>::max() - 2, 'x'),
+      std::length_error);
+  EXPECT_EQ("abcde", smallStr);
+
+  fbstring medStr(100, 'a');
+  EXPECT_THROW(
+      medStr.append(std::numeric_limits<size_t>::max() - 50, 'x'),
+      std::length_error);
+  EXPECT_EQ(100u, medStr.size());
+}
+
+TEST(FBString, appendOwnTerminatorAfterGrowth) {
+  // The NUL terminator at data() + size() is readable. Fill the buffer to its
+  // exact capacity so append() has to reallocate, then append that terminator.
+  // If the alias check excludes the terminator, podCopy() reads freed memory.
+  fbstring str(40, 'a');
+  str.append(str.capacity() - str.size(), 'a');
+  ASSERT_EQ(str.size(), str.capacity());
+  const size_t oldSize = str.size();
+  str.append(str.data() + str.size(), 1);
+  EXPECT_EQ(oldSize + 1, str.size());
+  EXPECT_EQ('\0', str[oldSize]);
+}
