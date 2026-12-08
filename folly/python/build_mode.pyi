@@ -14,3 +14,4 @@
 
 folly_is_debug_build: bool
 folly_is_tsan_build: bool
+folly_is_asan_build: bool

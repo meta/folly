@@ -14,6 +14,17 @@ oncall("fbcode_entropy_wardens_folly")
 
 fb_dirsync_rule(
     # @autodeps-skip
+    name = "build_mode",
+    srcs = ["build_mode.py"],
+    fbcode_rule = python_unittest,
+    typing = True,
+    deps = [
+        "//folly/python:build_mode",
+    ],
+)
+
+fb_dirsync_rule(
+    # @autodeps-skip
     name = "futures",
     srcs = ["futures.py"],
     fbcode_rule = python_unittest,
