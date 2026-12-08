@@ -693,10 +693,10 @@ inline Expected<Tgt, ConversionCode> digits_to(
 
   for (; e - b >= 4; b += 4) {
     result *= UT(10000);
-    const int32_t r0 = shift1000[static_cast<size_t>(b[0])];
-    const int32_t r1 = shift100[static_cast<size_t>(b[1])];
-    const int32_t r2 = shift10[static_cast<size_t>(b[2])];
-    const int32_t r3 = shift1[static_cast<size_t>(b[3])];
+    const int32_t r0 = shift1000[static_cast<unsigned char>(b[0])];
+    const int32_t r1 = shift100[static_cast<unsigned char>(b[1])];
+    const int32_t r2 = shift10[static_cast<unsigned char>(b[2])];
+    const int32_t r3 = shift1[static_cast<unsigned char>(b[3])];
     const auto sum = r0 + r1 + r2 + r3;
     if (sum >= OOR) {
       goto outOfRange;
@@ -706,9 +706,9 @@ inline Expected<Tgt, ConversionCode> digits_to(
 
   switch (e - b) {
     case 3: {
-      const int32_t r0 = shift100[static_cast<size_t>(b[0])];
-      const int32_t r1 = shift10[static_cast<size_t>(b[1])];
-      const int32_t r2 = shift1[static_cast<size_t>(b[2])];
+      const int32_t r0 = shift100[static_cast<unsigned char>(b[0])];
+      const int32_t r1 = shift10[static_cast<unsigned char>(b[1])];
+      const int32_t r2 = shift1[static_cast<unsigned char>(b[2])];
       const auto sum = r0 + r1 + r2;
       if (sum >= OOR) {
         goto outOfRange;
@@ -717,8 +717,8 @@ inline Expected<Tgt, ConversionCode> digits_to(
       break;
     }
     case 2: {
-      const int32_t r0 = shift10[static_cast<size_t>(b[0])];
-      const int32_t r1 = shift1[static_cast<size_t>(b[1])];
+      const int32_t r0 = shift10[static_cast<unsigned char>(b[0])];
+      const int32_t r1 = shift1[static_cast<unsigned char>(b[1])];
       const auto sum = r0 + r1;
       if (sum >= OOR) {
         goto outOfRange;
@@ -727,7 +727,7 @@ inline Expected<Tgt, ConversionCode> digits_to(
       break;
     }
     case 1: {
-      const int32_t sum = shift1[static_cast<size_t>(b[0])];
+      const int32_t sum = shift1[static_cast<unsigned char>(b[0])];
       if (sum >= OOR) {
         goto outOfRange;
       }

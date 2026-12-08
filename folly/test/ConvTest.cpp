@@ -1124,6 +1124,22 @@ TEST(Conv, PtrPairEmptyRangeReadsNothing) {
   EXPECT_EQ(123, tryTo<int>(buf.get(), end).value());
 }
 
+TEST(Conv, PtrPairHighBytesAreNonDigits) {
+  // Where char is signed, these bytes are negative. UBSAN reports an
+  // out-of-bounds index when one of them indexes a digit lookup table.
+  for (int c = 0x80; c <= 0xff; ++c) {
+    for (size_t len = 1; len <= 4; ++len) {
+      for (size_t pos = 0; pos < len; ++pos) {
+        char s[4] = {'1', '1', '1', '1'};
+        s[pos] = static_cast<char>(c);
+        EXPECT_EQ(
+            ConversionCode::NON_DIGIT_CHAR, tryTo<uint64_t>(s, s + len).error())
+            << "byte " << c << " at " << pos << " of " << len;
+      }
+    }
+  }
+}
+
 namespace {
 
 template <typename T, typename V>
