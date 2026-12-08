@@ -112,7 +112,7 @@ class CursorBase {
     if (crtBuf_) {
       crtPos_ = crtBegin_ = crtBuf_->data();
       crtEnd_ = crtBuf_->tail();
-      if (uintptr_t(crtPos_) + len < uintptr_t(crtEnd_)) {
+      if (len < size_t(crtEnd_ - crtPos_)) {
         crtEnd_ = crtPos_ + len;
       }
       remainingLen_ = len - (crtEnd_ - crtPos_);
@@ -147,7 +147,7 @@ class CursorBase {
     if (cursor.isBounded() && len > cursor.remainingLen_ + cursor.length()) {
       throw_exception<std::out_of_range>("underflow");
     }
-    if (uintptr_t(crtPos_) + len < uintptr_t(crtEnd_)) {
+    if (len < size_t(crtEnd_ - crtPos_)) {
       crtEnd_ = crtPos_ + len;
     }
     remainingLen_ = len - (crtEnd_ - crtPos_);
@@ -320,7 +320,7 @@ class CursorBase {
       crtBegin_ = crtBuf_->data();
       crtEnd_ = crtBuf_->tail();
       if (isBounded()) {
-        if (uintptr_t(crtBegin_) + remainingLen_ < uintptr_t(crtEnd_)) {
+        if (remainingLen_ < size_t(crtEnd_ - crtBegin_)) {
           crtEnd_ = crtBegin_ + remainingLen_;
         }
         remainingLen_ -= crtEnd_ - crtBegin_;
@@ -559,7 +559,7 @@ class CursorBase {
    */
   size_t skipAtMost(size_t len) {
     dcheckIntegrity();
-    if (uintptr_t(crtPos_) + len < uintptr_t(crtEnd_)) [[likely]] {
+    if (len < size_t(crtEnd_ - crtPos_)) [[likely]] {
       crtPos_ += len;
       return len;
     }
@@ -575,7 +575,7 @@ class CursorBase {
    */
   void skip(size_t len) {
     dcheckIntegrity();
-    if (uintptr_t(crtPos_) + len < uintptr_t(crtEnd_)) [[likely]] {
+    if (len < size_t(crtEnd_ - crtPos_)) [[likely]] {
       crtPos_ += len;
     } else {
       skipSlow(len);
@@ -638,7 +638,7 @@ class CursorBase {
     }
     dcheckIntegrity();
     // Fast path: it all fits in one buffer.
-    if (uintptr_t(crtPos_) + len <= uintptr_t(crtEnd_)) [[likely]] {
+    if (len <= size_t(crtEnd_ - crtPos_)) [[likely]] {
       memcpy(buf, data(), len);
       crtPos_ += len;
       return len;
@@ -661,7 +661,7 @@ class CursorBase {
       return;
     }
     dcheckIntegrity();
-    if (uintptr_t(crtPos_) + len <= uintptr_t(crtEnd_)) [[likely]] {
+    if (len <= size_t(crtEnd_ - crtPos_)) [[likely]] {
       memcpy(buf, data(), len);
       crtPos_ += len;
     } else {
@@ -853,7 +853,7 @@ class CursorBase {
     crtPos_ = crtBegin_ = crtBuf_->data();
     crtEnd_ = crtBuf_->tail();
     if (isBounded()) {
-      if (uintptr_t(crtPos_) + remainingLen_ < uintptr_t(crtEnd_)) {
+      if (remainingLen_ < size_t(crtEnd_ - crtPos_)) {
         crtEnd_ = crtPos_ + remainingLen_;
       }
       remainingLen_ -= crtEnd_ - crtPos_;
@@ -1197,7 +1197,7 @@ class ThinCursor {
 
   void skip(Cursor& fallback, size_t len) {
     dcheckIntegrity();
-    if (uintptr_t(crtPos_) + len < uintptr_t(crtEnd_)) [[likely]] {
+    if (len < size_t(crtEnd_ - crtPos_)) [[likely]] {
       crtPos_ += len;
     } else {
       *this = detail::thinCursorSkipSlow(std::move(*this), fallback, len);

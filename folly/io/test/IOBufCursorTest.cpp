@@ -15,6 +15,7 @@
  */
 
 #include <array>
+#include <limits>
 #include <numeric>
 #include <vector>
 
@@ -1884,4 +1885,49 @@ TEST(IOBuf, ReadFixedStringDoesNotReserveWireLength) {
   } catch (const std::out_of_range&) {
   }
   EXPECT_LE(result.capacity(), size_t(1) << 20);
+}
+
+TEST(IOBuf, CursorHugeLengthStaysInBounds) {
+  // A length that is large enough to wrap when it is added to a pointer. A
+  // negative signed length converted to size_t looks like this.
+  constexpr size_t kHuge = std::numeric_limits<size_t>::max() - 8;
+
+  unique_ptr<IOBuf> iobuf(IOBuf::create(16));
+  iobuf->append(16);
+
+  {
+    // The slow path consumes what it can before it throws, so the cursor ends
+    // up at the end of the buffer rather than before its start.
+    Cursor cursor(iobuf.get());
+    EXPECT_THROW(cursor.skip(kHuge), std::out_of_range);
+    EXPECT_TRUE(cursor.isAtEnd());
+  }
+  {
+    Cursor cursor(iobuf.get());
+    EXPECT_EQ(16, cursor.skipAtMost(kHuge));
+    EXPECT_TRUE(cursor.isAtEnd());
+  }
+  {
+    Cursor cursor(iobuf.get());
+    std::array<uint8_t, 16> buf;
+    EXPECT_THROW(cursor.pull(buf.data(), kHuge), std::out_of_range);
+    EXPECT_TRUE(cursor.isAtEnd());
+  }
+  {
+    Cursor cursor(iobuf.get());
+    std::array<uint8_t, 16> buf;
+    EXPECT_EQ(16, cursor.pullAtMost(buf.data(), kHuge));
+    EXPECT_TRUE(cursor.isAtEnd());
+  }
+  {
+    // A bounded cursor must not claim more than the buffer holds.
+    Cursor cursor(iobuf.get(), kHuge);
+    EXPECT_EQ(16, cursor.totalLength());
+    EXPECT_EQ(16, cursor.length());
+  }
+  {
+    Cursor cursor(iobuf.get());
+    ThinCursor thinCursor = cursor.borrow();
+    EXPECT_THROW(thinCursor.skip(cursor, kHuge), std::out_of_range);
+  }
 }
