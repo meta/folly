@@ -15,6 +15,7 @@
  */
 
 #include <folly/container/F14Map.h>
+#include <folly/container/F14Set.h>
 
 #include <algorithm>
 #include <list>
@@ -2545,6 +2546,56 @@ TEST(F14Map, findHashedKeyTransparent) {
   testFindHashedKeyTransparent<F14VectorMap>();
   testFindHashedKeyTransparent<F14NodeMap>();
   testFindHashedKeyTransparent<F14FastMap>();
+}
+
+namespace {
+struct PerKeyAvalanchingIntHasher {
+  using is_transparent = void;
+  size_t operator()(int key) const {
+    return folly::hash::twang_mix64(static_cast<uint64_t>(key));
+  }
+};
+
+} // namespace
+
+template <>
+struct folly::IsAvalanchingHasher<PerKeyAvalanchingIntHasher, int>
+    : std::true_type {};
+
+template <template <class...> class TMap>
+void testFindHashedKeyWithPerKeyAvalancheTrait() {
+  // The hasher is marked avalanching for int keys only, so a map must decide
+  // on mixing from its key type, as F14HashedKey does.
+  TMap<int, int, PerKeyAvalanchingIntHasher, std::equal_to<>> m;
+  for (int key = 0; key < 1000; ++key) {
+    m[key] = key;
+  }
+  for (int key = 0; key < 1000; ++key) {
+    typename decltype(m)::hashed_key_type hashedKey{key};
+    EXPECT_NE(m.find(hashedKey), m.end()) << "key " << key;
+  }
+}
+
+TEST(F14Map, findHashedKeyWithPerKeyAvalancheTrait) {
+  testFindHashedKeyWithPerKeyAvalancheTrait<F14ValueMap>();
+  testFindHashedKeyWithPerKeyAvalancheTrait<F14VectorMap>();
+  testFindHashedKeyWithPerKeyAvalancheTrait<F14NodeMap>();
+  testFindHashedKeyWithPerKeyAvalancheTrait<F14FastMap>();
+}
+
+TEST(F14Map, prehashTokenFromSetFindsKeyInMap) {
+  // folly::Hash says hasher<int> does not avalanche, while hasher<std::pair>
+  // does, so a map that asked about its value_type skipped the mixing a set
+  // applies, and tokens did not transfer.
+  using Hasher = folly::transparent<folly::Hash>;
+  F14FastSet<int, Hasher, std::equal_to<>> set;
+  F14FastMap<int, int, Hasher, std::equal_to<>> map;
+  for (int key = 0; key < 1000; ++key) {
+    map[key] = key;
+  }
+  for (int key = 0; key < 1000; ++key) {
+    EXPECT_NE(map.find(set.prehash(key), key), map.end()) << "key " << key;
+  }
 }
 
 template <template <class...> class TMap>

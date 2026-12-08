@@ -1740,7 +1740,7 @@ class F14Table : public Policy {
 
  private:
   static HashPair splitHash(std::size_t hash) {
-    return f14::detail::splitHashImpl<Hasher, value_type>(hash);
+    return f14::detail::splitHashImpl<Hasher, typename Policy::Key>(hash);
   }
   //////// memory management helpers
 
