@@ -77,12 +77,29 @@ RecordIOReader::Iterator::Iterator(ByteRange range, uint32_t fileId, off_t pos)
   } else {
     recordAndPos_.second = pos;
     range_.advance(size_t(pos));
+    remainingRecoveryHashBudget_ =
+        range_.size() <= std::numeric_limits<size_t>::max() / 4
+        ? range_.size() * 4
+        : std::numeric_limits<size_t>::max();
     advanceToValid();
   }
 }
 
+namespace recordio_helpers {
+namespace {
+RecordInfo findRecordWithBudget(
+    ByteRange searchRange,
+    ByteRange wholeRange,
+    uint32_t fileId,
+    size_t& remainingRecoveryHashBudget);
+} // namespace
+} // namespace recordio_helpers
+
 void RecordIOReader::Iterator::advanceToValid() {
-  ByteRange record = findRecord(range_, fileId_).record;
+  ByteRange record =
+      recordio_helpers::findRecordWithBudget(
+          range_, range_, fileId_, remainingRecoveryHashBudget_)
+          .record;
   if (record.empty()) {
     recordAndPos_ = std::make_pair(ByteRange(), off_t(-1));
     range_.clear(); // at end
@@ -202,8 +219,12 @@ RecordInfo validateRecord(ByteRange range, uint32_t fileId) {
   return validateRecordData(range);
 }
 
-RecordInfo findRecord(
-    ByteRange searchRange, ByteRange wholeRange, uint32_t fileId) {
+namespace {
+RecordInfo findRecordWithBudget(
+    ByteRange searchRange,
+    ByteRange wholeRange,
+    uint32_t fileId,
+    size_t& remainingRecoveryHashBudget) {
   static const uint32_t magic = Header::kMagic;
   static const ByteRange magicRange(
       reinterpret_cast<const uint8_t*>(&magic), sizeof(magic));
@@ -214,6 +235,7 @@ RecordInfo findRecord(
   const uint8_t* start = searchRange.begin();
   const uint8_t* end =
       std::min(searchRange.end(), wholeRange.end() - sizeof(Header));
+
   // end-1: the last place where a Header could start
   while (start < end) {
     auto p = ByteRange(start, end + sizeof(magic)).find(magicRange);
@@ -222,9 +244,23 @@ RecordInfo findRecord(
     }
 
     start += p;
-    auto r = validateRecord(ByteRange(start, wholeRange.end()), fileId);
-    if (!r.record.empty()) {
-      return r;
+    ByteRange candidate(start, wholeRange.end());
+    if (validateRecordHeader(candidate, fileId)) {
+      const auto* header = reinterpret_cast<const Header*>(candidate.begin());
+      const size_t dataLen = header->dataLength;
+      if (candidate.size() > sizeof(Header) &&
+          dataLen <= candidate.size() - sizeof(Header)) {
+        if (dataLen > remainingRecoveryHashBudget) {
+          break;
+        }
+        auto r = validateRecordData(candidate);
+        if (!r.record.empty()) {
+          return r;
+        }
+        // Only charge failed recovery attempts against the budget so valid
+        // records consume zero recovery budget.
+        remainingRecoveryHashBudget -= dataLen;
+      }
     }
 
     // No repeated prefix in magic, so we can do better than start++
@@ -232,6 +268,15 @@ RecordInfo findRecord(
   }
 
   return {0, {}};
+}
+} // namespace
+
+RecordInfo findRecord(
+    ByteRange searchRange, ByteRange wholeRange, uint32_t fileId) {
+  size_t budget = wholeRange.size() <= std::numeric_limits<size_t>::max() / 4
+      ? wholeRange.size() * 4
+      : std::numeric_limits<size_t>::max();
+  return findRecordWithBudget(searchRange, wholeRange, fileId, budget);
 }
 
 } // namespace recordio_helpers

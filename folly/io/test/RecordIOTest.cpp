@@ -326,6 +326,42 @@ TEST(RecordIOTest, validateRecordAPI) {
   }
 }
 
+TEST(RecordIOTest, FindRecordBoundsQuadraticRecoveryHashing) {
+  // Craft a 1 MiB buffer packed with 8,000 valid-header candidate records,
+  // each declaring a payload spanning to the end of the buffer with a bogus
+  // dataHash. Without a cumulative recovery hashing budget, findRecord()
+  // hashes ~4 GiB (O(N^2)) on a 1 MiB input.
+  constexpr size_t kTotalSize = 512 * 1024;
+  constexpr size_t kNumFakeHeaders = 1500;
+  const size_t hdrSize = recordio_helpers::headerSize();
+  std::vector<uint8_t> buf(kTotalSize, 0x55);
+
+  for (size_t i = 0; i < kNumFakeHeaders; ++i) {
+    const size_t pos = i * hdrSize;
+    if (pos + hdrSize >= kTotalSize) {
+      break;
+    }
+    const size_t payloadLen = kTotalSize - pos - hdrSize;
+    auto fake = IOBuf::create(payloadLen);
+    fake->append(payloadLen);
+    memset(fake->writableData(), 0xAA, payloadLen);
+    recordio_helpers::prependHeader(fake, 1);
+    // Copy only the valid header (leaving mismatched payload bytes in buf).
+    memcpy(buf.data() + pos, fake->data(), hdrSize);
+  }
+
+  auto t0 = std::chrono::steady_clock::now();
+  ByteRange whole(buf.data(), buf.size());
+  auto found = recordio_helpers::findRecord(whole, whole, 1);
+  auto elapsedMs =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now() - t0)
+          .count();
+  EXPECT_TRUE(found.record.empty());
+  EXPECT_LT(elapsedMs, 500)
+      << "findRecord took " << elapsedMs << "ms on 1 MiB crafted input";
+}
+
 } // namespace test
 } // namespace folly
 

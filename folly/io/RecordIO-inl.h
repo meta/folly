@@ -50,6 +50,10 @@ class RecordIOReader::Iterator
   void advanceToValid();
   ByteRange range_;
   uint32_t fileId_ = 0;
+  // Cumulative failed-candidate payload hashing budget shared across all
+  // advanceToValid() calls on this iterator so alternating forged headers and
+  // tiny valid records cannot reset the budget and trigger O(N^2) hashing.
+  size_t remainingRecoveryHashBudget_ = 0;
   // stored as a pair so we can return by reference in dereference()
   std::pair<ByteRange, off_t> recordAndPos_;
 };
