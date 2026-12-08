@@ -748,6 +748,20 @@ mod tests {
         assert_eq!(d.size().unwrap(), 1);
     }
 
+    /// Popping from an empty array must fail rather than run off the start of
+    /// the underlying vector.
+    #[test]
+    fn test_pop_back_on_empty_array() {
+        let mut d = Dynamic::new_array();
+        assert!(d.empty().unwrap());
+        assert!(d.pop_back().is_err());
+        assert!(d.empty().unwrap());
+
+        let mut parsed = Dynamic::from_json("[]").unwrap();
+        assert!(parsed.pop_back().is_err());
+        assert_eq!(parsed.size().unwrap(), 0);
+    }
+
     #[test]
     fn test_new_dynamic_object() {
         let mut d = Dynamic::new_object();

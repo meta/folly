@@ -16,6 +16,7 @@
 
 #include <folly/rust/dynamic/dynamic.h>
 
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 
@@ -63,11 +64,25 @@ rust::String get_string(const dynamic& d) {
   return rust::String(d.getString());
 }
 
+namespace {
+dynamic& deref_mut(std::unique_ptr<dynamic>& value) {
+  if (!value) {
+    throw std::invalid_argument("dynamic value is null");
+  }
+  return *value;
+}
+} // namespace
+
 void array_push_back(dynamic& d, std::unique_ptr<dynamic> value) {
-  d.push_back(std::move(*value));
+  d.push_back(std::move(deref_mut(value)));
 }
 
 void array_pop_back(dynamic& d) {
+  if (d.empty()) {
+    // std::vector::pop_back() on an empty array runs the destructor of an
+    // element that is not there and moves the end before the start.
+    throw std::out_of_range("pop_back on an empty dynamic array");
+  }
   d.pop_back();
 }
 
@@ -80,7 +95,7 @@ dynamic& at_mut(dynamic& d, size_t index) {
 }
 
 void array_set(dynamic& d, size_t index, std::unique_ptr<dynamic> value) {
-  d[index] = std::move(*value);
+  d[index] = std::move(deref_mut(value));
 }
 
 bool object_contains(const dynamic& d, folly::StringPiece key) {
@@ -97,7 +112,7 @@ dynamic& get_mut(dynamic& d, folly::StringPiece key) {
 
 void object_set(
     dynamic& d, folly::StringPiece key, std::unique_ptr<dynamic> value) {
-  d[key] = std::move(*value);
+  d[key] = std::move(deref_mut(value));
 }
 
 bool object_erase(dynamic& d, folly::StringPiece key) {
