@@ -36,9 +36,23 @@ char* mktemp(char* tn) {
 // While yes, this is for a directory, due to this being windows,
 // a file and directory can't have the same name, resulting in this
 // still working just fine.
+namespace {
+bool hasValidMktempTemplate(const char* tn, size_t& len) {
+  if (tn == nullptr) {
+    return false;
+  }
+  len = strlen(tn);
+  return len >= 6 && memcmp(tn + len - 6, "XXXXXX", 6) == 0;
+}
+} // namespace
+
 char* mkdtemp(char* tn) {
+  size_t len = 0;
+  if (!hasValidMktempTemplate(tn, len)) {
+    errno = EINVAL;
+    return nullptr;
+  }
   char* ptr = nullptr;
-  auto len = strlen(tn);
   int ret = 0;
   do {
     strcpy(tn + len - 6, "XXXXXX");
@@ -55,8 +69,12 @@ char* mkdtemp(char* tn) {
 }
 
 int mkstemp(char* tn) {
+  size_t len = 0;
+  if (!hasValidMktempTemplate(tn, len)) {
+    errno = EINVAL;
+    return -1;
+  }
   char* ptr = nullptr;
-  auto len = strlen(tn);
   int ret = 0;
   do {
     strcpy(tn + len - 6, "XXXXXX");

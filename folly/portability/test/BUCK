@@ -102,6 +102,7 @@ fb_dirsync_cpp_unittest(
     ),
     deps = [
         "fbsource//third-party/googletest:gtest",
+        "//folly/portability:stdlib",
         "//folly/portability:unistd",
     ],
 )

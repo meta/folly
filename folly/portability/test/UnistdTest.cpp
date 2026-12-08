@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+#include <cerrno>
+#include <folly/portability/Stdlib.h>
 #include <folly/portability/Unistd.h>
 
 #include <gtest/gtest.h>
@@ -44,4 +46,26 @@ TEST(UnistdTest, FileOpsSmokeTest) {
 
   ASSERT_EQ(0, folly::fileops::close(readEnd));
   ASSERT_EQ(0, folly::fileops::close(writeEnd));
+}
+
+TEST(UnistdTest, MktempRejectsShortOrInvalidTemplate) {
+  // Templates shorter than 6 bytes must fail with EINVAL rather than
+  // underflowing `tn + len - 6` and overwriting memory before the buffer.
+  char shortBuf[] = "abc";
+  errno = 0;
+  EXPECT_EQ(-1, mkstemp(shortBuf));
+  EXPECT_EQ(EINVAL, errno);
+
+  errno = 0;
+  EXPECT_EQ(nullptr, mkdtemp(shortBuf));
+  EXPECT_EQ(EINVAL, errno);
+
+  char badSuffix[] = "prefix_YYYYYY";
+  errno = 0;
+  EXPECT_EQ(-1, mkstemp(badSuffix));
+  EXPECT_EQ(EINVAL, errno);
+
+  errno = 0;
+  EXPECT_EQ(nullptr, mkdtemp(badSuffix));
+  EXPECT_EQ(EINVAL, errno);
 }
