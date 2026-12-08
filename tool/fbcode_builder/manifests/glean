@@ -14,6 +14,8 @@ fbcode/common/hs = hsthrift
 hsthrift = hsthrift
 
 [dependencies]
+# Glean's C++ code includes Boost headers.
+boost
 cabal
 ghc
 gflags

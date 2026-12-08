@@ -46,6 +46,7 @@ bz2
 xz
 gflags
 glog = shared_libs
+boost
 
 [dependencies.all(test=on, not(os=windows))]
 googletest

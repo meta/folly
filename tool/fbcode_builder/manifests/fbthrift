@@ -49,6 +49,7 @@ THRIFT_RPC=OFF
 THRIFT_BENCHMARKS=OFF
 
 [dependencies]
+boost
 fmt
 # Rocket compression uses folly's LZ4 codec.
 folly = lz4

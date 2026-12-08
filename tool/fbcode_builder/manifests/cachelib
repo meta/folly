@@ -13,6 +13,7 @@ subdir = cachelib
 job_weight_mib = 3072
 
 [dependencies]
+boost
 zlib
 fizz
 fmt

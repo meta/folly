@@ -38,6 +38,7 @@ FBOSS_SOURCE_DIRTY
 FBOSS_BUILD_VERSION
 
 [dependencies]
+boost
 folly-python
 fb303
 wangle-python

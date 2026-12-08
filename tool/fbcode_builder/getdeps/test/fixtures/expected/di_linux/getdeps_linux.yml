@@ -75,9 +75,6 @@ jobs:
     - name: Fetch cmake
       if: ${{ steps.paths.outputs.cmake_SOURCE }}
       run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests cmake
-    - name: Fetch boost
-      if: ${{ steps.paths.outputs.boost_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests boost
     - name: Fetch fast_float
       if: ${{ steps.paths.outputs.fast_float_SOURCE }}
       run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests fast_float

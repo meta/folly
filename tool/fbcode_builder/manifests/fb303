@@ -17,7 +17,8 @@ fb303_core = fb303/thrift/rust
 builder = cmake
 
 [dependencies]
-folly
+# ServiceData.h uses folly's RegexMatchCache.
+folly = boost
 gflags
 glog
 fbthrift

@@ -15,7 +15,6 @@ job_weight_mib = 1024
 [dependencies]
 gflags
 glog
-boost
 libdwarf
 libevent
 fast_float
@@ -25,6 +24,11 @@ zstd
 
 [dependencies.test=on]
 googletest
+
+# folly/cli's ProgramOptions, JSONSchema and RegexMatchCache, for consumers
+# that use them and depend on `folly = boost`, and for folly's own tests.
+[dependencies.any(feature_boost=on,test=on)]
+boost
 
 # LZ4 codecs in folly/compression, for consumers that use
 # `CodecType::LZ4*` and depend on `folly = lz4`.
@@ -66,6 +70,7 @@ default =
 shared_libs =
 lz4 =
 libaio =
+boost =
 
 [cmake.defines]
 BUILD_SHARED_LIBS=OFF
@@ -75,6 +80,11 @@ BUILD_SHARED_LIBS=ON
 
 [cmake.defines.not(os=windows)]
 BOOST_LINK_STATIC=ON
+
+# folly links Boost if it finds one, so without the feature it must not pick up
+# one that another project in the build put on CMAKE_PREFIX_PATH.
+[cmake.defines.all(feature_boost=off,test=off)]
+CMAKE_DISABLE_FIND_PACKAGE_Boost=ON
 
 [cmake.defines.os=freebsd]
 LIBDWARF_FOUND=NO
