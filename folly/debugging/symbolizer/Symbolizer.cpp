@@ -566,9 +566,16 @@ void SafeStackTracePrinter::printStackTrace(bool symbolize) {
 namespace {
 constexpr size_t kMaxStackTraceDepth = 100;
 
+// A struct, so that each caller names the options it sets: show_full_info and
+// skip convert to each other, so positional arguments can be swapped silently.
+struct StackTraceStrOptions {
+  bool show_full_info = false;
+  size_t skip = 0;
+};
+
 template <size_t N, typename StackTraceFunc>
 std::string getStackTraceStrImpl(
-    StackTraceFunc func, bool showFullInfo = false, size_t skip = 0) {
+    StackTraceFunc func, StackTraceStrOptions options) {
   FrameArray<N> addresses;
 
   if (!func(addresses)) {
@@ -578,8 +585,8 @@ std::string getStackTraceStrImpl(
         addresses.addresses,
         addresses.frames,
         addresses.frameCount,
-        showFullInfo,
-        skip);
+        options.show_full_info,
+        options.skip);
   }
 }
 } // namespace
@@ -608,26 +615,27 @@ std::string getStackTraceStr(
 
 std::string getStackTraceStr(bool showFullInfo, size_t skip) {
   return getStackTraceStrImpl<kMaxStackTraceDepth>(
-      getStackTrace<kMaxStackTraceDepth>, showFullInfo, skip);
+      getStackTrace<kMaxStackTraceDepth>,
+      {.show_full_info = showFullInfo, .skip = skip});
 }
 
 std::string getAsyncStackTraceStr(size_t skip) {
   return getStackTraceStrImpl<kMaxStackTraceDepth>(
-      getAsyncStackTraceSafe<kMaxStackTraceDepth>,
-      /*showFullInfo=*/false,
-      skip);
+      getAsyncStackTraceSafe<kMaxStackTraceDepth>, {.skip = skip});
 }
 
 std::vector<std::string> getSuspendedStackTraces() {
   std::vector<std::string> stacks;
   sweepSuspendedLeafFrames([&](AsyncStackFrame* topFrame) {
     stacks.emplace_back(
-        getStackTraceStrImpl<kMaxStackTraceDepth>([topFrame](auto& frameArray) {
-          return detail::fixFrameArray(
-              frameArray,
-              getAsyncStackTraceFromInitialFrame(
-                  topFrame, frameArray.addresses, kMaxStackTraceDepth));
-        }));
+        getStackTraceStrImpl<kMaxStackTraceDepth>(
+            [topFrame](auto& frameArray) {
+              return detail::fixFrameArray(
+                  frameArray,
+                  getAsyncStackTraceFromInitialFrame(
+                      topFrame, frameArray.addresses, kMaxStackTraceDepth));
+            },
+            {}));
   });
   return stacks;
 }
