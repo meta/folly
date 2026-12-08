@@ -33,10 +33,7 @@ namespace folly::python {
 namespace {
 
 struct IOBufExtTest : public testing::Test {
-  void SetUp() override {
-    Py_Initialize();
-    gstate_ = PyGILState_Ensure();
-  }
+  void SetUp() override { gstate_ = PyGILState_Ensure(); }
 
   void TearDown() override { PyGILState_Release(gstate_); }
 
@@ -141,10 +138,12 @@ void raceReleaseAgainstDrop(PyGILState_STATE& gstate) {
         for (auto& buffer : buffers) {
           buffer.reset();
           released.fetch_add(1, std::memory_order_release);
+          released.notify_one();
         }
       });
-      while (released.load(std::memory_order_acquire) < kBuffers / 4) {
-        std::this_thread::yield();
+      int v;
+      while ((v = released.load(std::memory_order_acquire)) < kBuffers / 4) {
+        released.wait(v, std::memory_order_acquire);
       }
       executor.reset(); // drop()
       releaser.join();
@@ -223,10 +222,12 @@ TEST_F(IOBufExtTest, testFreeCallbackShouldRaceOwnedExecutorDrop) {
         for (auto& buffer : buffers) {
           buffer.reset();
           released.fetch_add(1, std::memory_order_release);
+          released.notify_one();
         }
       });
-      while (released.load(std::memory_order_acquire) < kBuffers / 4) {
-        std::this_thread::yield();
+      int v;
+      while ((v = released.load(std::memory_order_acquire)) < kBuffers / 4) {
+        released.wait(v, std::memory_order_acquire);
       }
       executor.reset(); // drop()
       releaser.join();
@@ -579,10 +580,10 @@ TEST_F(IOBufExtTest, testFreeCallbackShouldDeferDecrefAfterSubinterpreter) {
 // An interpreter's address can be reused once it has ended, which is why the
 // owner is recorded by ID. A thread attached to a later interpreter at the same
 // address must not decref an object the ended one owned.
+// ASan's quarantine, or HWASan's pointer tags, keeps a reused address from
+// comparing equal.
+#ifndef FOLLY_SANITIZE_ADDRESS
 TEST_F(IOBufExtTest, testFreeCallbackShouldNotMistakeAReusedInterpreter) {
-  if (folly::kIsSanitizeAddress) {
-    GTEST_SKIP() << "ASan's quarantine keeps the address from being reused";
-  }
   constexpr Py_ssize_t kSize = 8192;
   PyObject* pyBytes = PyBytes_FromStringAndSize(nullptr, kSize);
   ASSERT_NE(pyBytes, nullptr);
@@ -626,6 +627,7 @@ TEST_F(IOBufExtTest, testFreeCallbackShouldNotMistakeAReusedInterpreter) {
     GTEST_SKIP() << "no later interpreter reused an ended one's address";
   }
 }
+#endif
 
 // With no executor, both remaining routes reach the main interpreter, so a
 // buffer another interpreter owns must be left alone rather than decref'd
@@ -664,6 +666,7 @@ void noExecutorSubOwned(PyGILState_STATE& gstate, bool legacy) {
         PyGILState_Release(ownerGil);
       }
       phase.store(9, std::memory_order_release);
+      phase.notify_all();
       return;
     }
     subBytes = PyBytes_FromStringAndSize("noexec", 6);
@@ -672,10 +675,9 @@ void noExecutorSubOwned(PyGILState_STATE& gstate, bool legacy) {
     iobuf = iobuf_from_memoryview(
         nullptr, subBytes, PyBytes_AS_STRING(subBytes), 6);
     phase.store(1, std::memory_order_release);
+    phase.notify_all();
     PyThreadState* parked = PyEval_SaveThread();
-    while (phase.load(std::memory_order_acquire) != 3) {
-      std::this_thread::yield();
-    }
+    phase.wait(1, std::memory_order_acquire);
     PyEval_RestoreThread(parked);
     subAfter = Py_REFCNT(subBytes);
     for (auto i = subAfter; i > 0; --i) {
@@ -688,15 +690,12 @@ void noExecutorSubOwned(PyGILState_STATE& gstate, bool legacy) {
     }
   });
 
-  int observed;
-  while ((observed = phase.load(std::memory_order_acquire)) == 0) {
-    std::this_thread::yield();
-  }
-  if (observed == 9) {
+  phase.wait(0, std::memory_order_acquire);
+  if (phase.load(std::memory_order_acquire) == 9) {
     owner.join();
     PyEval_RestoreThread(saved);
     gstate = PyGILState_Ensure();
-    GTEST_SKIP() << "subinterpreters unavailable in this build";
+    FAIL() << "could not create a subinterpreter";
   }
 
   std::thread([&iobuf]() { iobuf.reset(); }).join();
@@ -708,6 +707,7 @@ void noExecutorSubOwned(PyGILState_STATE& gstate, bool legacy) {
   saved = PyEval_SaveThread();
 
   phase.store(3, std::memory_order_release);
+  phase.notify_all();
   owner.join();
   PyEval_RestoreThread(saved);
   gstate = PyGILState_Ensure();
@@ -728,3 +728,9 @@ TEST_F(IOBufExtTest, testNoExecutorLegacySubOwnedReleaseIsLeaked) {
 
 } // namespace
 } // namespace folly::python
+
+int main(int argc, char** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  Py_Initialize();
+  return RUN_ALL_TESTS();
+}
