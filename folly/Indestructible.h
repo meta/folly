@@ -28,8 +28,15 @@ namespace folly {
 /***
  *  Indestructible
  *
- *  When you need a Meyers singleton that will not get destructed, even at
- *  shutdown, and you also want the object stored inline.
+ *  When you need an object with static storage duration that will not get
+ *  destructed, even at shutdown, and you also want the object stored inline.
+ *
+ *  Use it for a static that may be accessed during or after exit-time
+ *  destruction: by threads still running at exit, by the destructors of other
+ *  statics, or by atexit or signal handlers. Other threads keep running while
+ *  statics are destroyed, in reverse order of construction, which is
+ *  unspecified across translation units, so an ordinary static can be accessed
+ *  after it has been destroyed.
  *
  *  Use like:
  *
@@ -42,8 +49,24 @@ namespace folly {
  *        callSomethingTakingAMapByRef(*data);
  *      }
  *
- *  This should be used only for Meyers singletons, and, even then, only when
- *  the instance does not need to be destructed ever.
+ *  Or at namespace scope, where it is constructed during dynamic
+ *  initialization rather than on first use:
+ *
+ *      namespace {
+ *      Indestructible<Synchronized<vector<string>>> names;
+ *      } // namespace
+ *
+ *      void addName(string name) {
+ *        names->wlock()->push_back(std::move(name));
+ *      }
+ *
+ *  For a string constant, prefer `constexpr std::string_view` when every use
+ *  accepts one, since it has no destructor at all:
+ *
+ *      constexpr std::string_view kKey = "key1";
+ *
+ *  This should be used only for objects with static storage duration, and,
+ *  even then, only when the instance does not need to be destructed ever.
  *
  *  This should not be used more generally, e.g., as member fields, etc.
  *
