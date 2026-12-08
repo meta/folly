@@ -3,7 +3,7 @@ name = highs-optimizer
 
 [git]
 repo_url = https://github.com/ERGO-Code/HiGHS.git
-branch = v1.13.1
+branch = v1.16.1
 
 [build]
 builder = cmake
