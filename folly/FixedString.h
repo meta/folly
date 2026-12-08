@@ -102,7 +102,7 @@ constexpr const Char (&checkNullTerminated(const Char (&a)[N]) noexcept)[N] {
 }
 
 template <class Left, class Right>
-constexpr ordering compare_(
+constexpr std::strong_ordering compare_(
     const Left& left,
     std::size_t left_pos,
     std::size_t left_size,
@@ -110,13 +110,15 @@ constexpr ordering compare_(
     std::size_t right_pos,
     std::size_t right_size) noexcept {
   return left_pos == left_size
-      ? (right_pos == right_size ? ordering::eq : ordering::lt)
+      ? (right_pos == right_size
+             ? std::strong_ordering::equal
+             : std::strong_ordering::less)
       : (right_pos == right_size
-             ? ordering::gt
+             ? std::strong_ordering::greater
              : (left[left_pos] < right[right_pos]
-                    ? ordering::lt
+                    ? std::strong_ordering::less
                     : (left[left_pos] > right[right_pos]
-                           ? ordering::gt
+                           ? std::strong_ordering::greater
                            : fixedstring::compare_(
                                  left,
                                  left_pos + 1u,
@@ -126,6 +128,10 @@ constexpr ordering compare_(
                                  right_size))));
 }
 
+constexpr int ordering_to_int(std::strong_ordering result) noexcept {
+  return std::is_lt(result) ? -1 : std::is_gt(result) ? 1 : 0;
+}
+
 template <class Left, class Right>
 constexpr bool equal_(
     const Left& left,
@@ -133,7 +139,7 @@ constexpr bool equal_(
     const Right& right,
     std::size_t right_size) noexcept {
   return left_size == right_size &&
-      ordering::eq == compare_(left, 0u, left_size, right, 0u, right_size);
+      std::is_eq(compare_(left, 0u, left_size, right, 0u, right_size));
 }
 
 template <class Char, class Left, class Right>
@@ -1509,7 +1515,7 @@ class BasicFixedString : private detail::fixedstring::FixedStringBase {
       const BasicFixedString<Char, M>& that,
       std::size_t that_pos,
       std::size_t that_count) const noexcept(false) {
-    return static_cast<int>(detail::fixedstring::compare_(
+    const auto result = detail::fixedstring::compare_(
         data_,
         detail::fixedstring::checkOverflow(this_pos, size_),
         detail::fixedstring::checkOverflow(this_count, size_ - this_pos) +
@@ -1517,7 +1523,8 @@ class BasicFixedString : private detail::fixedstring::FixedStringBase {
         that.data_,
         detail::fixedstring::checkOverflow(that_pos, that.size_),
         detail::fixedstring::checkOverflow(that_count, that.size_ - that_pos) +
-            that_pos));
+            that_pos);
+    return detail::fixedstring::ordering_to_int(result);
   }
 
   /**
@@ -1577,14 +1584,15 @@ class BasicFixedString : private detail::fixedstring::FixedStringBase {
       std::size_t this_count,
       const Char* that,
       std::size_t that_count) const noexcept(false) {
-    return static_cast<int>(detail::fixedstring::compare_(
+    const auto result = detail::fixedstring::compare_(
         data_,
         detail::fixedstring::checkOverflow(this_pos, size_),
         detail::fixedstring::checkOverflowOrNpos(this_count, size_ - this_pos) +
             this_pos,
         that,
         0u,
-        that_count));
+        that_count);
+    return detail::fixedstring::ordering_to_int(result);
   }
 
   constexpr int compare(
