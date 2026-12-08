@@ -32,14 +32,16 @@ cdef extern from "folly/io/IOBuf.h" namespace "folly":
         size_t countChainElements()
         uint64_t computeChainDataLength()
         unique_ptr[cIOBuf] clone()
-        unique_ptr[cIOBuf] cloneCoalesced()
+        # `except +` on a move-only return needs every caller, cimporters
+        # included, to wrap the call in `move()`; this one's only caller does.
+        unique_ptr[cIOBuf] cloneCoalesced() except +
         cIOBuf* prev()
         cIOBuf* next()
         void insertAfterThisOne(unique_ptr[cIOBuf]&& ciobuf)
         void appendToChain(unique_ptr[cIOBuf]&& ciobuf)
         void appendChain(unique_ptr[cIOBuf]&& ciobuf)  # deprecated
         cIOBuf cloneAsValue()
-        void coalesce()
+        void coalesce() except +
         void unshare()
         size_t capacity()
         void append(size_t amount)
@@ -79,9 +81,11 @@ cdef extern from "folly/python/iobuf.h" namespace "folly::python":
     bint check_iobuf_less(cIOBuf*, cIOBuf*)
 
 cdef extern from "folly/python/iobuf_ext.h" namespace "folly::python":
+    # No `except +`: cimporters call this from `cdef` helpers without an exception
+    # spec, where it would compile to a `unique_ptr` copy or continue with NULL.
     unique_ptr[cIOBuf] iobuf_from_memoryview(cFollyExecutor*, PyObject*, void*, uint64_t)
-    unique_ptr[cIOBuf] iobuf_copy_from_buffer(void*, size_t)
-    unique_ptr[cIOBuf] create_iobuf(uint64_t)
+    unique_ptr[cIOBuf] iobuf_copy_from_buffer(void*, size_t) except +
+    unique_ptr[cIOBuf] create_iobuf(uint64_t) except +
 
 cdef extern from "Python.h":
     cdef int PyBUF_C_CONTIGUOUS
@@ -100,6 +104,7 @@ cdef class IOBuf:
     cdef void cleanup(self)
     cdef unique_ptr[cIOBuf] c_clone(self) noexcept
 
+# No `except *`, for the same reason as `iobuf_from_memoryview`.
 cdef unique_ptr[cIOBuf] from_python_buffer(memoryview view)
 cdef IOBuf from_unique_ptr(unique_ptr[cIOBuf] iobuf)
 cdef bytes iobuf_chain_to_bytes(cIOBuf* head)

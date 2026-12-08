@@ -14,8 +14,13 @@
 
 # distutils: language=c++
 
-from folly.iobuf cimport from_unique_ptr, createChain, IOBuf, WritableIOBuf, writable_from_unique_ptr
+from cython.operator cimport dereference as deref
+from folly.iobuf cimport const_uchar, createChain, from_unique_ptr, IOBuf, wrapBuffer, WritableIOBuf, writable_from_unique_ptr
 from cython.view cimport memoryview
+from cpython.bytes cimport PyBytes_AS_STRING
+from libcpp.memory cimport unique_ptr
+from libcpp.utility cimport move
+from folly.iobuf cimport cIOBuf
 from builtins import memoryview as py_memoryview
 
 def get_empty_chain():
@@ -59,3 +64,15 @@ def wrap_and_delayed_free(mv: py_memoryview, free_delay_ms: int):
         view.view.buf,
         view.view.len,
         free_delay_ms)
+
+
+# Two nodes that each claim 2**62 bytes over one small real buffer, so coalescing
+# the chain asks folly for 2**63 bytes and `IOBuf::create` throws before copying.
+_oversized_backing = b"oversized"
+
+
+def make_oversized_chain():
+    cdef const_uchar* buf = <const_uchar*>PyBytes_AS_STRING(_oversized_backing)
+    cdef unique_ptr[cIOBuf] head = move(wrapBuffer(buf, <unsigned long long>1 << 62))
+    deref(head).appendToChain(move(wrapBuffer(buf, <unsigned long long>1 << 62)))
+    return writable_from_unique_ptr(move(head))

@@ -63,7 +63,7 @@ cdef bytes iobuf_chain_to_bytes(cIOBuf* head):
     return result
 
 
-cdef unique_ptr[cIOBuf] create_new_iobuf(ssize_t capacity):
+cdef unique_ptr[cIOBuf] create_new_iobuf(ssize_t capacity) except *:
     """Create a new IOBuf with the given capacity"""
     return move(create_iobuf(capacity))
 
@@ -217,7 +217,7 @@ cdef class IOBuf:
 
     def cloneCoalesced(self):
         """ Clone the iobuf chain """
-        return from_unique_ptr(self._this.cloneCoalesced())
+        return from_unique_ptr(move(self._this.cloneCoalesced()))
 
     @property
     def next(self):
@@ -328,6 +328,8 @@ cdef class IOBuf:
 cdef class WritableIOBuf(IOBuf):
     @staticmethod
     def create_unitialized(ssize_t size):
+        if size < 0:
+            raise ValueError("Cannot create an IOBuf, size must be positive")
         return writable_from_unique_ptr(create_new_iobuf(size))
 
     def __init__(self, buffer not None):

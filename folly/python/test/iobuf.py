@@ -16,15 +16,18 @@
 # pyre-unsafe
 
 import array
+import ctypes
 import struct
 import unittest
 import weakref
 
+from folly.build_mode import folly_is_asan_build, folly_is_debug_build
 from folly.iobuf import copy_from_buffer, IOBuf, WritableIOBuf
 from folly.python.test.iobuf_helper import (
     get_empty_chain,
     get_empty_writable_chain,
     make_chain,
+    make_oversized_chain,
     to_uppercase_string,
     to_uppercase_string_heap,
     wrap_and_delayed_free,
@@ -171,6 +174,17 @@ class IOBufTests(unittest.TestCase):
 
 
 class CopyFromBufferTests(unittest.TestCase):
+    @unittest.skipIf(
+        folly_is_debug_build or folly_is_asan_build,
+        "debug and ASan allocators abort on the oversized allocation first",
+    )
+    def test_allocation_failure_raises(self) -> None:
+        base = ctypes.c_char()
+        # Claims 2**62 bytes at a real address; only the length is ever used.
+        huge = (ctypes.c_char * (1 << 62)).from_address(ctypes.addressof(base))
+        with self.assertRaises(MemoryError):
+            copy_from_buffer(huge)
+
     def test_copies_whole_typed_buffer(self) -> None:
         data = array.array("i", [1, 2, 3])
         self.assertEqual(bytes(copy_from_buffer(data)), data.tobytes())
@@ -522,6 +536,33 @@ class WritableIOBufTests(unittest.TestCase):
         self.assertEqual(xb.capacity(), 16)
         xb.append(16)
         self.assertEqual(xb.length(), 16)
+
+    def test_buffer_creation_with_negative_size(self) -> None:
+        with self.assertRaises(ValueError):
+            WritableIOBuf.create_unitialized(-1)
+
+    def test_buffer_creation_with_zero_size(self) -> None:
+        # Zero is the boundary of the negative-size check, and a valid size.
+        self.assertEqual(len(WritableIOBuf.create_unitialized(0)), 0)
+
+    @unittest.skipIf(
+        folly_is_debug_build or folly_is_asan_build,
+        "debug and ASan allocators abort on the oversized allocation first",
+    )
+    def test_buffer_creation_with_size_too_large(self) -> None:
+        with self.assertRaises(MemoryError):
+            WritableIOBuf.create_unitialized(1 << 62)
+
+    @unittest.skipIf(
+        folly_is_debug_build or folly_is_asan_build,
+        "debug and ASan allocators abort on the oversized allocation first",
+    )
+    def test_coalesce_too_large_raises(self) -> None:
+        # Coalescing would need 2**63 bytes, which `IOBuf::create` refuses.
+        with self.assertRaises(MemoryError):
+            make_oversized_chain().coalesce()
+        with self.assertRaises(MemoryError):
+            make_oversized_chain().cloneCoalesced()
 
     def test_buffer_creation_with_size_append_fail(self) -> None:
         xb = WritableIOBuf.create_unitialized(16)

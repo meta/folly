@@ -55,6 +55,7 @@ fb_dirsync_rule(
     supports_static_listing = False,
     typing = True,
     deps = [
+        "//folly/python:build_mode",
         "//folly/python:iobuf",
         "//folly/python/testing:iobuf_helper",
     ],
