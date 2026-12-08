@@ -37,6 +37,8 @@ class IoUringRecvCallback {
  public:
   virtual ~IoUringRecvCallback() = default;
 
+  virtual size_t getReadSizeHint() const noexcept { return 0; }
+
   virtual void recvSuccess(std::unique_ptr<IOBuf> data) = 0;
 
   virtual void recvSuccessWithCmsgs(

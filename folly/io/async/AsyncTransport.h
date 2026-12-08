@@ -235,6 +235,15 @@ class AsyncReader {
     }
 
     /**
+     * For a movable callback, a positive hint requests that many bytes in one
+     * contiguous IOBuf. A transport that supports this hint fills the buffer
+     * before calling readBufferAvailable(), then queries the next hint. Zero
+     * keeps the default receive path. Set the first hint while the receive
+     * path is idle.
+     */
+    virtual size_t getReadSizeHint() const noexcept { return 0; }
+
+    /**
      * readBufferAvailable() will be invoked when data has been successfully
      * read.
      *
