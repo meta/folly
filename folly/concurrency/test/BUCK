@@ -242,6 +242,7 @@ fb_dirsync_cpp_unittest(
         "//folly/concurrency:dynamic_bounded_queue",
         "//folly/portability:gflags",
         "//folly/portability:gtest",
+        "//folly/test:deterministic_schedule",
     ],
 )
 

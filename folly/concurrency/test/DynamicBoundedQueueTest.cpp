@@ -20,12 +20,14 @@
 #include <folly/ProducerConsumerQueue.h>
 #include <folly/portability/GFlags.h>
 #include <folly/portability/GTest.h>
+#include <folly/test/DeterministicSchedule.h>
 
 #include <glog/logging.h>
 
 #include <atomic>
 #include <iomanip>
 #include <thread>
+#include <vector>
 
 DEFINE_bool(bench, false, "run benchmark");
 DEFINE_int32(reps, 10, "number of reps");
@@ -338,6 +340,133 @@ TEST(DynamicBoundedQueue, enqDeq) {
   enq_deq_test<false, false, true>(2, 2);
   enq_deq_test<false, false, false>(10, 10);
   enq_deq_test<false, false, true>(10, 10);
+}
+
+TEST(DynamicBoundedQueue, producerReducingDebitWakesBlockedProducer) {
+  using DSched = folly::test::DeterministicSchedule;
+  for (uint64_t seed = 0; seed < 1000; ++seed) {
+    DSched sched(DSched::uniform(seed));
+    folly::DynamicBoundedQueue<
+        int,
+        false,
+        true,
+        true,
+        8,
+        7,
+        folly::DefaultWeightFn<int>,
+        folly::test::DeterministicAtomic>
+        q(10);
+    // Leave debit_ at capacity and the consumers' credit in transfer_, so the
+    // schedule can race one producer's transfer claim against the other.
+    while (q.try_enqueue(0)) {
+    }
+    int v;
+    while (q.try_dequeue(v)) {
+    }
+    folly::test::DeterministicAtomic<int> enqueued{0};
+    auto producer = [&](int i) {
+      q.enqueue(i);
+      enqueued.fetch_add(1);
+    };
+    std::thread p1 = DSched::thread(producer, 1);
+    std::thread p2 = DSched::thread(producer, 2);
+    // The queue has room for both; the consumer must not need to dequeue.
+    for (int i = 0; i < 10000 && enqueued.load() < 2; ++i) {
+    }
+    EXPECT_EQ(enqueued.load(), 2) << "seed " << seed;
+    while (enqueued.load() < 2) {
+      q.try_dequeue(v);
+    }
+    DSched::join(p1);
+    DSched::join(p2);
+  }
+}
+
+struct ValueWeightFn {
+  uint64_t operator()(int v) const noexcept { return v; }
+};
+
+using WeightedDQueue = folly::DynamicBoundedQueue<
+    int,
+    false,
+    true,
+    true,
+    8,
+    7,
+    ValueWeightFn,
+    folly::test::DeterministicAtomic>;
+
+constexpr uint64_t kRequestedCapacity = 10;
+constexpr uint64_t kWeightedCapacity = 11;
+
+TEST(DynamicBoundedQueue, failedEnqueueAtCapacityWakesZeroWeightProducer) {
+  using DSched = folly::test::DeterministicSchedule;
+  constexpr int kTriers = 4;
+  for (uint64_t seed = 0; seed < 1000; ++seed) {
+    DSched sched(DSched::uniformSubset(seed, 3, 16));
+    WeightedDQueue q(kRequestedCapacity);
+    ASSERT_TRUE(q.try_enqueue(kWeightedCapacity - 1));
+    folly::test::DeterministicAtomic<int> tried{0};
+    folly::test::DeterministicAtomic<bool> enqueued{false};
+    std::vector<std::thread> triers;
+    triers.reserve(kTriers);
+    for (int i = 0; i < kTriers; ++i) {
+      triers.push_back(DSched::thread([&] {
+        q.try_enqueue(1);
+        tried.fetch_add(1);
+      }));
+    }
+    std::thread blocked = DSched::thread([&] {
+      q.enqueue(0);
+      enqueued.store(true);
+    });
+    while (tried.load() < kTriers) {
+    }
+    for (int i = 0; i < 10000 && !enqueued.load(); ++i) {
+    }
+    EXPECT_TRUE(enqueued.load()) << "seed " << seed;
+    int v;
+    while (!enqueued.load()) {
+      q.try_dequeue(v);
+    }
+    for (auto& t : triers) {
+      DSched::join(t);
+    }
+    DSched::join(blocked);
+  }
+}
+
+void expectUnfitEnqueuesDoNotWake(int prefill, int weight) {
+  using DSched = folly::test::DeterministicSchedule;
+  std::atomic<bool> queued{false};
+  std::atomic<int> wakes{0};
+  folly::test::DeterministicAtomic<int> step{0};
+  DSched sched(
+      DSched::uniform(0), [&](const folly::test::DeterministicFutexEvent& e) {
+        if (e.kind == folly::test::DeterministicFutexEvent::Kind::WaitQueued) {
+          queued.store(true);
+        } else if (e.result > 0) {
+          ++wakes;
+        }
+      });
+  WeightedDQueue q(kRequestedCapacity);
+  ASSERT_TRUE(q.try_enqueue(prefill));
+  std::thread blocked = DSched::thread([&] { q.enqueue(weight); });
+  while (!queued.load()) {
+    step.load();
+  }
+  for (int i = 0; i < 50; ++i) {
+    EXPECT_FALSE(q.try_enqueue(weight));
+  }
+  EXPECT_EQ(wakes.load(), 0);
+  int v;
+  EXPECT_TRUE(q.try_dequeue(v));
+  DSched::join(blocked);
+}
+
+TEST(DynamicBoundedQueue, unfitEnqueuesDoNotWakeBlockedProducers) {
+  expectUnfitEnqueuesDoNotWake(kWeightedCapacity, 1);
+  expectUnfitEnqueuesDoNotWake(kWeightedCapacity - 2, 5);
 }
 
 template <typename RepFunc>

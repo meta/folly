@@ -258,7 +258,7 @@ namespace folly {
 ///   tries to transfer credit that may have already been made
 ///   available by consumers. If this is insufficient and MayBlock is
 ///   true, then the producer uses a futex to block until new credit
-///   is transferred by a consumer.
+///   is transferred by a consumer or another producer lowers the debit.
 ///
 /// Memory Usage:
 /// - Aside from three cache lines for managing capacity, the memory
@@ -515,11 +515,21 @@ class DynamicBoundedQueue {
 
   FOLLY_ALWAYS_INLINE bool tryAddDebit(Weight weight) noexcept {
     Weight capacity = getCapacity();
+    if constexpr (MayBlock && !SingleProducer) {
+      if (getDebit() + weight > capacity) {
+        return false;
+      }
+    }
     Weight before = fetchAddDebit(weight);
     if (before + weight <= capacity) [[likely]] {
       return true;
     } else {
-      subDebit(weight);
+      Weight debit = subDebit(weight);
+      if constexpr (MayBlock && !SingleProducer) {
+        if (debit <= getCapacity()) {
+          wakeBlockedProducers<true>();
+        }
+      }
       return false;
     }
   }
@@ -574,7 +584,7 @@ class DynamicBoundedQueue {
 
   /** Functions called infrequently by producers */
 
-  void subDebit(Weight weight) noexcept {
+  Weight subDebit(Weight weight) noexcept {
     Weight before;
     if (SingleProducer) {
       before = getDebit();
@@ -583,6 +593,7 @@ class DynamicBoundedQueue {
       before = debit_.fetch_sub(weight, std::memory_order_acq_rel);
     }
     DCHECK_GE(before, weight);
+    return before - weight;
   }
 
   template <typename Clock, typename Duration, typename Arg>
@@ -633,8 +644,27 @@ class DynamicBoundedQueue {
     Weight w = takeTransfer();
     if (w > 0) {
       subDebit(w);
+      if constexpr (MayBlock && !SingleProducer) {
+        wakeBlockedProducers<true>();
+      }
     }
     return w > 0;
+  }
+
+  // Producers wake after lowering a debit another producer may have blocked
+  // on: subtracting a transfer taken from transfer_, or backing out a failed
+  // tryAddDebit. Consumers wake after adding to transfer_. Only producers
+  // check waiting_, skipping the futex call unless a producer may be waiting.
+  template <bool CheckWaiting>
+  void wakeBlockedProducers() noexcept {
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    if constexpr (CheckWaiting) {
+      if (waiting_.load(std::memory_order_relaxed) != WAITING) {
+        return;
+      }
+    }
+    waiting_.store(NOTWAITING, std::memory_order_relaxed);
+    detail::futexWake(&waiting_);
   }
 
   Weight takeTransfer() noexcept {
@@ -655,9 +685,7 @@ class DynamicBoundedQueue {
     Weight credit = takeCredit();
     transfer_.fetch_add(credit, std::memory_order_acq_rel);
     if (MayBlock) {
-      std::atomic_thread_fence(std::memory_order_seq_cst);
-      waiting_.store(NOTWAITING, std::memory_order_relaxed);
-      detail::futexWake(&waiting_);
+      wakeBlockedProducers<false>();
     }
   }
 
