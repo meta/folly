@@ -12,3 +12,12 @@ not needed to understand the current diff. Include a fact only when the reviewer
 needs it to check a claim or establish the reader's context and cannot derive it
 from the sources it may read. Supply facts, not proposed wording or a preferred
 conclusion.
+
+## Check whether the opening conveys the reason
+
+Ask the reviewer to compare the cold reader's understanding of the opening with
+the reason established from the task and diff. If the reader would have to infer
+why the current change matters, ask the reviewer to name the work and reason the
+opening needs to make clear, with any necessary setup. A supporting example can
+follow the reason where it helps. The reviewer checks the finding against the
+sources.
