@@ -24,10 +24,13 @@ import weakref
 from folly.build_mode import folly_is_asan_build, folly_is_debug_build
 from folly.iobuf import copy_from_buffer, IOBuf, WritableIOBuf
 from folly.python.test.iobuf_helper import (
+    FortranOrderBuffer,
     get_empty_chain,
     get_empty_writable_chain,
+    iobuf_from_strided_view,
     make_chain,
     make_oversized_chain,
+    SuboffsetBuffer,
     to_uppercase_string,
     to_uppercase_string_heap,
     wrap_and_delayed_free,
@@ -171,6 +174,27 @@ class IOBufTests(unittest.TestCase):
         """
         data = b"1234567890"
         wrap_and_delayed_free(mv=memoryview(data), free_delay_ms=1000)
+
+    def test_non_contiguous_view_refused(self) -> None:
+        # A cimporter can pass its own view; every strided one must be refused.
+        every_other = memoryview(bytearray(b"0123456789abcdef"))[::2]
+        self.assertFalse(every_other.contiguous)
+        self.assertFalse(iobuf_from_strided_view(every_other))
+        # CPython calls any buffer that publishes a `suboffsets` array
+        # non-contiguous, even one whose entries are all -1 (no indirection).
+        self.assertFalse(iobuf_from_strided_view(SuboffsetBuffer(bytearray(b"0123"))))
+        self.assertTrue(iobuf_from_strided_view(memoryview(bytearray(b"0123"))))
+        # A Fortran-order array is one contiguous block, so it is accepted.
+        fortran = FortranOrderBuffer(bytearray(b"0123456789abcdef"))
+        self.assertFalse(memoryview(fortran).c_contiguous)
+        self.assertTrue(iobuf_from_strided_view(fortran))
+
+    def test_ctypes_buffer(self) -> None:
+        one_d = (ctypes.c_char * 16).from_buffer_copy(b"0123456789abcdef")
+        two_d = (ctypes.c_char * 4 * 4).from_buffer_copy(b"0123456789abcdef")
+        for cls in (IOBuf, WritableIOBuf):
+            for data in (one_d, two_d):
+                self.assertEqual(bytes(cls(data)), b"0123456789abcdef")
 
 
 class CopyFromBufferTests(unittest.TestCase):

@@ -16,6 +16,7 @@ import sys
 from builtins import memoryview as py_memoryview
 from folly.executor cimport cAsyncioExecutor, get_running_executor
 from cpython cimport Py_buffer
+from cpython.buffer cimport PyBuffer_IsContiguous
 from cpython.bytes cimport PyBytes_AS_STRING, PyBytes_FromStringAndSize
 from weakref import WeakValueDictionary
 from cpython.object cimport Py_LT, Py_LE, Py_EQ, Py_NE, Py_GT, Py_GE
@@ -69,7 +70,7 @@ cdef unique_ptr[cIOBuf] create_new_iobuf(ssize_t capacity) except *:
 
 cdef unique_ptr[cIOBuf] from_python_buffer(memoryview view):
     """Take a python object that supports buffer protocol"""
-    if not view.is_c_contig() and not view.is_f_contig():
+    if not PyBuffer_IsContiguous(&view.view, b'A'):
         raise ValueError("View must be contiguous")
     return move(
         iobuf_from_asyncio_memoryview(

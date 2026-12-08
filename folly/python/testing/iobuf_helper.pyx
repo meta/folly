@@ -15,8 +15,11 @@
 # distutils: language=c++
 
 from cython.operator cimport dereference as deref
+from cpython.buffer cimport PyBUF_STRIDES
+from folly.iobuf cimport from_python_buffer
 from folly.iobuf cimport const_uchar, createChain, from_unique_ptr, IOBuf, wrapBuffer, WritableIOBuf, writable_from_unique_ptr
 from cython.view cimport memoryview
+from cpython.bytearray cimport PyByteArray_AS_STRING
 from cpython.bytes cimport PyBytes_AS_STRING
 from libcpp.memory cimport unique_ptr
 from libcpp.utility cimport move
@@ -76,3 +79,76 @@ def make_oversized_chain():
     cdef unique_ptr[cIOBuf] head = move(wrapBuffer(buf, <unsigned long long>1 << 62))
     deref(head).appendToChain(move(wrapBuffer(buf, <unsigned long long>1 << 62)))
     return writable_from_unique_ptr(move(head))
+
+
+def iobuf_from_strided_view(object mv):
+    """Calls `from_python_buffer` with a non-contiguous view, as a cimporter can.
+
+    Returns False when it refused (an empty pointer), True when it built an IOBuf.
+    """
+    cdef memoryview view = memoryview(mv, PyBUF_STRIDES)
+    cdef unique_ptr[cIOBuf] buf = move(from_python_buffer(view))
+    return buf.get() is not NULL
+
+
+cdef class SuboffsetBuffer:
+    """Exporter that publishes a `suboffsets` array, as PIL-style exporters do."""
+    cdef bytearray _data
+    cdef Py_ssize_t _shape[1]
+    cdef Py_ssize_t _strides[1]
+    cdef Py_ssize_t _suboffsets[1]
+
+    def __cinit__(self, bytearray data not None):
+        self._data = data
+
+    def __getbuffer__(self, Py_buffer *buffer, int flags):
+        self._shape[0] = len(self._data)
+        self._strides[0] = 1
+        self._suboffsets[0] = -1
+        buffer.buf = PyByteArray_AS_STRING(self._data)
+        buffer.obj = self
+        buffer.len = len(self._data)
+        buffer.itemsize = 1
+        buffer.readonly = 0
+        buffer.ndim = 1
+        buffer.format = NULL
+        buffer.shape = self._shape
+        buffer.strides = self._strides
+        buffer.suboffsets = self._suboffsets
+        buffer.internal = NULL
+
+    def __releasebuffer__(self, Py_buffer *buffer):
+        pass
+
+
+cdef class FortranOrderBuffer:
+    """Exporter of 16 bytes as a 4x4 Fortran-order array: F-contiguous, not C-contiguous."""
+    cdef bytearray _data
+    cdef Py_ssize_t _shape[2]
+    cdef Py_ssize_t _strides[2]
+
+    def __cinit__(self, bytearray data not None):
+        if len(data) != 16:
+            raise ValueError("FortranOrderBuffer needs exactly 16 bytes")
+        self._data = data
+
+    def __getbuffer__(self, Py_buffer *buffer, int flags):
+        self._shape[0] = 4
+        self._shape[1] = 4
+        # The first index moves fastest.
+        self._strides[0] = 1
+        self._strides[1] = 4
+        buffer.buf = PyByteArray_AS_STRING(self._data)
+        buffer.obj = self
+        buffer.len = 16
+        buffer.itemsize = 1
+        buffer.readonly = 0
+        buffer.ndim = 2
+        buffer.format = NULL
+        buffer.shape = self._shape
+        buffer.strides = self._strides
+        buffer.suboffsets = NULL
+        buffer.internal = NULL
+
+    def __releasebuffer__(self, Py_buffer *buffer):
+        pass
