@@ -284,6 +284,7 @@ list(
   ${FOLLY_DIR}/io/async/DelayedDestruction.h
   ${FOLLY_DIR}/io/async/test/Util.h
   ${FOLLY_DIR}/logging/test/TestLogHandler.h
+  ${FOLLY_DIR}/logging/testing/TestLogHandler.h
   ${FOLLY_DIR}/synchronization/test/Barrier.h
   ${FOLLY_DIR}/synchronization/test/Semaphore.h
   ${FOLLY_DIR}/test/DeterministicSchedule.h
@@ -377,7 +378,7 @@ add_library(
   ${FOLLY_DIR}/test/DeterministicSchedule.cpp
   ${FOLLY_DIR}/json/JsonTestUtil.cpp
   ${FOLLY_DIR}/io/async/test/TimeUtil.cpp
-  ${FOLLY_DIR}/logging/test/TestLogHandler.cpp
+  ${FOLLY_DIR}/logging/testing/TestLogHandler.cpp
 )
 add_library(Folly::folly_test_util ALIAS folly_test_util)
 target_compile_definitions(
@@ -546,8 +547,8 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     ${FOLLY_DIR}/io/async/test/Util.h
     ${FOLLY_DIR}/logging/test/ConfigHelpers.cpp
     ${FOLLY_DIR}/logging/test/ConfigHelpers.h
-    ${FOLLY_DIR}/logging/test/TestLogHandler.cpp
-    ${FOLLY_DIR}/logging/test/TestLogHandler.h
+    ${FOLLY_DIR}/logging/testing/TestLogHandler.cpp
+    ${FOLLY_DIR}/logging/testing/TestLogHandler.h
   )
   target_compile_definitions(folly_test_support PUBLIC ${LIBGMOCK_DEFINES})
   target_include_directories(

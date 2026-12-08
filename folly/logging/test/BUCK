@@ -277,14 +277,9 @@ fb_dirsync_cpp_unittest(
 
 fb_dirsync_cpp_library(
     name = "test_handler",
-    srcs = ["TestLogHandler.cpp"],
     headers = ["TestLogHandler.h"],
-    deps = [
-        "//folly:map_util",
-    ],
     exported_deps = [
-        "//folly/logging:log_handler",
-        "//folly/logging:logging",
+        "//folly/logging/testing:test_handler",  # @shim
     ],
 )
 

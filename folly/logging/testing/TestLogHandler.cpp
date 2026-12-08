@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include <folly/logging/test/TestLogHandler.h>
+#include <folly/logging/testing/TestLogHandler.h>
 
 #include <folly/MapUtil.h>
 
