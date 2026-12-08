@@ -1869,3 +1869,19 @@ TEST(IOBuf, ThinCursorBorrowing) {
   EXPECT_EQ(0x44, thinCursor.read<uint8_t>(rcursor));
   rcursor.unborrow(std::move(thinCursor));
 }
+TEST(IOBuf, ReadFixedStringDoesNotReserveWireLength) {
+  // The length of a readFixedString() often comes from the data itself. The
+  // reserve must not follow it past what the cursor can deliver.
+  unique_ptr<IOBuf> iobuf(IOBuf::create(8));
+  iobuf->append(8);
+
+  Cursor cursor(iobuf.get());
+  constexpr size_t kHuge = size_t(1) << 40;
+  std::string result;
+  try {
+    result = cursor.readFixedString(kHuge);
+    FAIL() << "expected out_of_range";
+  } catch (const std::out_of_range&) {
+  }
+  EXPECT_LE(result.capacity(), size_t(1) << 20);
+}

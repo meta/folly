@@ -497,9 +497,8 @@ class CursorBase {
    */
   std::string readFixedString(size_t len) {
     std::string str;
-    str.reserve(len);
     if (length() >= len) [[likely]] {
-      str.append(reinterpret_cast<const char*>(data()), len);
+      str.assign(reinterpret_cast<const char*>(data()), len);
       crtPos_ += len;
     } else {
       readFixedStringSlow(&str, len);
@@ -919,6 +918,12 @@ class CursorBase {
   }
 
   FOLLY_NOINLINE void readFixedStringSlow(std::string* str, size_t len) {
+    // Only reserve when the chain holds enough bytes, so an untrusted length
+    // cannot force a huge allocation before throwing. canAdvance() stops as
+    // soon as len bytes are accounted for, instead of walking the whole chain.
+    if (crtBuf_ && canAdvance(len)) {
+      str->reserve(len);
+    }
     for (size_t available; (available = length()) < len;) {
       str->append(reinterpret_cast<const char*>(data()), available);
       if (!tryAdvanceBuffer()) [[unlikely]] {
