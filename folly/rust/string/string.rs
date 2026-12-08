@@ -46,12 +46,13 @@ impl<'a> StringPiece<'a> {
     }
 
     pub fn as_slice(&self) -> &'a [u8] {
-        unsafe {
-            slice::from_raw_parts(
-                facebook_rust_stringpiece_start(&self.0) as *const u8,
-                facebook_rust_stringpiece_size(&self.0),
-            )
+        let len = self.len();
+        if len == 0 {
+            // An empty C++ StringPiece may hold a null data pointer, which
+            // Rust forbids in slice::from_raw_parts even at length 0.
+            return &[];
         }
+        unsafe { slice::from_raw_parts(facebook_rust_stringpiece_start(&self.0) as *const u8, len) }
     }
 
     pub fn as_str(&self) -> Result<&'a str, std::str::Utf8Error> {
@@ -127,7 +128,8 @@ impl<'a> From<StringPiece<'a>> for &'a [u8] {
     }
 }
 
-pub struct MutableStringPiece<'a>(folly_MutableStringPiece, PhantomData<&'a ()>);
+#[repr(transparent)]
+pub struct MutableStringPiece<'a>(folly_MutableStringPiece, PhantomData<&'a mut [u8]>);
 
 impl<'a> MutableStringPiece<'a> {
     pub fn len(&self) -> usize {
@@ -139,19 +141,27 @@ impl<'a> MutableStringPiece<'a> {
     }
 
     pub fn as_slice(&self) -> &[u8] {
+        let len = self.len();
+        if len == 0 {
+            return &[];
+        }
         unsafe {
             slice::from_raw_parts(
                 facebook_rust_mutablestringpiece_start(&self.0) as *const u8,
-                facebook_rust_mutablestringpiece_size(&self.0),
+                len,
             )
         }
     }
 
     pub fn as_mut_slice(&mut self) -> &mut [u8] {
+        let len = self.len();
+        if len == 0 {
+            return &mut [];
+        }
         unsafe {
             slice::from_raw_parts_mut(
                 facebook_rust_mutablestringpiece_start_mut(&mut self.0) as *mut u8,
-                facebook_rust_mutablestringpiece_size(&self.0),
+                len,
             )
         }
     }
@@ -197,6 +207,7 @@ impl<'a> From<&'a mut MutableStringPiece<'a>> for &'a mut [u8] {
 }
 
 #[derive(Copy, Clone)]
+#[repr(transparent)]
 pub struct ByteRange<'a>(folly_ByteRange, PhantomData<&'a ()>);
 
 impl<'a> ByteRange<'a> {
@@ -209,12 +220,11 @@ impl<'a> ByteRange<'a> {
     }
 
     pub fn as_slice(&self) -> &'a [u8] {
-        unsafe {
-            slice::from_raw_parts(
-                facebook_rust_byterange_start(&self.0),
-                facebook_rust_byterange_size(&self.0),
-            )
+        let len = self.len();
+        if len == 0 {
+            return &[];
         }
+        unsafe { slice::from_raw_parts(facebook_rust_byterange_start(&self.0), len) }
     }
 
     pub fn into_inner(self) -> folly_ByteRange {
@@ -272,7 +282,8 @@ impl<'a> From<ByteRange<'a>> for &'a [u8] {
     }
 }
 
-pub struct MutableByteRange<'a>(folly_MutableByteRange, PhantomData<&'a ()>);
+#[repr(transparent)]
+pub struct MutableByteRange<'a>(folly_MutableByteRange, PhantomData<&'a mut [u8]>);
 
 impl<'a> MutableByteRange<'a> {
     pub fn len(&self) -> usize {
@@ -284,20 +295,20 @@ impl<'a> MutableByteRange<'a> {
     }
 
     pub fn as_slice(&self) -> &[u8] {
-        unsafe {
-            slice::from_raw_parts(
-                facebook_rust_mutablebyterange_start(&self.0),
-                facebook_rust_mutablebyterange_size(&self.0),
-            )
+        let len = self.len();
+        if len == 0 {
+            return &[];
         }
+        unsafe { slice::from_raw_parts(facebook_rust_mutablebyterange_start(&self.0), len) }
     }
 
     pub fn as_mut_slice(&mut self) -> &mut [u8] {
+        let len = self.len();
+        if len == 0 {
+            return &mut [];
+        }
         unsafe {
-            slice::from_raw_parts_mut(
-                facebook_rust_mutablebyterange_start_mut(&mut self.0),
-                facebook_rust_mutablebyterange_size(&self.0),
-            )
+            slice::from_raw_parts_mut(facebook_rust_mutablebyterange_start_mut(&mut self.0), len)
         }
     }
 
@@ -333,21 +344,20 @@ impl<'a> From<&'a mut [i8]> for MutableByteRange<'a> {
 
 impl<'a> From<&'a mut MutableByteRange<'a>> for &'a mut [u8] {
     fn from(v: &'a mut MutableByteRange<'a>) -> Self {
-        unsafe {
-            slice::from_raw_parts_mut(
-                facebook_rust_mutablebyterange_start_mut(&mut v.0),
-                facebook_rust_mutablebyterange_size(&v.0),
-            )
-        }
+        v.as_mut_slice()
     }
 }
 
 impl<'a> From<&'a mut MutableByteRange<'a>> for &'a mut [i8] {
     fn from(v: &'a mut MutableByteRange<'a>) -> Self {
+        let len = v.len();
+        if len == 0 {
+            return &mut [];
+        }
         unsafe {
             slice::from_raw_parts_mut(
-                facebook_rust_mutablebyterange_start(&v.0) as *mut i8,
-                facebook_rust_mutablebyterange_size(&v.0),
+                facebook_rust_mutablebyterange_start_mut(&mut v.0) as *mut i8,
+                len,
             )
         }
     }

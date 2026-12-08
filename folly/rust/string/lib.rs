@@ -93,4 +93,14 @@ mod test {
 
         assert_eq!(s, vec![0xff, 2, 3, 4, 5]);
     }
+
+    #[test]
+    fn empty_null_ranges_are_safe() {
+        // A default-constructed C++ StringPiece has data() == nullptr and size() == 0.
+        // Calling slice::from_raw_parts(null, 0) is immediate UB and panics in debug builds.
+        let raw_sp = unsafe { facebook::rust::make_stringpiece(std::ptr::null(), 0) };
+        let sp = unsafe { StringPiece::from_raw(raw_sp) };
+        assert_eq!(sp.as_slice(), &[]);
+        assert_eq!(sp.as_str().unwrap(), "");
+    }
 }
