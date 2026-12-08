@@ -16,6 +16,7 @@
 
 #include <folly/container/BitIterator.h>
 
+#include <cstdint>
 #include <forward_list>
 #include <limits>
 #include <list>
@@ -125,4 +126,63 @@ TEST(BitIterator, IteratorCategory) {
           std::iterator_traits<BitIterator<
               std::forward_list<uint64_t>::iterator>>::iterator_category,
           std::forward_iterator_tag>::value));
+}
+
+TEST(BitIterator, SubtractInsideBlockMatchesDecrement) {
+  std::vector<uint32_t> words{0x10, 0x42, 0};
+  BitIterator start{words.begin(), 2};
+  auto expected = start;
+  --expected;
+
+  const auto actual = start - 1;
+  EXPECT_EQ(words.begin(), actual.base());
+  EXPECT_EQ(1u, actual.bitOffset());
+  EXPECT_EQ(expected, actual);
+}
+
+TEST(BitIterator, SubtractBorrowsFromPreviousBlock) {
+  std::vector<uint32_t> words{0x10, 0x42, 0};
+  BitIterator actual{words.begin() + 1};
+  BitIterator expected{words.begin(), 31};
+
+  actual -= 1;
+  EXPECT_EQ(words.begin(), actual.base());
+  EXPECT_EQ(31u, actual.bitOffset());
+  EXPECT_EQ(expected, actual);
+}
+
+TEST(BitIterator, NegativeAdvanceAcrossBlockPreservesOffset) {
+  std::vector<uint32_t> words{0x10, 0x42, 0};
+  BitIterator actual{words.begin() + 1, 2};
+  BitIterator expected{words.begin(), 1};
+
+  actual += -33;
+  EXPECT_EQ(words.begin(), actual.base());
+  EXPECT_EQ(1u, actual.bitOffset());
+  EXPECT_EQ(expected, actual);
+}
+
+TEST(BitIterator, ForwardAdvanceAcrossBlockPreservesOffset) {
+  std::vector<uint32_t> words{0x10, 0x42, 0};
+  BitIterator actual{words.begin(), 2};
+  BitIterator expected{words.begin() + 1, 3};
+
+  actual += 33;
+  EXPECT_EQ(words.begin() + 1, actual.base());
+  EXPECT_EQ(3u, actual.bitOffset());
+  EXPECT_EQ(expected, actual);
+}
+
+TEST(BitIterator, ExactBlockBackwardAndRoundTrip) {
+  std::vector<uint32_t> words{0x10, 0x42, 0};
+  BitIterator start{words.begin() + 1, 2};
+  auto actual = start;
+
+  actual += -32;
+  EXPECT_EQ(words.begin(), actual.base());
+  EXPECT_EQ(2u, actual.bitOffset());
+  actual += 32;
+  EXPECT_EQ(start, actual);
+  actual += 0;
+  EXPECT_EQ(start, actual);
 }

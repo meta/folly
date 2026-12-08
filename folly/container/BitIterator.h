@@ -107,13 +107,17 @@ class BitIterator : public bititerator_detail::BitIteratorBase<BaseIter>::type {
   }
 
   void advance(ssize_t n) {
-    size_t bpb = bitsPerBlock();
-    ssize_t blocks = n / ssize_t(bpb);
-    bitOffset_ += n % bpb;
-    if (bitOffset_ >= bpb) {
-      bitOffset_ -= bpb;
+    const ssize_t bpb = bitsPerBlock();
+    ssize_t blocks = n / bpb;
+    ssize_t offset = static_cast<ssize_t>(bitOffset_) + n % bpb;
+    if (offset < 0) {
+      offset += bpb;
+      --blocks;
+    } else if (offset >= bpb) {
+      offset -= bpb;
       ++blocks;
     }
+    bitOffset_ = static_cast<size_t>(offset);
     this->base_reference() += blocks;
   }
 
