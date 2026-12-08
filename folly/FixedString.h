@@ -1720,16 +1720,16 @@ class BasicFixedString : private detail::fixedstring::FixedStringBase {
       std::size_t this_count,
       const Char* that,
       std::size_t that_count) noexcept(false) {
+    const std::size_t pos = detail::fixedstring::checkOverflow(this_pos, size_);
+    const std::size_t count =
+        detail::fixedstring::checkOverflowOrNpos(this_count, size_ - pos);
+    if (that_count > N - (size_ - count)) {
+      // The constructor below writes the new size without checking it, so a
+      // result that does not fit would leave size() larger than the capacity.
+      throw_exception<std::out_of_range>("replace: insufficient capacity");
+    }
     return *this = detail::fixedstring::Helper::replace_<Char>(
-               data_,
-               size_,
-               detail::fixedstring::checkOverflow(this_pos, size_),
-               detail::fixedstring::checkOverflowOrNpos(
-                   this_count, size_ - this_pos),
-               that,
-               0u,
-               that_count,
-               Indices{});
+               data_, size_, pos, count, that, 0u, that_count, Indices{});
   }
 
   /**

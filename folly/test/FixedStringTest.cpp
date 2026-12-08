@@ -286,6 +286,22 @@ TEST(FixedStringIndexTest, Index) {
   EXPECT_THROW(digits.at(11), std::out_of_range);
 }
 
+TEST(FixedStringReplaceTest, ReplaceBeyondCapacityThrows) {
+  // The replace constructor writes the new size without checking it against
+  // the capacity, so a result that does not fit has to be refused. With a
+  // size larger than the capacity, "N - size_" in push_back() and append()
+  // wraps and those writes land outside the object.
+  folly::FixedString<8> str{"abc"};
+  EXPECT_THROW(str.replace(0, 1, "0123456789", 10), std::out_of_range);
+  EXPECT_EQ(3u, str.size());
+  EXPECT_EQ("abc", str);
+
+  // A result that exactly fills the capacity is still allowed.
+  str.replace(0, 1, "012345", 6);
+  EXPECT_EQ(8u, str.size());
+  EXPECT_EQ("012345bc", str);
+}
+
 TEST(FixedStringCompareTest, Compare) {
   constexpr folly::FixedString<10> tmp1{"aaaaaaaaaa"};
   constexpr folly::FixedString<12> tmp2{"aaaaaaaaaba"};
