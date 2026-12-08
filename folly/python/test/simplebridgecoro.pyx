@@ -13,7 +13,7 @@
 # limitations under the License.
 
 import asyncio
-from folly.coro cimport cFollyCoroTask, bridgeCoroTask, bridgeCoroTaskWithCancellation, cFollyCancellationSource
+from folly.coro cimport cFollyCoroTask, bridgeCoroTask, bridgeCoroTaskWith, bridgeCoroTaskWithCancellation, cFollyCancellationSource
 from folly cimport cFollyTry
 from folly.executor cimport get_executor, cNotificationQueueAsyncioExecutor, cStats
 from libc.stdint cimport uint32_t, uint64_t
@@ -49,6 +49,33 @@ def get_value_x5_coro(int val):
     )
     return fut
 
+
+def get_value_x5_coro_into(fut, int val):
+    bridgeCoroTask[uint64_t](
+        coro_getValueX5(val),
+        handle_uint64_t,
+        <PyObject *>fut
+    )
+
+
+def get_value_x5_coro_null_executor_into(fut, int val):
+    bridgeCoroTaskWith[uint64_t](
+        NULL,
+        coro_getValueX5(val),
+        handle_uint64_t,
+        <PyObject *>fut
+    )
+
+
+def get_value_x5_coro_null_executor_with_cancellation_into(fut, int val):
+    cancellation_source = cFollyCancellationSource()
+    bridgeCoroTaskWithCancellation[uint64_t](
+        NULL,
+        coro_getValueX5(val),
+        handle_uint64_t,
+        <PyObject *>fut,
+        cancellation_source.getToken(),
+    )
 
 async def return_five_after_cancelled():
     cancellation_source = cFollyCancellationSource()

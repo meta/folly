@@ -41,6 +41,9 @@ void bridgeCoroTask(
     folly::Function<void(folly::Try<T>&&, PyObject*)> callback,
     PyObject* userData,
     folly::CancellationToken&& cancellationToken) {
+  // co_withExecutor only DCHECKs the executor; a null one would be
+  // dereferenced when the task is first scheduled.
+  detail::requireExecutor(executor);
   // We are handing over a pointer to a python object to c++ and need
   // to make sure it isn't removed by python in that time.
   Py_IncRef(userData);

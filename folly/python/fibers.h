@@ -47,9 +47,17 @@ FOLLY_PYTHON_FIBERS_API void assign_func(
         const folly::fibers::FiberManager::Options&));
 } // namespace fibers_detail
 
-// Must be called from main context
+// Must be called from main context. Returns nullptr if Python is not linked or
+// the calling thread has no usable asyncio event loop.
 FOLLY_PYTHON_FIBERS_API folly::fibers::FiberManager* getFiberManager(
     const folly::fibers::FiberManager::Options& opts = {});
+
+namespace detail {
+// Throws FutureNoExecutor for a null fiber manager, as the executor bridges do
+// for a null executor.
+FOLLY_PYTHON_FIBERS_API void requireFiberManager(
+    folly::fibers::FiberManager* fiberManager);
+} // namespace detail
 
 #if defined(__APPLE__) && (TARGET_OS_SIMULATOR || TARGET_OS_IPHONE)
 // Apple mobile OSes ship no Python interpreter; the helper below requires
@@ -66,6 +74,7 @@ void bridgeFibers(
     folly::Function<void(folly::Try<T>&&, PyObject*)> callback,
     PyObject* userData) {
   auto* fiberManager = getFiberManager();
+  detail::requireFiberManager(fiberManager);
   // We are handing over a pointer to a python object to c++ and need
   // to make sure it isn't removed by python in that time.
   Py_IncRef(userData);

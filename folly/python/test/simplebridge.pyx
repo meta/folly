@@ -38,6 +38,21 @@ def get_value_x5(int val):
     )
     return fut
 
+def get_value_x5_into(fut, int val):
+    bridgeFuture[uint64_t](
+        future_getValueX5(val),
+        handle_uint64_t,
+        <PyObject *>fut
+    )
+
+def get_value_x5_null_executor_into(fut, int val):
+    bridgeFutureWith[uint64_t](
+        NULL,
+        future_getValueX5(val),
+        handle_uint64_t,
+        <PyObject *>fut
+    )
+
 def get_value_x5_semifuture(int val):
     loop = asyncio.get_event_loop()
     fut = loop.create_future()
@@ -87,6 +102,13 @@ def get_value_x5_fibers(int val):
         <PyObject *>fut
     )
     return fut
+
+def get_value_x5_fibers_into(fut, int val):
+    bridgeFibers[uint64_t](
+        getValueX5Fibers(val),
+        handle_uint64_t,
+        <PyObject *>fut
+    )
 
 
 cdef void handle_uint64_t(cFollyTry[uint64_t]&& res, PyObject* userData):

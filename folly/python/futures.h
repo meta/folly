@@ -36,6 +36,10 @@ void bridgeFuture(
     folly::Future<T>&& futureFrom,
     folly::Function<void(folly::Try<T>&&, PyObject*)> callback,
     PyObject* userData) {
+  // Unlike SemiFuture::via, Future::via accepts a null executor, and the
+  // callback would then run on whichever thread completes the future, without
+  // the GIL.
+  detail::requireExecutor(executor);
   // We are handing over a pointer to a python object to c++ and need
   // to make sure it isn't removed by python in that time.
   Py_IncRef(userData);

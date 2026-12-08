@@ -49,6 +49,12 @@ assign_funcs(AsyncioExecutor* (*)(int), int (*)(PyObject*, AsyncioExecutor*));
 
 FOLLY_PYTHON_EXECUTOR_API folly::Executor* getExecutor();
 
+namespace detail {
+// Throws FutureNoExecutor for a null executor: getExecutor() returns null on a
+// thread with no asyncio event loop.
+FOLLY_PYTHON_EXECUTOR_API void requireExecutor(folly::Executor* executor);
+} // namespace detail
+
 // Returns -1 if an executor was already set for loop, 0 otherwise. A NULL
 // executor clears the current executor (caller is responsible for freeing
 // any existing executor). Free an executor you installed only on the loop's

@@ -16,6 +16,8 @@
 # pyre-unsafe
 
 import asyncio
+import concurrent.futures
+import sys
 import unittest
 
 from folly.python.test import simplebridgecoro
@@ -26,6 +28,25 @@ class FuturesTest(unittest.IsolatedAsyncioTestCase):
         val = 1337
         res = await simplebridgecoro.get_value_x5_coro(val)
         self.assertEqual(val * 5, res)
+
+    async def test_bridge_coro_without_event_loop(self) -> None:
+        fut: concurrent.futures.Future[int] = concurrent.futures.Future()
+        with self.assertRaises(RuntimeError):
+            await asyncio.to_thread(simplebridgecoro.get_value_x5_coro_into, fut, 1337)
+        self.assertFalse(fut.done())
+
+    async def test_bridge_coro_with_null_executor(self) -> None:
+        for bridge in (
+            simplebridgecoro.get_value_x5_coro_null_executor_into,
+            simplebridgecoro.get_value_x5_coro_null_executor_with_cancellation_into,
+        ):
+            with self.subTest(bridge=bridge.__name__):
+                fut: concurrent.futures.Future[int] = concurrent.futures.Future()
+                refcount = sys.getrefcount(fut)
+                with self.assertRaises(RuntimeError):
+                    bridge(fut, 1337)
+                self.assertFalse(fut.done())
+                self.assertEqual(sys.getrefcount(fut), refcount)
 
     async def test_cancellation(self) -> None:
         res = await self._return_five_after_cancelled()

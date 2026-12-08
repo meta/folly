@@ -21,7 +21,7 @@ cdef extern from "folly/python/fibers.h" namespace "folly::python":
         T(*)(),
         void(*)(cFollyTry[T]&&, PyObject*),
         PyObject* pyFuture
-    )
+    ) except +
 
 cdef extern from "folly/python/fibers.h" namespace "folly::python::fibers_detail":
     # This is what a function ptr looks like in pxd language.

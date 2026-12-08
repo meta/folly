@@ -16,6 +16,8 @@
 
 #define FOLLY_PYTHON_EXECUTOR_DETAIL_DEFS
 #include <folly/python/executor.h>
+
+#include <folly/futures/Future.h>
 #include <folly/python/import.h>
 
 #if defined(__APPLE__)
@@ -69,6 +71,14 @@ FOLLY_PYTHON_EXECUTOR_API folly::Executor* getExecutor() {
   return executor_detail::get_running_executor(
       false); // TODO: fried set this to true
 }
+
+namespace detail {
+FOLLY_PYTHON_EXECUTOR_API void requireExecutor(folly::Executor* executor) {
+  if (!executor) {
+    folly::throw_exception<folly::FutureNoExecutor>();
+  }
+}
+} // namespace detail
 
 FOLLY_PYTHON_EXECUTOR_API int setExecutorForLoop(
     PyObject* loop, AsyncioExecutor* executor) {

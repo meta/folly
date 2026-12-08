@@ -16,6 +16,8 @@
 
 #define FOLLY_PYTHON_FIBERS_DETAIL_DEFS
 #include <folly/python/fibers.h>
+
+#include <folly/futures/Future.h>
 #include <folly/python/import.h>
 
 #if defined(__APPLE__)
@@ -56,6 +58,15 @@ int import_folly_fiber_manager_impl() {
 
 constinit static import_cache import_folly_fiber_manager{
     import_folly_fiber_manager_impl, "folly.fiber_manager"};
+
+namespace detail {
+FOLLY_PYTHON_FIBERS_API void requireFiberManager(
+    folly::fibers::FiberManager* fiberManager) {
+  if (!fiberManager) {
+    folly::throw_exception<folly::FutureNoExecutor>();
+  }
+}
+} // namespace detail
 
 FOLLY_PYTHON_FIBERS_API folly::fibers::FiberManager* getFiberManager(
     const folly::fibers::FiberManager::Options& opts) {

@@ -69,10 +69,13 @@ cdef class FiberManager:
         self.cManager.reset()
 
 
-cdef cFiberManager* get_fiber_manager_impl(const cFiberManagerOptions& opts):
+cdef cFiberManager* get_fiber_manager_impl(const cFiberManagerOptions& opts) noexcept:
     global last_loop, last_manager
 
-    loop = asyncio.get_event_loop()
+    try:
+        loop = asyncio.get_event_loop()
+    except RuntimeError:
+        return NULL
     cdef FiberManager manager = None
 
     if last_loop is not None and loop is last_loop():
@@ -83,6 +86,9 @@ cdef cFiberManager* get_fiber_manager_impl(const cFiberManagerOptions& opts):
         except KeyError:
             manager = FiberManager()
             manager.init(opts)
+            # A closed loop that is still set yields no executor.
+            if manager.cExecutor == NULL:
+                return NULL
             loop_to_controller[loop] = manager
         last_loop = PyWeakref_NewRef(loop, clean_last_manager)
         last_manager = manager

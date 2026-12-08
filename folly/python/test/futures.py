@@ -15,6 +15,7 @@
 
 # pyre-unsafe
 
+import asyncio
 import concurrent.futures
 import sys
 import threading
@@ -47,6 +48,20 @@ class Futures(unittest.IsolatedAsyncioTestCase):
         val = 1337
         res = await simplebridge.get_value_x5(val)
         self.assertEqual(val * 5, res)
+
+    async def test_bridge_without_event_loop(self):
+        fut = concurrent.futures.Future()
+        with self.assertRaises(RuntimeError):
+            await asyncio.to_thread(simplebridge.get_value_x5_into, fut, 1337)
+        self.assertFalse(fut.done())
+
+    async def test_bridge_with_null_executor(self):
+        fut = concurrent.futures.Future()
+        refcount = sys.getrefcount(fut)
+        with self.assertRaises(RuntimeError):
+            simplebridge.get_value_x5_null_executor_into(fut, 1337)
+        self.assertFalse(fut.done())
+        self.assertEqual(sys.getrefcount(fut), refcount)
 
     async def test_bridge_semifuture(self):
         val = 1337
@@ -92,3 +107,29 @@ class Futures(unittest.IsolatedAsyncioTestCase):
             val = 1337
             res = await simplebridge.get_value_x5_fibers(val)
             self.assertEqual(val * 5, res)
+
+        async def test_bridge_fibers_without_event_loop(self):
+            fut = concurrent.futures.Future()
+            with self.assertRaises(RuntimeError):
+                await asyncio.to_thread(
+                    simplebridge.get_value_x5_fibers_into, fut, 1337
+                )
+            self.assertFalse(fut.done())
+
+        async def test_bridge_fibers_with_closed_event_loop(self):
+            def bridge_twice_on_closed_loop(fut):
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                loop.close()
+                try:
+                    simplebridge.get_value_x5_fibers_into(fut, 1337)
+                except RuntimeError:
+                    # The first call must not leave a manager cached for the loop.
+                    simplebridge.get_value_x5_fibers_into(fut, 1337)
+
+            fut = concurrent.futures.Future()
+            self.assertEqual(
+                _errors_without_event_loop(bridge_twice_on_closed_loop, fut),
+                [RuntimeError],
+            )
+            self.assertFalse(fut.done())

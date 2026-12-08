@@ -34,18 +34,18 @@ cdef extern from "folly/python/coro.h" namespace "folly::python":
         cFollyCoroTask[T]&& fut,
         void(*)(cFollyTry[T]&&, PyObject*),
         PyObject* pyFuture
-    )
+    ) except +
     # No clue but cython overloading is getting confused so we alias
     void bridgeCoroTaskWith "folly::python::bridgeCoroTask"[T](
         cFollyExecutor* executor,
         cFollyCoroTask[T]&& fut,
         void(*)(cFollyTry[T]&&, PyObject*),
         PyObject* pyFuture
-    )
+    ) except +
     void bridgeCoroTaskWithCancellation "folly::python::bridgeCoroTask"[T](
         cFollyExecutor* executor,
         cFollyCoroTask[T]&& fut,
         void(*)(cFollyTry[T]&&, PyObject*),
         PyObject* pyFuture,
         cFollyCancellationToken&& cancelToken,
-    )
+    ) except +

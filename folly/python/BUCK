@@ -141,6 +141,7 @@ fb_dirsync_cpp_library(
     xplat_impl = folly_xplat_library,
     deps = [
         ":import",
+        "//folly/futures:core",
     ],
     exported_deps = [
         ":asyncio_executor",
@@ -392,6 +393,7 @@ fb_dirsync_cpp_library(
     xplat_impl = folly_xplat_library,
     deps = [
         ":import",
+        "//folly/futures:core",
     ],
     exported_deps = [
         ":weak",
