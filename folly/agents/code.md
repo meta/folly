@@ -87,10 +87,10 @@ Familiar pseudocode is fine; it need not match the implementation language.
 - Lead with the condition or purpose, not the operation. Include the mechanism
   when the reader needs it to understand why the check is needed or why the
   condition holds.
-- When a comment's claim depends on facts outside the local expression, include
-  the shortest checkable proof. Name the outside source of truth and the
-  invariant it establishes; don't compress so far that a cold reader must infer
-  why the claim follows.
+- When a comment relies on a fact outside the nearby code, verify it and name
+  its source. State what the code can rely on and read the comment beside the
+  code. If the local reason or result depends on how the guarantee holds,
+  include the step or condition that makes it follow.
 - Apply the same standard to code-adjacent prose, including `static_assert`
   messages: include text only when it adds information the expression does not
   already carry.
