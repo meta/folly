@@ -1986,6 +1986,7 @@ class AsyncSocket
   /*
    * IoUringRecvCallback
    */
+  size_t getReadSizeHint() const noexcept override;
   void recvSuccess(std::unique_ptr<IOBuf> data) override;
   void recvSuccessWithCmsgs(
       std::unique_ptr<IOBuf> data,

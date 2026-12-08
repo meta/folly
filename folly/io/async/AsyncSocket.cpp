@@ -5170,6 +5170,12 @@ void AsyncSocket::sendErr(int err) {
   failWrite(__func__, ex);
 }
 
+size_t AsyncSocket::getReadSizeHint() const noexcept {
+  return readCallback_ && readCallback_->isBufferMovable()
+      ? readCallback_->getReadSizeHint()
+      : 0;
+}
+
 void AsyncSocket::recvSuccess(std::unique_ptr<IOBuf> buf) {
   DestructorGuard dg(this);
   CHECK(readCallback_);
