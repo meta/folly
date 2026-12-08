@@ -151,7 +151,7 @@ class tape {
       if constexpr (byte_ordered) {
         return x.compare(y) <=> 0;
       } else {
-        return detail::lexicographical_compare_three_way(
+        return std::lexicographical_compare_three_way(
             x.begin(), x.end(), y.begin(), y.end(), scalar_cmp_fn{});
       }
     }
@@ -386,7 +386,7 @@ class tape {
   friend auto operator<=>(const tape& a, const tape& b)
     requires std::three_way_comparable<scalar_value_type>
   {
-    return detail::lexicographical_compare_three_way(
+    return std::lexicographical_compare_three_way(
         a.begin(), a.end(), b.begin(), b.end(), elem_cmp_fn{});
   }
 

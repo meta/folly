@@ -1650,7 +1650,7 @@ class fbvector {
   friend auto operator<=>(const fbvector& a, const fbvector& b)
     requires std::three_way_comparable<T>
   {
-    return detail::lexicographical_compare_three_way(
+    return std::lexicographical_compare_three_way(
         a.begin(), a.end(), b.begin(), b.end());
   }
 
