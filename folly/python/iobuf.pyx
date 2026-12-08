@@ -262,6 +262,8 @@ cdef class IOBuf:
         return self
 
     def __getbuffer__(self, Py_buffer *buffer, int flags):
+        if flags & PyBUF_WRITABLE:
+            raise BufferError("IOBuf is read-only; use WritableIOBuf for a writable buffer")
         self.shape[0] = self._this.length()
         self.strides[0] = 1
 

@@ -17,6 +17,7 @@
 
 import array
 import ctypes
+import io
 import pickle
 import struct
 import unittest
@@ -25,8 +26,10 @@ import weakref
 from folly.build_mode import folly_is_asan_build, folly_is_debug_build
 from folly.iobuf import copy_from_buffer, IOBuf, WritableIOBuf
 from folly.python.test.iobuf_helper import (
+    BUFFER_FLAGS,
     FlagIgnoringReadOnlyBuffer,
     FortranOrderBuffer,
+    get_buffer_with_flags,
     get_empty_chain,
     get_empty_writable_chain,
     iobuf_from_strided_view,
@@ -151,6 +154,33 @@ class IOBufTests(unittest.TestCase):
             to_uppercase_string(not_an_iobuf)
         with self.assertRaises(TypeError):
             to_uppercase_string_heap(not_an_iobuf)
+
+    def test_writable_buffer_request_rejected(self) -> None:
+        class SubIOBuf(IOBuf):
+            pass
+
+        data = bytes(bytearray(b"hello world"))
+        for cls in (IOBuf, SubIOBuf):
+            with self.assertRaisesRegex(TypeError, "read-write bytes-like object"):
+                io.BytesIO(b"XXXXX").readinto(cls(data))
+        with self.assertRaises(BufferError):
+            WritableIOBuf(IOBuf(data))
+        # A C consumer can combine the write request with any other flag.
+        flags = BUFFER_FLAGS
+        writable = flags["WRITABLE"]
+        requests = {
+            "WRITABLE": writable,
+            "WRITABLE|ND": writable | flags["ND"],
+            "WRITABLE|STRIDES": writable | flags["STRIDES"],
+            "WRITABLE|FORMAT": writable | flags["FORMAT"],
+            "RECORDS": flags["RECORDS"],
+        }
+        for name, request in requests.items():
+            with self.assertRaises(BufferError, msg=name):
+                get_buffer_with_flags(IOBuf(data), request)
+        get_buffer_with_flags(IOBuf(data), flags["ND"])
+        self.assertEqual(data, b"hello world")
+        self.assertEqual(io.BytesIO(b"XXXXX").readinto(WritableIOBuf(bytearray(5))), 5)
 
     def test_buffer_read_fail(self) -> None:
         finish = bytearray(b"1234567890123456")

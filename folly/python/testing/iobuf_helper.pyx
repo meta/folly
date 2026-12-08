@@ -21,7 +21,16 @@ from folly.iobuf cimport const_uchar, createChain, from_unique_ptr, IOBuf, wrapB
 from cython.view cimport memoryview
 from cpython.bytearray cimport PyByteArray_AS_STRING
 
-from cpython.buffer cimport PyBUF_WRITABLE, PyBuffer_FillInfo
+from cpython cimport Py_buffer
+from cpython.buffer cimport (
+    PyBUF_FORMAT,
+    PyBUF_ND,
+    PyBUF_RECORDS,
+    PyBUF_WRITABLE,
+    PyBuffer_FillInfo,
+    PyBuffer_Release,
+    PyObject_GetBuffer,
+)
 from cpython.bytes cimport PyBytes_AS_STRING
 from libcpp.memory cimport unique_ptr
 from libcpp.utility cimport move
@@ -181,3 +190,20 @@ cdef class RequestHonoringBuffer:
 
     def __releasebuffer__(self, Py_buffer *buffer):
         pass
+
+
+# Request flags a C consumer can combine, for tests that drive `__getbuffer__`.
+BUFFER_FLAGS = {
+    "WRITABLE": PyBUF_WRITABLE,
+    "ND": PyBUF_ND,
+    "STRIDES": PyBUF_STRIDES,
+    "FORMAT": PyBUF_FORMAT,
+    "RECORDS": PyBUF_RECORDS,
+}
+
+
+def get_buffer_with_flags(object obj, int flags):
+    """Requests a buffer from `obj` with exactly `flags`, as a C consumer does, then releases it."""
+    cdef Py_buffer view
+    PyObject_GetBuffer(obj, &view, flags)
+    PyBuffer_Release(&view)
