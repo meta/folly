@@ -27,6 +27,7 @@
 #include <iosfwd>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -2224,8 +2225,45 @@ basic_fbstring<E, T, A, S>::insertRange(
     const size_type pos = i - cbegin();
     auto n = std::distance(b, e);
     assert(n >= 0);
+    if (n == 0) {
+      return begin() + pos;
+    }
 
     auto oldSize = size();
+
+    using Ref = typename std::iterator_traits<InputIter>::reference;
+    if constexpr (std::is_reference_v<Ref>) {
+      // Check for aliasing (rare), covering contiguous iterators in O(1) and
+      // non-contiguous reference-yielding iterators (e.g. views::join,
+      // move_iterator, reverse_iterator, byte-typed views) across the range.
+      // Copying only the n inserted elements preserves existing capacity and
+      // geometric growth while preventing UAF/overlap during expandNoinit().
+      const auto* oldData = data();
+      const auto* oldEnd = oldData + oldSize + 1;
+      bool isAliased = false;
+      if constexpr (std::contiguous_iterator<InputIter>) {
+        isAliased = folly::overlapping_range(
+            oldData, oldEnd, std::to_address(b), std::to_address(e));
+      } else {
+        for (auto it = b; it != e; ++it) {
+          auto&& ref = *it;
+          if (folly::pointer_in_range(oldData, oldEnd, std::addressof(ref)))
+              [[unlikely]] {
+            isAliased = true;
+            break;
+          }
+        }
+      }
+      if (isAliased) [[unlikely]] {
+        basic_fbstring copy(b, e);
+        store_.expandNoinit(size_type(n), /* expGrowth = */ true);
+        auto d = begin();
+        fbstring_detail::podMove(d + pos, d + oldSize, d + pos + n);
+        fbstring_detail::podCopy(copy.data(), copy.data() + n, d + pos);
+        return d + pos;
+      }
+    }
+
     store_.expandNoinit(n, /* expGrowth = */ true);
     auto d = begin();
     fbstring_detail::podMove(d + pos, d + oldSize, d + pos + n);

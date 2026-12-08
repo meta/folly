@@ -2234,3 +2234,41 @@ TEST(FBString, appendOwnTerminatorAfterGrowth) {
   EXPECT_EQ(oldSize + 1, str.size());
   EXPECT_EQ('\0', str[oldSize]);
 }
+
+TEST(FBString, insertAndAppendAliasingItself) {
+  // The source of the insert is inside the string that is being changed, and
+  // the string has to grow, so its storage moves. Reading the source after
+  // that move reads freed memory.
+  {
+    fbstring str(100, 'a');
+    str.insert(0, str);
+    EXPECT_EQ(fbstring(200, 'a'), str);
+  }
+  {
+    fbstring str(100, 'a');
+    str.append(std::string_view(str));
+    EXPECT_EQ(fbstring(200, 'a'), str);
+  }
+  {
+    fbstring str = "0123456789";
+    str.insert(4, str.data(), 10);
+    EXPECT_EQ(fbstring("0123") + "0123456789" + "456789", str);
+  }
+  {
+    // A part of the source sits after the insert position, so the move below
+    // the insert shifts it.
+    fbstring str(60, 'a');
+    str.append(40, 'b');
+    str.insert(50, str.data() + 40, 30);
+    EXPECT_EQ(
+        fbstring(50, 'a') + fbstring(20, 'a') + fbstring(10, 'b') +
+            fbstring(10, 'a') + fbstring(40, 'b'),
+        str);
+  }
+  {
+    // Small strings keep their data inside the object, so nothing moves.
+    fbstring str = "abc";
+    str.insert(0, str);
+    EXPECT_EQ("abcabc", str);
+  }
+}
