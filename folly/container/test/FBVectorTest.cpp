@@ -583,3 +583,17 @@ TEST(FBVector, zeroInit) {
   EXPECT_EQ(vec[8].mp_, nullptr);
 }
 #endif
+
+TEST(FBVector, reserveBeyondMaxSizeThrows) {
+  // The byte count for this many elements does not fit in a size_t. Without
+  // a check the allocation is far too small and the elements are relocated
+  // into it.
+  struct Big {
+    char data[64];
+  };
+  folly::fbvector<Big> vec(4);
+  const size_t tooMany = std::numeric_limits<size_t>::max() / sizeof(Big) + 1;
+  EXPECT_GT(tooMany, vec.max_size());
+  EXPECT_THROW(vec.reserve(tooMany), std::length_error);
+  EXPECT_EQ(4u, vec.size());
+}

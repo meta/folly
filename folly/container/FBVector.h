@@ -37,10 +37,12 @@
 #include <type_traits>
 #include <utility>
 
+#include <limits>
 #include <folly/CppAttributes.h>
 #include <folly/Likely.h>
 #include <folly/ScopeGuard.h>
 #include <folly/Traits.h>
+
 #include <folly/lang/CheckedMath.h>
 #include <folly/lang/Exception.h>
 #include <folly/lang/Hint.h>
@@ -950,8 +952,8 @@ class fbvector {
   size_type size() const noexcept { return size_type(impl_.e_ - impl_.b_); }
 
   size_type max_size() const noexcept {
-    // good luck gettin' there
-    return ~size_type(0);
+    // The number of elements whose bytes still fit in a size_t.
+    return std::numeric_limits<size_type>::max() / sizeof(T);
   }
 
   void resize(size_type n) {
@@ -984,6 +986,9 @@ class fbvector {
   void reserve(size_type n) {
     if (n <= capacity()) {
       return;
+    }
+    if (n > max_size()) {
+      throw_exception<std::length_error>("reserve: beyond max-size");
     }
     if (impl_.b_ && reserve_in_place(n)) {
       return;
