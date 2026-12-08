@@ -29,6 +29,7 @@ FOLLY_GNU_DISABLE_WARNING("-Wdeprecated-declarations")
 #include <list>
 #include <numeric>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -2095,6 +2096,148 @@ TEST(F14Set, insertRange) {
   testInsertRange<F14VectorSet>();
   testInsertRange<F14FastSet>();
 }
+
+namespace {
+// Instances compare equal only when their ids match, so a move between
+// containers whose allocators have different ids has to move element by
+// element.
+template <typename T>
+struct IdentifiedAlloc {
+  using value_type = T;
+  using propagate_on_container_copy_assignment = std::false_type;
+  using propagate_on_container_move_assignment = std::false_type;
+  using propagate_on_container_swap = std::false_type;
+  using is_always_equal = std::false_type;
+
+  int id = 0;
+
+  IdentifiedAlloc() = default;
+  explicit IdentifiedAlloc(int i) : id(i) {}
+  template <typename U>
+  /* implicit */ IdentifiedAlloc(IdentifiedAlloc<U> const& other) noexcept
+      : id(other.id) {}
+
+  T* allocate(std::size_t n) { return std::allocator<T>{}.allocate(n); }
+  void deallocate(T* p, std::size_t n) { std::allocator<T>{}.deallocate(p, n); }
+
+  template <typename U>
+  bool operator==(IdentifiedAlloc<U> const& other) const noexcept {
+    return id == other.id;
+  }
+  template <typename U>
+  bool operator!=(IdentifiedAlloc<U> const& other) const noexcept {
+    return !(*this == other);
+  }
+};
+
+std::string heapKey(int i) {
+  // long enough that a moved-from copy is a different (empty) string
+  return folly::to<std::string>("a key long enough to live on the heap ", i);
+}
+
+template <typename S>
+void expectMovedTo(S& dst, S& src) {
+  EXPECT_EQ(dst.size(), 2);
+  EXPECT_TRUE(dst.contains(heapKey(0)));
+  EXPECT_TRUE(dst.contains(heapKey(1)));
+  EXPECT_TRUE(src.empty());
+  src.reserve(1000);
+  src.insert(heapKey(2));
+  EXPECT_EQ(src.size(), 1);
+  EXPECT_TRUE(src.contains(heapKey(2)));
+}
+
+template <template <class...> class TSet>
+void runUnequalAllocatorMoveEmptiesSource() {
+  using A = IdentifiedAlloc<std::string>;
+  using S = TSet<
+      std::string,
+      f14::DefaultHasher<std::string>,
+      f14::DefaultKeyEqual<std::string>,
+      A>;
+  {
+    S src{A{1}};
+    src.insert(heapKey(0));
+    src.insert(heapKey(1));
+    S dst{std::move(src), A{2}};
+    expectMovedTo(dst, src);
+  }
+  {
+    S src{A{1}};
+    src.insert(heapKey(0));
+    src.insert(heapKey(1));
+    S dst{A{2}};
+    dst = std::move(src);
+    expectMovedTo(dst, src);
+  }
+}
+} // namespace
+
+TEST(F14Set, unequalAllocatorMoveEmptiesSource) {
+  runUnequalAllocatorMoveEmptiesSource<F14ValueSet>();
+  runUnequalAllocatorMoveEmptiesSource<F14NodeSet>();
+  runUnequalAllocatorMoveEmptiesSource<F14VectorSet>();
+  runUnequalAllocatorMoveEmptiesSource<F14FastSet>();
+}
+
+// The fallback, std::unordered_set, leaves the source unspecified here.
+#if FOLLY_F14_VECTOR_INTRINSICS_AVAILABLE
+namespace {
+int movesBeforeThrow = -1;
+
+// A key whose move constructor throws once movesBeforeThrow runs out.
+struct MoveThrowingKey {
+  std::string s;
+
+  explicit MoveThrowingKey(std::string str) : s(std::move(str)) {}
+  MoveThrowingKey(MoveThrowingKey const&) = default;
+  // NOLINTNEXTLINE(facebook-hte-MoveNoexcept,performance-noexcept-move-constructor)
+  MoveThrowingKey(MoveThrowingKey&& other) : s(std::move(other.s)) {
+    if (movesBeforeThrow >= 0 && movesBeforeThrow-- == 0) {
+      throw std::runtime_error("move");
+    }
+  }
+  MoveThrowingKey& operator=(MoveThrowingKey const&) = default;
+
+  bool operator==(MoveThrowingKey const& other) const { return s == other.s; }
+};
+
+struct MoveThrowingKeyHash {
+  std::size_t operator()(MoveThrowingKey const& key) const {
+    return std::hash<std::string>{}(key.s);
+  }
+};
+
+template <template <class...> class TSet>
+void runUnequalAllocatorMoveThatThrowsEmptiesSource() {
+  using A = IdentifiedAlloc<MoveThrowingKey>;
+  using S = TSet<
+      MoveThrowingKey,
+      MoveThrowingKeyHash,
+      std::equal_to<MoveThrowingKey>,
+      A>;
+  S src{A{1}};
+  for (int i = 0; i < 3; ++i) {
+    src.insert(MoveThrowingKey{heapKey(i)});
+  }
+  S dst{A{2}};
+  movesBeforeThrow = 1;
+  EXPECT_THROW(dst = std::move(src), std::runtime_error);
+  movesBeforeThrow = -1;
+  EXPECT_TRUE(src.empty());
+  EXPECT_TRUE(dst.empty());
+  src.insert(MoveThrowingKey{heapKey(3)});
+  EXPECT_EQ(src.size(), 1);
+  EXPECT_TRUE(src.contains(MoveThrowingKey{heapKey(3)}));
+}
+} // namespace
+
+TEST(F14Set, unequalAllocatorMoveThatThrowsEmptiesSource) {
+  runUnequalAllocatorMoveThatThrowsEmptiesSource<F14ValueSet>();
+  runUnequalAllocatorMoveThatThrowsEmptiesSource<F14NodeSet>();
+  runUnequalAllocatorMoveThatThrowsEmptiesSource<F14VectorSet>();
+}
+#endif // FOLLY_F14_VECTOR_INTRINSICS_AVAILABLE
 
 #if FOLLY_F14_CONSTINIT_AVAILABLE
 template <typename Set>

@@ -2428,6 +2428,13 @@ class F14Table : public Policy {
     if (src.size() == 0) {
       return;
     }
+    // A move (between unequal allocators) leaves src indexing moved-from
+    // values under their old hashes, so empty it, even if the build throws.
+    SCOPE_EXIT {
+      if constexpr (!std::is_lvalue_reference_v<T>) {
+        src.reset();
+      }
+    };
 
     // Use the source's capacity, unless it is oversized.
     auto upperLimit = computeChunkCountAndScale(src.size(), false, false);
