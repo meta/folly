@@ -23,6 +23,7 @@ use quickcheck::TestResult;
 use quickcheck::quickcheck;
 
 use super::*;
+use crate::iobuf::RawIOBufPtr;
 
 #[test]
 fn simple_lifetime() {
@@ -498,4 +499,62 @@ fn test_fast_remaining() {
     cur.advance(4);
     assert_eq!(cur.remaining(), 0);
     assert!(!cur.has_remaining());
+}
+
+/// Move the data of a single-node chain forward, the way a `folly::IOBuf` with
+/// headroom arrives from C++ (`IOBuf::advance`, `trimStart` or `reserve`).
+fn add_headroom(buf: &IOBufMut, headroom: usize) {
+    unsafe {
+        let ptr = buf.get_ptr() as *mut iobuf_sys::root::folly::IOBuf;
+        assert_eq!((*ptr).length_, 0);
+        (*ptr).data_ = (*ptr).data_.add(headroom);
+    }
+}
+
+fn capacity_of(buf: &IOBufMut) -> usize {
+    unsafe { (*buf.get_ptr()).capacity_ }
+}
+
+#[test]
+fn mut_cursor_headroom_is_not_writable() {
+    let buf = IOBufMut::with_capacity(100);
+    let capacity = capacity_of(&buf);
+    add_headroom(&buf, 16);
+
+    let mut cur = buf.cursor_mut();
+    assert_eq!(cur.remaining_mut(), capacity - 16);
+    assert_eq!(cur.chunk_mut().len(), capacity - 16);
+}
+
+#[test]
+#[should_panic(expected = "advance out of bounds")]
+fn mut_cursor_write_stops_at_the_end_of_the_buffer() {
+    let buf = IOBufMut::with_capacity(100);
+    let capacity = capacity_of(&buf);
+    add_headroom(&buf, 16);
+
+    // One byte more than the buffer holds after its headroom. Without the
+    // headroom the cursor writes past the allocation, which ASAN reports.
+    let data = vec![b'x'; capacity - 15];
+    buf.cursor_mut().put_slice(data.as_ref());
+}
+
+#[test]
+fn mut_cursor_chain_remaining_leaves_out_headroom() {
+    let buf = IOBufMut::with_chain(200, 100);
+    let mut total = 0;
+    unsafe {
+        let head = buf.get_ptr();
+        let mut ptr = head as *mut iobuf_sys::root::folly::IOBuf;
+        loop {
+            total += (*ptr).capacity_;
+            (*ptr).data_ = (*ptr).data_.add(8);
+            ptr = (*ptr).next_;
+            if std::ptr::eq(ptr, head) {
+                break;
+            }
+        }
+    }
+    assert_eq!(buf.chain_len(), 2);
+    assert_eq!(buf.cursor_mut().remaining_mut(), total - 16);
 }

@@ -66,6 +66,20 @@ impl<T: RawIOBufPtr + Clone> Clone for IOBufCursor<T> {
 
 unsafe impl<T> Send for IOBufCursor<T> {}
 
+/// Writable bytes after the data of one `folly::IOBuf`.
+///
+/// `capacity_` counts the whole allocation. Free space before the data, which
+/// `folly::IOBuf` calls headroom, is not writable through a cursor that only
+/// appends, so it has to be left out.
+///
+/// SAFETY: `ptr` must point at a live `folly::IOBuf`.
+unsafe fn tailroom(ptr: *const IOBufSys) -> usize {
+    unsafe {
+        let headroom = (*ptr).data_.offset_from((*ptr).buf_) as usize;
+        (*ptr).capacity_ - headroom - (*ptr).length_
+    }
+}
+
 impl<T: RawIOBufPtr> From<T> for IOBufCursor<T> {
     fn from(head: T) -> Self {
         let ptr = head.get_ptr();
@@ -336,16 +350,17 @@ impl IOBufMutCursor {
         self.0.into_inner()
     }
 
-    fn cur_capacity(&self) -> usize {
-        unsafe { (*self.0.cur).capacity_ }
-    }
-
+    /// Writable bytes after the data of the current buffer.
+    ///
+    /// A `folly::IOBuf` can keep free space before its data, so the writable
+    /// tail is what is left of the allocation after the headroom and the data.
     fn cur_tail(&self) -> usize {
-        self.cur_capacity() - self.0.cur_len()
+        unsafe { tailroom(self.0.cur) }
     }
 
-    pub(crate) fn data_mut(&mut self) -> &mut [u8] {
-        unsafe { slice::from_raw_parts_mut((*self.0.cur).data_, self.cur_capacity()) }
+    /// Start of the writable tail of the current buffer.
+    fn cur_tail_ptr(&mut self) -> *mut u8 {
+        unsafe { (*self.0.cur).data_.add(self.0.cur_len()) }
     }
 
     pub(crate) fn step_mut(&mut self) -> bool {
@@ -376,7 +391,7 @@ unsafe impl BufMut for IOBufMutCursor {
             let head_ptr = self.0.head.get_ptr();
             let mut ptr = (*self.0.cur).next_ as *const IOBufSys;
             while ptr != head_ptr {
-                rem += (*ptr).capacity_;
+                rem += tailroom(ptr);
                 ptr = (*ptr).next_ as *const IOBufSys;
             }
         }
@@ -418,9 +433,10 @@ unsafe impl BufMut for IOBufMutCursor {
     }
 
     fn chunk_mut(&mut self) -> &mut UninitSlice {
-        let cur_len = self.0.cur_len();
-        let rest = &mut self.data_mut()[cur_len..];
-        unsafe { UninitSlice::from_raw_parts_mut(rest.as_mut_ptr(), rest.len()) }
+        let tail = self.cur_tail();
+        let ptr = self.cur_tail_ptr();
+        // The tail is uninitialized, so it must not become a `&mut [u8]`.
+        unsafe { UninitSlice::from_raw_parts_mut(ptr, tail) }
     }
 }
 
