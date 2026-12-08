@@ -19,9 +19,6 @@
 #include <compare>
 #include <concepts>
 #include <cstdint>
-#include <stdexcept>
-
-#include <folly/lang/Exception.h>
 
 namespace folly {
 
