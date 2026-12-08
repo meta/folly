@@ -130,6 +130,11 @@ cdef cAsyncioExecutor* get_running_executor_drive(
             executor = NotificationQueueAsyncioExecutor(driveBeforeDealloc)
             loop.add_reader(executor.fileno(), executor.drive)
         loop_to_q[loop] = executor
+    if driveBeforeDealloc and isinstance(executor, NotificationQueueAsyncioExecutor):
+        # The executor is shared by every caller on this loop, so a request to
+        # drive before dealloc must stick whichever caller created it; False
+        # requests nothing.
+        (<NotificationQueueAsyncioExecutor>executor).driveBeforeDealloc = True
     return executor._executor
 
 

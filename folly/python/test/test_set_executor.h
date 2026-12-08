@@ -35,6 +35,12 @@ inline TestAsyncioExecutor::PtrType makeTestAsyncioExecutor() {
   return TestAsyncioExecutor::create();
 }
 
+// A plain Func holds no KeepAlive, so teardown runs it only if the executor
+// is driven before dealloc.
+inline void addPlainCallback(AsyncioExecutor* executor, int* runs) {
+  executor->add([runs] { ++*runs; });
+}
+
 } // namespace test
 } // namespace python
 } // namespace folly
