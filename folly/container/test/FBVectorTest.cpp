@@ -570,6 +570,34 @@ TEST(FBVector, copyAssignmentCallsNontrivialAssignment) {
   EXPECT_EQ(3, v[2].value);
 }
 
+namespace {
+// With placement operators new taking a void* and taking a T*.
+struct OverloadedClassPlacementNew {
+  static inline int voidPlacements = 0;
+  static inline int typedPlacements = 0;
+  int value = 0;
+
+  [[maybe_unused]] static void* operator new(
+      std::size_t, void* where) noexcept {
+    ++voidPlacements;
+    return where;
+  }
+  static void* operator new(
+      std::size_t, OverloadedClassPlacementNew* where) noexcept {
+    ++typedPlacements;
+    return where;
+  }
+};
+} // namespace
+
+TEST(FBVector, elementConstructionPassesTypedPointerToPlacementNew) {
+  folly::fbvector<OverloadedClassPlacementNew> v;
+  v.emplace_back();
+  v.resize(2);
+  EXPECT_EQ(2, OverloadedClassPlacementNew::typedPlacements);
+  EXPECT_EQ(0, OverloadedClassPlacementNew::voidPlacements);
+}
+
 #ifndef _MSC_VER
 TEST(FBVector, zeroInit) {
   // This is a higher-level version of TEST(Traits, zeroInit).

@@ -105,6 +105,7 @@ folly_add_library(
   NAME fbvector
   HEADERS FBVector.h
   EXPORTED_DEPS
+    folly_container_detail_fbvector_storage
     folly_lang_checked_math
     folly_lang_exception
     folly_lang_hint
@@ -112,6 +113,23 @@ folly_add_library(
     folly_likely
     folly_memory_malloc
     folly_scope_guard
+    folly_traits
+)
+
+folly_add_library(
+  NAME fbvector_erased
+  SRCS FBVectorErased.cpp
+  HEADERS FBVectorErased.h
+  DEPS
+    folly_lang_checked_math
+    folly_lang_exception
+    folly_memory_malloc
+    folly_scope_guard
+  EXPORTED_DEPS
+    folly_constexpr_math
+    folly_container_detail_fbvector_storage
+    folly_container_fbvector
+    folly_portability
     folly_traits
 )
 

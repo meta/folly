@@ -8,6 +8,17 @@ load(
 oncall("fbcode_entropy_wardens_folly")
 
 fb_dirsync_cpp_library(
+    name = "fbvector_storage",
+    headers = ["FBVectorStorage.h"],
+    apple_sdks = (IOS, APPLETVOS, MACOSX, WATCHOS),
+    use_raw_headers = True,
+    exported_deps = [
+        "//folly:portability",
+        "//folly/memory:malloc",
+    ],
+)
+
+fb_dirsync_cpp_library(
     name = "bit_iterator_detail",
     headers = ["BitIteratorDetail.h"],
     use_raw_headers = True,

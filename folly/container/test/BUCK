@@ -723,6 +723,18 @@ fb_dirsync_cpp_unittest(
 )
 
 fb_dirsync_cpp_unittest(
+    name = "fbvector_erased_test",
+    srcs = [
+        "FBVectorErasedAlignmentTest.cpp",
+        "FBVectorErasedTest.cpp",
+    ],
+    deps = [
+        "//folly/container:fbvector_erased",
+        "//folly/portability:gtest",
+    ],
+)
+
+fb_dirsync_cpp_unittest(
     name = "map_util_test",
     srcs = ["MapUtilTest.cpp"],
     deps = [

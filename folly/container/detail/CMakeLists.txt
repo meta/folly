@@ -90,6 +90,14 @@ folly_add_library(
 )
 
 folly_add_library(
+  NAME fbvector_storage
+  HEADERS FBVectorStorage.h
+  EXPORTED_DEPS
+    folly_memory_malloc
+    folly_portability
+)
+
+folly_add_library(
   NAME intrusive_list
   HEADERS IntrusiveList.h
   EXPORTED_DEPS folly_lang_safe_assert

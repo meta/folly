@@ -43,6 +43,7 @@
 #include <folly/ScopeGuard.h>
 #include <folly/Traits.h>
 
+#include <folly/container/detail/FBVectorStorage.h>
 #include <folly/lang/CheckedMath.h>
 #include <folly/lang/Exception.h>
 #include <folly/lang/Hint.h>
@@ -82,6 +83,8 @@ class fbvector;
 namespace folly {
 
 namespace detail {
+struct fbvector_erased_access;
+
 inline void* thunk_return_nullptr() {
   return nullptr;
 }
@@ -137,23 +140,22 @@ class fbvector {
 
     // allocation
     // note that 'allocate' and 'deallocate' are inherited from Allocator
-    static size_t bytes_for(size_t count) noexcept { return count * sizeof(T); }
+    static constexpr detail::fbvector_storage_policy storage_policy() noexcept {
+      return {sizeof(T), alignof(T)};
+    }
 
     static size_t good_allocation_size(size_t bytes) noexcept {
-      return folly::goodMallocSize(bytes);
+      return storage_policy().allocation_size(bytes);
     }
 
     static size_t good_allocation_count(size_t count) noexcept {
-      return good_allocation_size(bytes_for(count)) / sizeof(T);
-    }
-
-    static size_t resize_in_place(void* p, size_t size, size_t extra) noexcept {
-      return xallocx(p, size, extra, 0);
+      return good_allocation_size(storage_policy().bytes_for(count)) /
+          sizeof(T);
     }
 
     T* D_allocate(size_type n) {
       if constexpr (usingMalloc()) {
-        return static_cast<T*>(checkedMalloc(bytes_for(n)));
+        return static_cast<T*>(storage_policy().allocate(n));
       } else {
         return std::allocator_traits<Allocator>::allocate(*this, n);
       }
@@ -161,7 +163,7 @@ class fbvector {
 
     void D_deallocate(T* p, size_type n) noexcept {
       if constexpr (usingMalloc()) {
-        free(p);
+        storage_policy().deallocate(p, n);
       } else {
         std::allocator_traits<Allocator>::deallocate(*this, p, n);
       }
@@ -254,7 +256,7 @@ class fbvector {
   // from function bodies where T is complete; never call it from member
   // variable or member type initializers
   static constexpr bool usingMalloc() {
-    return kUsingStdAllocator && alignof(T) <= alignof(std::max_align_t);
+    return kUsingStdAllocator && !Impl::storage_policy().is_over_aligned();
   }
   using moveIsSwap = std::bool_constant<
       kUsingStdAllocator || A::propagate_on_container_move_assignment::value>;
@@ -1029,7 +1031,8 @@ class fbvector {
     // by goodMallocSize()) if it successfully shrinks in place.
     if ((usingJEMalloc() && usingMalloc()) &&
         newCapacityBytes >= folly::jemallocMinInPlaceExpandable &&
-        Impl::resize_in_place(p, newCapacityBytes, 0) == newCapacityBytes) {
+        Impl::storage_policy().resize_in_place(p, newCapacityBytes, 0) ==
+            newCapacityBytes) {
       impl_.z_ += newCap - oldCap;
     } else {
       T* newB = static_cast<T*>(catch_exception(
@@ -1064,10 +1067,11 @@ class fbvector {
       return false;
     }
 
-    const auto requested_bytes = Impl::bytes_for(n);
+    const auto requested_bytes = Impl::storage_policy().bytes_for(n);
     auto const newCapacityBytes = Impl::good_allocation_size(requested_bytes);
     void* p = impl_.b_;
-    if (Impl::resize_in_place(p, newCapacityBytes, 0) == newCapacityBytes) {
+    if (Impl::storage_policy().resize_in_place(p, newCapacityBytes, 0) ==
+        newCapacityBytes) {
       impl_.z_ = impl_.b_ + newCapacityBytes / sizeof(T);
       return true;
     }
@@ -1192,16 +1196,7 @@ class fbvector {
   //
 
   size_type computePushBackCapacity() const {
-    if (capacity() == 0) {
-      return std::max(64 / sizeof(T), size_type(1));
-    }
-    if (capacity() < folly::jemallocMinInPlaceExpandable / sizeof(T)) {
-      return capacity() * 2;
-    }
-    if (capacity() > 4096 * 32 / sizeof(T)) {
-      return capacity() * 2;
-    }
-    return (capacity() * 3 + 1) / 2;
+    return Impl::storage_policy().push_back_capacity(capacity());
   }
 
   static bool emplace_back_aux_xallocx(
@@ -1210,7 +1205,8 @@ class fbvector {
       size_type push_back_capacity,
       pointer& z,
       pointer b) {
-    byte_sz = Impl::good_allocation_size(Impl::bytes_for(push_back_capacity));
+    byte_sz = Impl::good_allocation_size(
+        Impl::storage_policy().bytes_for(push_back_capacity));
     if (usingMalloc() && usingJEMalloc() &&
         ((z - b) * sizeof(T) >= folly::jemallocMinInPlaceExpandable)) {
       // Try to reserve in place.
@@ -1232,7 +1228,8 @@ class fbvector {
       void* p = b;
       size_t actual;
 
-      if ((actual = Impl::resize_in_place(p, lower, extra)) >= lower) {
+      if ((actual = Impl::storage_policy().resize_in_place(p, lower, extra)) >=
+          lower) {
         z = b + actual / sizeof(T);
         return true;
       }
@@ -1658,6 +1655,8 @@ class fbvector {
   //---------------------------------------------------------------------------
   // friends
  private:
+  friend struct detail::fbvector_erased_access;
+
   template <class _T, class _A>
   friend _T* relinquish(fbvector<_T, _A>&);
 
