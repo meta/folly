@@ -240,3 +240,11 @@ TEST(InvalidUtf8ToCodePoint, FourCloverLeafAsSurrogates) {
 TEST(ValidUtf8ToCodePoint, LastCodePoint) {
   testValid({0xF4, 0x8F, 0xBF, 0xBF}, 0x10FFFF); // u8"\U0010FFFF";
 }
+
+TEST(InvalidUtf8ToCodePoint, EmptyRangeWithSkipOnErrorDoesNotAdvancePastEnd) {
+  const unsigned char buf[1] = {'a'};
+  const unsigned char* const end = buf + 1;
+  const unsigned char* p = end;
+  EXPECT_EQ(U'\ufffd', utf8ToCodePoint(p, end, /* skipOnError */ true));
+  EXPECT_EQ(end, p);
+}

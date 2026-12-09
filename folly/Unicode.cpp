@@ -103,7 +103,10 @@ char32_t utf8ToCodePoint(
 
   if (p >= e) {
     if (skipOnError) {
-      return skip();
+      // Do not advance p past e: there is no byte left to skip, and
+      // incrementing past the end pointer is undefined behaviour and breaks
+      // callers that compare p != e.
+      return U'\ufffd';
     }
     throw std::runtime_error("folly::utf8ToCodePoint empty/invalid string");
   }
