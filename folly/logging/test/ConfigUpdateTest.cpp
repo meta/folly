@@ -25,7 +25,7 @@
 #include <folly/logging/LogHandlerFactory.h>
 #include <folly/logging/LoggerDB.h>
 #include <folly/logging/test/ConfigHelpers.h>
-#include <folly/logging/test/TestLogHandler.h>
+#include <folly/logging/testing/TestLogHandler.h>
 #include <folly/portability/GMock.h>
 #include <folly/portability/GTest.h>
 #include <folly/test/TestUtils.h>

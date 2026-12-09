@@ -61,11 +61,11 @@ fb_dirsync_cpp_unittest(
     srcs = ["ConfigUpdateTest.cpp"],
     deps = [
         ":config_helpers",
-        ":test_handler",
         "//folly/json:dynamic",
         "//folly/logging:init",
         "//folly/logging:log_handler",
         "//folly/logging:logging",
+        "//folly/logging/testing:test_handler",
         "//folly/portability:gmock",
         "//folly/portability:gtest",
         "//folly/test:test_utils",
@@ -161,9 +161,9 @@ fb_dirsync_cpp_unittest(
     name = "log_category_test",
     srcs = ["LogCategoryTest.cpp"],
     deps = [
-        ":test_handler",
         "//folly:conv",
         "//folly/logging:logging",
+        "//folly/logging/testing:test_handler",
         "//folly/portability:gtest",
     ],
 )
@@ -172,8 +172,8 @@ fb_dirsync_cpp_unittest(
     name = "logger_db_test",
     srcs = ["LoggerDBTest.cpp"],
     deps = [
-        ":test_handler",
         "//folly/logging:logging",
+        "//folly/logging/testing:test_handler",
         "//folly/portability:gtest",
     ],
 )
@@ -182,9 +182,9 @@ fb_dirsync_cpp_unittest(
     name = "logger_test",
     srcs = ["LoggerTest.cpp"],
     deps = [
-        ":test_handler",
         "//folly/logging:log_handler",
         "//folly/logging:logging",
+        "//folly/logging/testing:test_handler",
         "//folly/portability:gmock",
         "//folly/portability:gtest",
         "//folly/test:test_utils",
@@ -327,11 +327,11 @@ fb_dirsync_cpp_unittest(
         '-DFOLLY_XLOG_STRIP_PREFIXES="fbcode:fbsource:xplat"',
     ],
     deps = [
-        ":test_handler",
         ":xlog_test_lib",
         "//folly/logging:init",
         "//folly/logging:log_handler",
         "//folly/logging:logging",
+        "//folly/logging/testing:test_handler",
         "//folly/portability:gmock",
         "//folly/portability:gtest",
         "//folly/test:test_utils",
@@ -354,11 +354,11 @@ fb_dirsync_cpp_unittest(
     name = "bridge_from_google_logging_test",
     srcs = ["BridgeFromGoogleLoggingTest.cpp"],
     deps = [
-        ":test_handler",
         "//folly/logging:glog_bridge",
         "//folly/logging:init",
         "//folly/logging:log_handler",
         "//folly/logging:logging",
+        "//folly/logging/testing:test_handler",
         "//folly/portability:gtest",
         "//folly/test:test_utils",
     ],
