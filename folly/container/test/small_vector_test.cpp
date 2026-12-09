@@ -1090,6 +1090,69 @@ TEST(smallVector, SelfResizeThrowingMove) {
   EXPECT_EQ(ThrowingMove::live, 0);
 }
 
+template <int N, typename T>
+void testSelfInsertFill(T const& fill) {
+  for (int i = 1; i < 33; ++i) {
+    folly::small_vector<T, N> vec(i, fill);
+    auto newSize = vec.capacity() + 1;
+    auto count = newSize - vec.size();
+    // NB: vec[0] aliases storage in vec itself; insertion must preserve it
+    // across reallocation.
+    vec.insert(vec.begin(), count, vec[0]);
+    EXPECT_EQ(vec.size(), newSize);
+    for (auto const& value : vec) {
+      EXPECT_EQ(value, fill);
+    }
+  }
+}
+
+TEST(smallVector, SelfInsertFill) {
+  testSelfInsertFill<1, int>(42);
+  testSelfInsertFill<0, int>(42);
+  testSelfInsertFill<1, std::string>("abc");
+  testSelfInsertFill<0, std::string>("abc");
+}
+
+TEST(smallVector, SelfInsertFillInPlace) {
+  // No reallocation here, but the right-shift moves existing elements:
+  // vec[0] must still fill correctly.
+  folly::small_vector<std::string, 2> vec;
+  vec.reserve(10);
+  vec.emplace_back("abc");
+  vec.emplace_back("x");
+  vec.emplace_back("y");
+  vec.insert(vec.begin(), 2, vec[0]);
+  folly::small_vector<std::string, 2> expected;
+  expected.emplace_back("abc");
+  expected.emplace_back("abc");
+  expected.emplace_back("abc");
+  expected.emplace_back("x");
+  expected.emplace_back("y");
+  EXPECT_EQ(vec, expected);
+}
+
+template <int N, typename T>
+void testSelfAssignFill(T const& fill) {
+  for (int i = 1; i < 33; ++i) {
+    folly::small_vector<T, N> vec(i, fill);
+    auto newSize = vec.capacity() + 1;
+    // NB: vec[0] aliases storage in vec itself, but assign() clears the
+    // vector before filling — the fill value must survive that.
+    vec.assign(newSize, vec[0]);
+    EXPECT_EQ(vec.size(), newSize);
+    for (auto const& value : vec) {
+      EXPECT_EQ(value, fill);
+    }
+  }
+}
+
+TEST(smallVector, SelfAssignFill) {
+  testSelfAssignFill<1, int>(42);
+  testSelfAssignFill<0, int>(42);
+  testSelfAssignFill<1, std::string>("abc");
+  testSelfAssignFill<0, std::string>("abc");
+}
+
 template <int N>
 void testSelfPushBack() {
   for (int i = 1; i < 33; ++i) {

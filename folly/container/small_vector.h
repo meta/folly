@@ -1017,6 +1017,13 @@ class small_vector
   iterator insert(const_iterator pos, size_type n, value_type const& val) {
     auto offset = pos - begin();
     if (n != 0) {
+      // val may refer to an element of this vector; both relocation and the
+      // in-place right-shift would invalidate it, so stabilize it first.
+      if (pointer_in_range(std::span(*this), std::addressof(val)))
+          [[unlikely]] {
+        value_type copy(val);
+        return insert(pos, n, copy);
+      }
       auto currentSize = size();
       makeSize(currentSize + n);
       detail::small_vector_detail::moveObjectsRightAndCreate(
@@ -1080,6 +1087,13 @@ class small_vector
   }
 
   void assign(size_type n, const value_type& t) {
+    // t may refer to an element of this vector, but clear() below would
+    // destroy it: stabilize it first.
+    if (pointer_in_range(std::span(*this), std::addressof(t))) [[unlikely]] {
+      value_type copy(t);
+      assign(n, copy);
+      return;
+    }
     clear();
     insert(end(), n, t);
   }
