@@ -17,13 +17,16 @@
 #include <folly/io/async/IoUringZeroCopyBufferPool.h>
 
 #include <algorithm>
+#include <array>
 #include <mutex>
 #include <span>
 #include <stdexcept>
+#include <utility>
 
 #include <folly/Conv.h>
 #include <folly/GLog.h>
 #include <folly/String.h>
+#include <folly/ThreadLocal.h>
 #include <folly/Utility.h>
 #include <folly/container/DynamicRingQueue.h>
 #include <folly/lang/Align.h>
@@ -91,6 +94,8 @@ namespace folly {
 namespace {
 
 constexpr size_t kScarcityReserveDivisor = 8;
+constexpr uint32_t kMinReturnBatchSize = 1;
+constexpr uint32_t kMaxReturnBatchSize = 64;
 constexpr uint32_t kDefaultRefillFlushFreeEntriesPercent = 50;
 
 uint32_t getRefillFlushFreeEntriesPercent() {
@@ -218,6 +223,7 @@ class IoUringZeroCopyBufferPoolImpl {
   uint32_t bufferSize_{0};
   uint32_t rqEntries_{0};
   uint32_t refillFlushFreeEntriesPercent_{0};
+  uint32_t returnBatchSize_{1};
   bool noDev_{false};
 
   void* bufArea_{nullptr};
@@ -243,6 +249,35 @@ class IoUringZeroCopyBufferPoolImpl {
   uint32_t noBufferCount_{0};
   uint64_t copyCount_{0};
   uint64_t copyBytes_{0};
+
+  // Buffers of this pool freed on one thread, returned when the batch is full
+  // and when the thread exits. Until then they count as outstanding, which
+  // keeps the pool alive after destroy().
+  struct ThreadReturnBatch {
+    ThreadReturnBatch() = default;
+    ThreadReturnBatch(ThreadReturnBatch&&) = delete;
+    ThreadReturnBatch(ThreadReturnBatch const&) = delete;
+    ThreadReturnBatch& operator=(ThreadReturnBatch&&) = delete;
+    ThreadReturnBatch& operator=(ThreadReturnBatch const&) = delete;
+    ~ThreadReturnBatch() {
+      if (size != 0) {
+        flush();
+      }
+    }
+    void add(Buffer* buffer) noexcept {
+      buffers[size++] = buffer;
+      if (size == buffer->pool->returnBatchSize_) {
+        flush();
+      }
+    }
+    // May delete the pool, and this batch with it.
+    void flush() noexcept {
+      buffers[0]->pool->returnBuffers({buffers.data(), std::exchange(size, 0)});
+    }
+    uint32_t size{0};
+    std::array<Buffer*, kMaxReturnBatchSize> buffers{};
+  };
+  folly::ThreadLocal<ThreadReturnBatch> threadReturnBatch_;
 };
 
 struct ImplDeleter {
@@ -321,6 +356,13 @@ IoUringZeroCopyBufferPoolImpl::IoUringZeroCopyBufferPoolImpl(
       refillFlushFreeEntriesPercent_(getRefillFlushFreeEntriesPercent()),
       noDev_(params.noDev),
       buffers_(params.numBuffers) {
+  returnBatchSize_ = std::clamp(
+      params.returnBatchSize, kMinReturnBatchSize, kMaxReturnBatchSize);
+  if (returnBatchSize_ != params.returnBatchSize) {
+    LOG_FIRST_N(WARNING, 1)
+        << "IoUringZeroCopyBufferPool: invalid return batch size "
+        << params.returnBatchSize << ", adjusting to " << returnBatchSize_;
+  }
   uint32_t pageSize = static_cast<uint32_t>(sysconf(_SC_PAGESIZE));
   if (noDev_ || !bufferSize_) {
     bufferSize_ = pageSize;
@@ -424,8 +466,13 @@ IoUringZeroCopyBufferPool::Result IoUringZeroCopyBufferPoolImpl::getIoBuf(
   auto freeFn = [](void*, void* userData) {
     auto buffer =
         reinterpret_cast<IoUringZeroCopyBufferPoolImpl::Buffer*>(userData);
-    DCHECK(buffer->pool);
-    buffer->pool->returnBuffer(buffer);
+    auto* pool = buffer->pool;
+    DCHECK(pool);
+    if (pool->returnBatchSize_ <= 1) {
+      pool->returnBuffer(buffer);
+      return;
+    }
+    pool->threadReturnBatch_->add(buffer);
   };
 
   uint32_t i = static_cast<uint32_t>(offset / bufferSize_);

@@ -15,6 +15,7 @@
  */
 
 #include <cerrno>
+#include <future>
 #include <optional>
 #include <stdexcept>
 #include <thread>
@@ -24,6 +25,7 @@
 #include <gtest/gtest.h>
 
 #include <folly/File.h>
+#include <folly/ThreadLocal.h>
 #include <folly/io/async/IoUringZeroCopyBufferPool.h>
 #include <folly/portability/GFlags.h>
 #include <folly/portability/SysMman.h>
@@ -78,6 +80,7 @@ struct PoolTestOptions {
   uint32_t bufferSizeHint{4096};
   uint32_t rqEntries;
   bool noDev{false};
+  uint32_t returnBatchSize{1};
 };
 
 IoUringZeroCopyBufferPool::Params makePoolParams(PoolTestOptions options) {
@@ -89,7 +92,21 @@ IoUringZeroCopyBufferPool::Params makePoolParams(PoolTestOptions options) {
       .ifindex = 0,
       .queueId = 0,
       .noDev = options.noDev,
+      .returnBatchSize = options.returnBatchSize,
   };
+}
+
+vector<unique_ptr<IOBuf>> getBuffers(
+    IoUringZeroCopyBufferPool& pool, uint32_t first, uint32_t count) {
+  io_uring_cqe cqe{};
+  cqe.res = 2048;
+  io_uring_zcrx_cqe zcqe{};
+  vector<unique_ptr<IOBuf>> buffers;
+  for (uint32_t i = first; i < first + count; ++i) {
+    zcqe.off = i * 4096;
+    buffers.push_back(pool.getIoBuf(&cqe, &zcqe).buffer);
+  }
+  return buffers;
 }
 
 } // namespace
@@ -799,4 +816,126 @@ TEST(IoUringZeroCopyBufferPoolTest, NoDevGetBuf) {
   auto buf = pool->getIoBuf(&cqe, &zcqe).buffer;
   EXPECT_EQ(buf->length(), 2048);
   EXPECT_TRUE(buf->isSharedOne());
+}
+
+TEST(IoUringZeroCopyBufferPoolTest, ReturnBatchSizeOutOfRangeIsClamped) {
+  auto direct = IoUringZeroCopyBufferPoolTestHelper::create(makePoolParams(
+      {.numBuffers = 32, .rqEntries = 32, .returnBatchSize = 0}));
+  IoUringZeroCopyBufferPoolTestHelper directHelper(*direct);
+  auto capped = IoUringZeroCopyBufferPoolTestHelper::create(makePoolParams(
+      {.numBuffers = 128, .rqEntries = 128, .returnBatchSize = 65}));
+  IoUringZeroCopyBufferPoolTestHelper cappedHelper(*capped);
+  std::thread([&] {
+    getBuffers(*direct, 0, 1).clear();
+    EXPECT_EQ(directHelper.getRingUsedCount(), 1);
+    getBuffers(*capped, 0, 64).clear();
+    EXPECT_EQ(cappedHelper.getRingUsedCount(), 64);
+  }).join();
+}
+
+TEST(IoUringZeroCopyBufferPoolTest, ThreadReturnBatchReturnsWhenFull) {
+  auto pool = IoUringZeroCopyBufferPoolTestHelper::create(makePoolParams(
+      {.numBuffers = 128, .rqEntries = 128, .returnBatchSize = 64}));
+  IoUringZeroCopyBufferPoolTestHelper helper(*pool);
+  std::thread([&] {
+    auto buffers = getBuffers(*pool, 0, 128);
+    buffers.resize(65);
+    EXPECT_EQ(helper.getRingUsedCount(), 0);
+    buffers.pop_back();
+    EXPECT_EQ(helper.getRingUsedCount(), 64);
+    buffers.resize(1);
+    EXPECT_EQ(helper.getRingUsedCount(), 64);
+  }).join();
+  EXPECT_EQ(helper.getRingUsedCount(), 128);
+}
+
+TEST(IoUringZeroCopyBufferPoolTest, ThreadReturnBatchReturnsOnThreadExit) {
+  auto pool = IoUringZeroCopyBufferPoolTestHelper::create(makePoolParams(
+      {.numBuffers = 32, .rqEntries = 32, .returnBatchSize = 4}));
+  IoUringZeroCopyBufferPoolTestHelper helper(*pool);
+  std::thread([&] {
+    getBuffers(*pool, 0, 3).clear();
+    EXPECT_EQ(helper.getRingUsedCount(), 0);
+  }).join();
+  EXPECT_EQ(helper.getRingUsedCount(), 3);
+}
+
+TEST(IoUringZeroCopyBufferPoolTest, ThreadReturnBatchKeepsPoolsApart) {
+  auto params =
+      makePoolParams({.numBuffers = 32, .rqEntries = 32, .returnBatchSize = 4});
+  auto poolA = IoUringZeroCopyBufferPoolTestHelper::create(params);
+  auto poolB = IoUringZeroCopyBufferPoolTestHelper::create(params);
+  IoUringZeroCopyBufferPoolTestHelper helperA(*poolA);
+  IoUringZeroCopyBufferPoolTestHelper helperB(*poolB);
+  std::thread([&] {
+    getBuffers(*poolA, 0, 2).clear();
+    getBuffers(*poolB, 0, 1).clear();
+    EXPECT_EQ(helperA.getRingUsedCount(), 0);
+    EXPECT_EQ(helperB.getRingUsedCount(), 0);
+    getBuffers(*poolA, 2, 2).clear();
+    EXPECT_EQ(helperA.getRingUsedCount(), 4);
+    EXPECT_EQ(helperB.getRingUsedCount(), 0);
+  }).join();
+  EXPECT_EQ(helperB.getRingUsedCount(), 1);
+}
+
+TEST(
+    IoUringZeroCopyBufferPoolTest,
+    ThreadReturnBatchKeepsPoolAliveToThreadExit) {
+  auto pool = IoUringZeroCopyBufferPoolTestHelper::create(
+      makePoolParams({.numBuffers = 32, .rqEntries = 8, .returnBatchSize = 4}));
+  auto buffers = getBuffers(*pool, 0, 1);
+  auto* address = const_cast<uint8_t*>(buffers[0]->data());
+  const size_t pageSize = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+  unsigned char resident{};
+  std::promise<void> freed;
+  std::promise<void> release;
+  std::thread thread([&] {
+    buffers.clear();
+    freed.set_value();
+    release.get_future().wait();
+  });
+  freed.get_future().wait();
+
+  pool.reset();
+  EXPECT_EQ(::mincore(address, pageSize, &resident), 0);
+  release.set_value();
+  thread.join();
+  EXPECT_EQ(::mincore(address, pageSize, &resident), -1);
+  EXPECT_EQ(errno, ENOMEM);
+}
+
+TEST(IoUringZeroCopyBufferPoolTest, ThreadReturnBatchLastFlushDeletesPool) {
+  auto pool = IoUringZeroCopyBufferPoolTestHelper::create(
+      makePoolParams({.numBuffers = 32, .rqEntries = 8, .returnBatchSize = 4}));
+  auto buffers = getBuffers(*pool, 0, 4);
+  auto* address = const_cast<uint8_t*>(buffers[0]->data());
+  const size_t pageSize = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+  unsigned char resident{};
+  std::thread([&] {
+    buffers.resize(1);
+    pool.reset();
+    // Fills the batch: its flush returns the last outstanding buffers and
+    // deletes the pool, including this batch.
+    buffers.clear();
+  }).join();
+  EXPECT_EQ(::mincore(address, pageSize, &resident), -1);
+  EXPECT_EQ(errno, ENOMEM);
+}
+
+TEST(
+    IoUringZeroCopyBufferPoolTest,
+    ThreadReturnBatchReturnsFreesDuringThreadExit) {
+  auto pool = IoUringZeroCopyBufferPoolTestHelper::create(makePoolParams(
+      {.numBuffers = 32, .rqEntries = 32, .returnBatchSize = 4}));
+  IoUringZeroCopyBufferPoolTestHelper helper(*pool);
+  folly::ThreadLocal<unique_ptr<IOBuf>> follyHeld;
+  std::thread([&] {
+    static thread_local unique_ptr<IOBuf> held;
+    held = std::move(getBuffers(*pool, 0, 1)[0]);
+    *follyHeld = std::move(getBuffers(*pool, 1, 1)[0]);
+    getBuffers(*pool, 2, 1).clear();
+    EXPECT_EQ(helper.getRingUsedCount(), 0);
+  }).join();
+  EXPECT_EQ(helper.getRingUsedCount(), 3);
 }

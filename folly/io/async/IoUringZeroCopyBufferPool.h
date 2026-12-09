@@ -44,6 +44,7 @@ class IoUringZeroCopyBufferPool {
     uint32_t ifindex;
     uint16_t queueId;
     bool noDev{false};
+    uint32_t returnBatchSize{1};
   };
 
   struct ExportHandle {
