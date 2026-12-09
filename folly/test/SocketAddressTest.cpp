@@ -1004,6 +1004,21 @@ TEST(SocketAddress, ResetIPAddress) {
 
 #if FOLLY_HAVE_VSOCK
 
+TEST(SocketAddress, VsockTooShort) {
+  // A caller that deserializes an address can hand over fewer bytes than a
+  // sockaddr_vm has. Reading the cid and the port then runs past the end.
+  // The buffer is exactly as long as the bytes that are given, so ASAN
+  // reports the read.
+  auto buf = std::make_unique<char[]>(sizeof(sa_family_t));
+  auto* address = reinterpret_cast<sockaddr*>(buf.get());
+  address->sa_family = AF_VSOCK;
+
+  SocketAddress addr;
+  EXPECT_THROW(
+      addr.setFromSockaddr(address, sizeof(sa_family_t)),
+      std::invalid_argument);
+}
+
 TEST(SocketAddress, Vsock) {
   {
     SocketAddress addr;

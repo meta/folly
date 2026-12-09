@@ -372,6 +372,11 @@ void SocketAddress::setFromSockaddr(
         reinterpret_cast<const struct sockaddr_un*>(address), addrlen);
 #if FOLLY_HAVE_VSOCK
   } else if (address->sa_family == AF_VSOCK) {
+    if (std::cmp_less(addrlen, sizeof(struct sockaddr_vm))) {
+      throw std::invalid_argument(
+          "SocketAddress::setFromSockaddr() called "
+          "with length too short for a sockaddr_vm");
+    }
     setFromSockaddr(reinterpret_cast<const struct sockaddr_vm*>(address));
 #endif
   } else {
