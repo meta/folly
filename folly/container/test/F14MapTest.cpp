@@ -3137,6 +3137,61 @@ TEST(F14Map, insertRange) {
   testInsertRange<F14FastMap>();
 }
 
+namespace {
+// A transparent key_equal that carries state, so it is not empty.
+struct StatefulTransparentStringEqual {
+  using is_transparent = void;
+  uint64_t salt[4] = {1, 2, 3, 4};
+  bool operator()(std::string_view a, std::string_view b) const {
+    return a == b;
+  }
+};
+} // namespace
+
+namespace {
+// Empty but over-aligned, which the fallback map must also accept.
+struct alignas(16) OverAlignedTransparentStringEqual {
+  using is_transparent = void;
+  bool operator()(std::string_view a, std::string_view b) const {
+    return a == b;
+  }
+};
+} // namespace
+
+TEST(F14Map, heterogeneousLookupWithOverAlignedEmptyKeyEqual) {
+  F14FastMap<
+      std::string,
+      int,
+      folly::HeterogeneousAccessHash<std::string>,
+      OverAlignedTransparentStringEqual>
+      m;
+  m["key"] = 1;
+  EXPECT_TRUE(m.contains(std::string_view{"key"}));
+  EXPECT_FALSE(m.contains(std::string_view{"absent"}));
+}
+
+TEST(F14Map, heterogeneousLookupWithStatefulKeyEqual) {
+  F14FastMap<
+      std::string,
+      int,
+      folly::HeterogeneousAccessHash<std::string>,
+      StatefulTransparentStringEqual>
+      m;
+  for (int i = 0; i < 200; ++i) {
+    m[folly::to<std::string>("key", i)] = i;
+  }
+  for (int i = 0; i < 200; ++i) {
+    auto key = folly::to<std::string>("key", i);
+    std::string_view view{key};
+    auto it = m.find(view);
+    ASSERT_NE(it, m.end()) << key;
+    EXPECT_EQ(it->second, i);
+    EXPECT_TRUE(m.contains(view)) << key;
+    EXPECT_EQ(m.at(view), i);
+  }
+  EXPECT_FALSE(m.contains(std::string_view{"absent"}));
+}
+
 #if FOLLY_F14_CONSTINIT_AVAILABLE
 template <typename Map>
 constinit Map constinitMap; // NOLINT

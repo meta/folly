@@ -21,6 +21,7 @@
 #include <unordered_map>
 
 #include <folly/Optional.h>
+#include <folly/Traits.h>
 #include <folly/lang/Assume.h>
 
 #include <folly/container/detail/F14Table.h>
@@ -280,12 +281,46 @@ class F14BasicMap : public std::unordered_map<K, M, H, E, A> {
   //// PUBLIC - Lookup
 
  private:
+  // findLocal reinterprets this map as a std::unordered_map whose key_equal
+  // is BottomKeyEqual. That works only because libstdc++, libc++ and the
+  // Microsoft STL happen to lay out an unordered_map the same way for any key
+  // and mapped types, and to place key_equal by its size, alignment,
+  // emptiness and finality alone. No standard guarantees it. If one of these
+  // libraries stops matching, findLocal needs its own implementation for that
+  // library. BottomKeyEqual matches E in all four properties, which the
+  // static_asserts below check; otherwise the cast would read the bucket
+  // state at the wrong offset.
+  template <size_t Align>
+  struct alignas(Align) BottomKeyEqualEmpty {};
+  using BottomKeyEqualBase = conditional_t<
+      std::is_empty<E>::value,
+      BottomKeyEqualEmpty<alignof(E)>,
+      aligned_storage_for_t<E>>;
+  // Two named class templates instead of a partial specialization: nvcc's
+  // EDG front-end rejects the specialized form ("expected class-name").
   template <typename K2>
-  struct BottomKeyEqual {
+  struct BottomKeyEqualNonFinal : BottomKeyEqualBase {
     [[noreturn]] bool operator()(K2 const&, K2 const&) const {
       assume_unreachable();
     }
   };
+  template <typename K2>
+  struct BottomKeyEqualFinal final : BottomKeyEqualNonFinal<K2> {};
+  template <typename K2>
+  using BottomKeyEqual = conditional_t<
+      std::is_final<E>::value || std::is_union<E>::value,
+      BottomKeyEqualFinal<K2>,
+      BottomKeyEqualNonFinal<K2>>;
+  using BottomTest = BottomKeyEqual<char>;
+  static_assert(sizeof(BottomTest) == sizeof(E), "mismatch size");
+  static_assert(alignof(BottomTest) == alignof(E), "mismatch align");
+  static_assert(
+      std::is_empty<BottomTest>::value == std::is_empty<E>::value,
+      "mismatch is-empty");
+  static_assert(
+      (std::is_final<BottomTest>::value || std::is_union<BottomTest>::value) ==
+          (std::is_final<E>::value || std::is_union<E>::value),
+      "mismatch is-final");
 
   template <typename Self, typename K2>
   static auto findLocal(Self& self, K2 const& key)
