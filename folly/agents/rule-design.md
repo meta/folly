@@ -78,6 +78,16 @@ before the investigation and one under the candidate. Explain what that
 difference means for the user's decision. Name any changes in inputs or workflow
 that could account for the result.
 
+### Test plans for rule changes
+
+For an empirically tested rule change, start the Test Plan with the worker's
+task and what you checked. Use one actual before-and-after pair. Quote short
+outputs in full. For longer outputs, include enough setup and carry each excerpt
+through the behavior you measured. Use the diff for the proposed rule and
+disclose differences from what you tested. Include checks that bound the
+conclusion. Save or reuse a durable replay with the exact task, inputs, prompts,
+rule versions, model settings and commands, and link it in the Test Plan.
+
 ## Validate and review
 
 Use the cheapest evidence that covers each material effect the change can have,
