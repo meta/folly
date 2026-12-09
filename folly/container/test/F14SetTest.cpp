@@ -31,6 +31,7 @@ FOLLY_GNU_DISABLE_WARNING("-Wdeprecated-declarations")
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -2273,6 +2274,207 @@ TEST(F14VectorSet, shrinkingUnequalAllocatorMoveFindsEveryKey) {
     EXPECT_TRUE(dst.contains(heapKey(i))) << "key " << i;
   }
 }
+
+#if FOLLY_F14_VECTOR_INTRINSICS_AVAILABLE
+namespace {
+int gHashesBeforeThrow = -1; // -1: never throw
+
+// Counts down gHashesBeforeThrow and throws once it reaches zero.
+void maybeThrowOnHash() {
+  if (gHashesBeforeThrow == 0) {
+    throw std::runtime_error("hash");
+  }
+  if (gHashesBeforeThrow > 0) {
+    --gHashesBeforeThrow;
+  }
+}
+int gLiveKeys = 0;
+int gDeadKeysDestroyed = 0;
+int gDeadKeysCompared = 0;
+
+// A heap-allocated key that notices being destroyed or compared after its
+// destruction.
+struct CheckedKey {
+  static constexpr uint32_t kAlive = 0xA11CE;
+  static constexpr uint32_t kDead = 0xDEAD;
+
+  std::string s;
+  uint32_t state = kAlive;
+
+  explicit CheckedKey(int i) : s{heapKey(i)} { ++gLiveKeys; }
+  CheckedKey(CheckedKey const& other) : s{other.s} { ++gLiveKeys; }
+  CheckedKey(CheckedKey&& other) noexcept : s{std::move(other.s)} {
+    ++gLiveKeys;
+  }
+  CheckedKey& operator=(CheckedKey const&) = delete;
+  CheckedKey& operator=(CheckedKey&&) = delete;
+  ~CheckedKey() {
+    if (state != kAlive) {
+      ++gDeadKeysDestroyed;
+    }
+    state = kDead;
+    --gLiveKeys;
+  }
+
+  bool operator==(CheckedKey const& other) const {
+    if (state != kAlive || other.state != kAlive) {
+      ++gDeadKeysCompared;
+    }
+    return s == other.s;
+  }
+};
+
+// Not noexcept, and throws once gHashesBeforeThrow counts down to zero.
+struct SometimesThrowingHasher {
+  size_t operator()(CheckedKey const& key) const {
+    maybeThrowOnHash();
+    return std::hash<std::string>{}(key.s);
+  }
+};
+
+template <template <class...> class TSet>
+void runRehashWithThrowingHasherLeavesTableUnchanged() {
+  gLiveKeys = gDeadKeysDestroyed = gDeadKeysCompared = 0;
+  {
+    TSet<CheckedKey, SometimesThrowingHasher> s;
+    for (int i = 0; i < 40; ++i) {
+      s.emplace(i);
+    }
+    auto bucketCount = s.bucket_count();
+    gHashesBeforeThrow = 10;
+    EXPECT_THROW(s.reserve(bucketCount * 8), std::runtime_error);
+    gHashesBeforeThrow = -1;
+    EXPECT_EQ(s.bucket_count(), bucketCount);
+    EXPECT_EQ(s.size(), 40);
+    EXPECT_EQ(gLiveKeys, 40);
+    for (int i = 0; i < 40; ++i) {
+      EXPECT_TRUE(s.contains(CheckedKey{i})) << "key " << i;
+    }
+  }
+  EXPECT_EQ(gDeadKeysDestroyed, 0);
+  EXPECT_EQ(gDeadKeysCompared, 0);
+  EXPECT_EQ(gLiveKeys, 0);
+}
+} // namespace
+
+TEST(F14Set, rehashWithThrowingHasherLeavesTableUnchanged) {
+  runRehashWithThrowingHasherLeavesTableUnchanged<F14ValueSet>();
+  runRehashWithThrowingHasherLeavesTableUnchanged<F14NodeSet>();
+  runRehashWithThrowingHasherLeavesTableUnchanged<F14VectorSet>();
+  runRehashWithThrowingHasherLeavesTableUnchanged<F14FastSet>();
+}
+
+namespace {
+// Derives from folly's string hasher but hashes in its own code, which throws.
+struct ThrowingDerivedStringHasher : HeterogeneousAccessHash<std::string> {
+  size_t operator()(std::string const& key) const {
+    maybeThrowOnHash();
+    return HeterogeneousAccessHash<std::string>::operator()(key);
+  }
+};
+} // namespace
+
+TEST(F14Set, rehashWithThrowingDerivedStringHasherLeavesTableUnchanged) {
+  F14ValueSet<std::string, ThrowingDerivedStringHasher> s;
+  for (int i = 0; i < 40; ++i) {
+    s.insert(heapKey(i));
+  }
+  auto bucketCount = s.bucket_count();
+  gHashesBeforeThrow = 10;
+  EXPECT_THROW(s.reserve(bucketCount * 8), std::runtime_error);
+  gHashesBeforeThrow = -1;
+  EXPECT_EQ(s.bucket_count(), bucketCount);
+  EXPECT_EQ(s.size(), 40);
+  for (int i = 0; i < 40; ++i) {
+    EXPECT_TRUE(s.contains(heapKey(i))) << "key " << i;
+  }
+}
+namespace {
+// A string key whose data() can throw even though its conversion to
+// std::string_view cannot. folly's string hasher reads the key via data().
+struct ThrowingDataKey {
+  using value_type = char;
+  using const_pointer = char const*;
+
+  std::string s;
+
+  explicit ThrowingDataKey(int i) : s{heapKey(i)} {}
+  char const* data() const {
+    maybeThrowOnHash();
+    return s.data();
+  }
+  std::size_t size() const noexcept { return s.size(); }
+  // Never called: it is the conversion an earlier check wrongly trusted.
+  [[maybe_unused]] /* implicit */ operator std::string_view() const noexcept {
+    return s;
+  }
+};
+
+// A key whose size() is noexcept but returns a type whose conversion to
+// std::size_t can throw.
+struct ThrowingSizeConversionKey {
+  struct Size {
+    std::size_t n;
+    [[maybe_unused]] operator std::size_t() const { return n; } // NOLINT
+  };
+  using value_type = char;
+  using const_pointer = char const*;
+
+  std::string s;
+
+  [[maybe_unused]] char const* data() const noexcept { return s.data(); }
+  [[maybe_unused]] Size size() const noexcept { return Size{s.size()}; }
+};
+
+// Derives from folly's string hasher but hashes in its own call operator.
+struct OwnCallStringHasher : folly::detail::TransparentRangeHash<char> {
+  [[maybe_unused]] std::size_t operator()(std::string const& key) const {
+    maybeThrowOnHash();
+    return std::hash<std::string>{}(key);
+  }
+};
+
+template <typename Hasher, typename Key>
+constexpr bool hasher_cannot_throw_v =
+    std::is_nothrow_invocable_v<Hasher const&, Key const&>;
+} // namespace
+
+// folly's string hasher keeps the single-pass rehash for the usual string keys.
+template <typename Key>
+constexpr bool string_hasher_cannot_throw_v =
+    hasher_cannot_throw_v<HeterogeneousAccessHash<Key>, Key>;
+static_assert(string_hasher_cannot_throw_v<std::string>);
+static_assert(string_hasher_cannot_throw_v<std::string_view>);
+static_assert(string_hasher_cannot_throw_v<StringPiece>);
+static_assert(string_hasher_cannot_throw_v<fbstring>);
+static_assert(hasher_cannot_throw_v<
+              folly::detail::TransparentRangeHash<char>,
+              std::string>);
+// A key or a hasher that can throw takes the two-pass rehash.
+static_assert(!string_hasher_cannot_throw_v<ThrowingDataKey>);
+using CharRangeHash = folly::detail::TransparentRangeHash<char>;
+static_assert(
+    std::
+        is_invocable_v<CharRangeHash const&, ThrowingSizeConversionKey const&>);
+static_assert(!hasher_cannot_throw_v<CharRangeHash, ThrowingSizeConversionKey>);
+static_assert(!hasher_cannot_throw_v<OwnCallStringHasher, std::string>);
+
+TEST(F14Set, rehashWithThrowingKeyDataLeavesTableUnchanged) {
+  F14ValueSet<ThrowingDataKey> s;
+  for (int i = 0; i < 40; ++i) {
+    s.insert(ThrowingDataKey{i});
+  }
+  auto bucketCount = s.bucket_count();
+  gHashesBeforeThrow = 10;
+  EXPECT_THROW(s.reserve(bucketCount * 8), std::runtime_error);
+  gHashesBeforeThrow = -1;
+  EXPECT_EQ(s.bucket_count(), bucketCount);
+  EXPECT_EQ(s.size(), 40);
+  for (int i = 0; i < 40; ++i) {
+    EXPECT_TRUE(s.contains(ThrowingDataKey{i})) << "key " << i;
+  }
+}
+#endif
 
 #if FOLLY_F14_CONSTINIT_AVAILABLE
 template <typename Set>

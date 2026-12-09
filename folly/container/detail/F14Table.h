@@ -1575,6 +1575,12 @@ class F14Table : public Policy {
   using Policy::prefetchBeforeRehash;
   using Policy::shouldAssume32BitHash;
 
+  // A rehash that moves items out of their slots cannot put them back if the
+  // hasher throws partway, so such tables whose hasher can throw hash every
+  // item before moving any.
+  static constexpr bool kRehashHashesFirst = Policy::kRehashMovesOutOfSource &&
+      !is_nothrow_invocable_v<Hasher const&, typename Policy::Key const&>;
+
   using ByteAlloc = typename AllocTraits::template rebind_alloc<uint8_t>;
   using BytePtr = typename std::allocator_traits<ByteAlloc>::pointer;
 
@@ -2574,6 +2580,36 @@ class F14Table : public Policy {
         std::move(undoState), true, 0, 0, newCapacity, nullptr, 0);
   }
 
+  // Calls visit(chunk, slot, n) for each of the count items stored in the
+  // chunks from srcChunk on, in address order, where n counts the items
+  // visited before this one.
+  template <typename Visit>
+  FOLLY_ALWAYS_INLINE void forEachItemToRehash(
+      Chunk* srcChunk, std::size_t count, Visit&& visit) {
+    std::size_t remaining = count;
+    while (remaining > 0) {
+      auto iter = srcChunk->occupiedIter();
+      if (prefetchBeforeRehash()) {
+        for (auto piter = iter; piter.hasNext();) {
+          this->prefetchValue(srcChunk->item(piter.next()));
+        }
+      }
+      while (iter.hasNext()) {
+        --remaining;
+        visit(*srcChunk, iter.next(), count - remaining - 1);
+      }
+      srcChunk = Chunk::nextChunkRaw(srcChunk);
+    }
+  }
+
+  FOLLY_ALWAYS_INLINE HashPair
+  hashItemToRehash(Chunk& srcChunk, std::size_t srcI) {
+    auto hp = splitHash(
+        this->computeItemHash(const_cast<Item const&>(srcChunk.item(srcI))));
+    FOLLY_SAFE_CHECK(hp.second == srcChunk.tag(srcI), "");
+    return hp;
+  }
+
   void rehashImpl(
       std::size_t origSize,
       std::size_t origChunkCount,
@@ -2674,28 +2710,64 @@ class F14Table : public Policy {
       // of the new array, so most reads and writes are ascending streams that
       // the hardware prefetchers follow.  Overflowed items, and rehashes to
       // the same or a smaller size, do not follow this pattern.
-      auto* srcChunk = std::to_address(origChunks);
-      std::size_t remaining = origSize;
+      auto* srcChunks = std::to_address(origChunks);
       Chunk* dstChunks = chunksToAddress();
       std::size_t dstChunkMask = newChunkCount - 1;
-      while (remaining > 0) {
-        auto iter = srcChunk->occupiedIter();
-        if (prefetchBeforeRehash()) {
-          for (auto piter = iter; piter.hasNext();) {
-            this->prefetchValue(srcChunk->item(piter.next()));
+      auto moveItem = [&](Item& srcItem, HashPair hp) {
+        auto dstIter = allocateTag(fullness, hp, dstChunks, dstChunkMask);
+        this->moveItemDuringRehash(dstIter.itemAddr(), srcItem);
+      };
+
+      if constexpr (kRehashHashesFirst) {
+        // Hash every item before moving any: if the hasher throws, nothing
+        // has moved yet, so the SCOPE_EXIT above restores the original
+        // chunks with every value in place.  Small tables keep their hashes
+        // on the stack.  The hashes are kept as bytes and allocated through
+        // ByteAlloc, which the table already uses for its chunks: rebinding
+        // the allocator to size_t would make some allocators see a new
+        // allocated type, and HHVM's type-scanner generator then rejects
+        // every std:: container of that type.
+        using ByteAllocTraits = std::allocator_traits<ByteAlloc>;
+        constexpr std::size_t kInlineHashes = 64;
+        aligned_storage_for_t<std::size_t[kInlineHashes]> inlineHashes;
+        ByteAlloc a{this->alloc()};
+        std::size_t const bytes = origSize * sizeof(std::size_t);
+        bool const onHeap = origSize > kInlineHashes;
+        uint8_t* hashes = onHeap
+            ? &*ByteAllocTraits::allocate(a, bytes)
+            : reinterpret_cast<uint8_t*>(&inlineHashes);
+        SCOPE_EXIT {
+          if (onHeap) {
+            ByteAllocTraits::deallocate(
+                a,
+                std::pointer_traits<
+                    typename ByteAllocTraits::pointer>::pointer_to(*hashes),
+                bytes);
           }
-        }
-        while (iter.hasNext()) {
-          --remaining;
-          auto srcI = iter.next();
-          Item& srcItem = srcChunk->item(srcI);
-          auto hp = splitHash(
-              this->computeItemHash(const_cast<Item const&>(srcItem)));
-          FOLLY_SAFE_CHECK(hp.second == srcChunk->tag(srcI), "");
-          auto dstIter = allocateTag(fullness, hp, dstChunks, dstChunkMask);
-          this->moveItemDuringRehash(dstIter.itemAddr(), srcItem);
-        }
-        srcChunk = Chunk::nextChunkRaw(srcChunk);
+        };
+        forEachItemToRehash(
+            srcChunks,
+            origSize,
+            [&](Chunk& srcChunk, std::size_t srcI, std::size_t n) {
+              std::size_t const hash = hashItemToRehash(srcChunk, srcI).first;
+              std::memcpy(hashes + n * sizeof(hash), &hash, sizeof(hash));
+            });
+        forEachItemToRehash(
+            srcChunks,
+            origSize,
+            [&](Chunk& srcChunk, std::size_t srcI, std::size_t n) {
+              std::size_t hash;
+              std::memcpy(&hash, hashes + n * sizeof(hash), sizeof(hash));
+              // The first pass checked that the stored tag is the hash's tag.
+              moveItem(srcChunk.item(srcI), HashPair{hash, srcChunk.tag(srcI)});
+            });
+      } else {
+        forEachItemToRehash(
+            srcChunks,
+            origSize,
+            [&](Chunk& srcChunk, std::size_t srcI, std::size_t /* n */) {
+              moveItem(srcChunk.item(srcI), hashItemToRehash(srcChunk, srcI));
+            });
       }
 
       if constexpr (kEnableItemIteration) {

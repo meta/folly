@@ -197,6 +197,11 @@ struct FOLLY_MSVC_DECLSPEC(empty_bases) BasePolicy
   static constexpr std::size_t kChunkAllocAlignment = alignof(Chunk);
 
   static constexpr bool kIsMap = !std::is_same<Key, Value>::value;
+
+  // Whether a rehash moves each item out of its old slot, so a failure partway
+  // through could not put it back. Vector tables copy an index and leave the
+  // old slot as it was.
+  static constexpr bool kRehashMovesOutOfSource = false;
   static_assert(
       kIsMap == !std::is_void<MappedTypeOrVoid>::value,
       "Assumption for the kIsMap check violated.");
@@ -538,6 +543,15 @@ class ValueContainerPolicy
   static constexpr bool kContinuousCapacity = Super::kContinuousCapacity;
   static constexpr auto isAvalanchingHasher = Super::isAvalanchingHasher;
   static constexpr bool kSwapIsNoexcept = Super::kSwapIsNoexcept;
+  // Moves the value, then destroys the source. When the key and the mapped
+  // value are trivially copyable and the allocator's destroy is the default,
+  // the move is a copy and the source is not destroyed, so the old chunks stay
+  // intact. std::pair itself is never trivially copyable, so test its members.
+  static constexpr bool kRehashMovesOutOfSource = !(
+      std::is_trivially_copyable<Key>::value &&
+      std::is_trivially_copyable<lift_unit_t<MappedTypeOrVoid>>::value &&
+      std::is_trivially_destructible<Value>::value &&
+      AllocatorHasDefaultObjectDestroy<typename Super::Alloc, Value>::value);
 
  private:
   using ByteAlloc = typename Super::ByteAlloc;
@@ -792,6 +806,12 @@ class NodeContainerPolicy
 
   //////// F14Table policy
 
+  // A trivially copyable item (a raw node pointer, or a trivial fancy pointer)
+  // is copied and stays in the old slot, so a failed rehash can put the old
+  // chunks back. Any other item is moved out and nulled.
+  static constexpr bool kRehashMovesOutOfSource =
+      !std::is_trivially_copyable<Item>::value;
+
   static constexpr bool prefetchBeforeRehash() { return true; }
 
   static constexpr bool prefetchBeforeCopy() { return true; }
@@ -844,13 +864,15 @@ class NodeContainerPolicy
   }
 
   void moveItemDuringRehash(Item* itemAddr, Item& src) {
-    // This is basically *itemAddr = src; src = nullptr, but allowing
-    // for fancy pointers.
     // TODO(T31574848): clean up assume-s used to optimize placement new
     assume(itemAddr != nullptr);
     new (itemAddr) Item{std::move(src)};
-    src = nullptr;
-    src.~Item();
+    // A trivially copyable item is copied by the move and stays where it is:
+    // the old chunks are freed without destroying their items.
+    if constexpr (!std::is_trivially_copyable<Item>::value) {
+      src = nullptr;
+      src.~Item();
+    }
   }
 
   void prefetchValue(Item const& item) const {

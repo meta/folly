@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <list>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <typeinfo>
@@ -3191,6 +3192,55 @@ TEST(F14Map, heterogeneousLookupWithStatefulKeyEqual) {
   }
   EXPECT_FALSE(m.contains(std::string_view{"absent"}));
 }
+
+#if FOLLY_F14_VECTOR_INTRINSICS_AVAILABLE
+namespace {
+int gIntHashesBeforeThrow = -1; // -1: never throw
+
+// Not noexcept, and throws once gIntHashesBeforeThrow counts down to zero.
+struct SometimesThrowingIntHasher {
+  size_t operator()(int64_t key) const {
+    if (gIntHashesBeforeThrow == 0) {
+      throw std::runtime_error("hash");
+    }
+    if (gIntHashesBeforeThrow > 0) {
+      --gIntHashesBeforeThrow;
+    }
+    return folly::hasher<int64_t>{}(key);
+  }
+};
+
+template <template <class...> class TMap>
+void runRehashWithThrowingHasherKeepsTrivialEntries() {
+  TMap<int64_t, int64_t, SometimesThrowingIntHasher> m;
+  for (int64_t i = 0; i < 40; ++i) {
+    m[i] = i * 3;
+  }
+  auto bucketCount = m.bucket_count();
+  gIntHashesBeforeThrow = 10;
+  EXPECT_THROW(m.reserve(bucketCount * 8), std::runtime_error);
+  gIntHashesBeforeThrow = -1;
+  EXPECT_EQ(m.bucket_count(), bucketCount);
+  ASSERT_EQ(m.size(), 40);
+  for (int64_t i = 0; i < 40; ++i) {
+    auto it = m.find(i);
+    ASSERT_NE(it, m.end()) << "key " << i;
+    EXPECT_EQ(it->second, i * 3);
+  }
+}
+} // namespace
+
+TEST(F14Map, rehashWithThrowingHasherKeepsTrivialEntries) {
+  // A throwing hasher changes nothing here, because each policy keeps a
+  // single-pass rehash that leaves the old chunks intact: value maps because
+  // the key and mapped types are trivially copyable, node maps because the raw
+  // node pointer is copied, and vector maps because only an index moves.
+  runRehashWithThrowingHasherKeepsTrivialEntries<F14ValueMap>();
+  runRehashWithThrowingHasherKeepsTrivialEntries<F14NodeMap>();
+  runRehashWithThrowingHasherKeepsTrivialEntries<F14VectorMap>();
+  runRehashWithThrowingHasherKeepsTrivialEntries<F14FastMap>();
+}
+#endif
 
 #if FOLLY_F14_CONSTINIT_AVAILABLE
 template <typename Map>
