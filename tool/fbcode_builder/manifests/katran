@@ -18,7 +18,16 @@ subdir = .
 # getdeps has never built the BPF programs, and its builders may lack clang.
 [cmake.defines]
 KATRAN_BUILD_BPF=OFF
+
+[features]
+default = kde
+kde =
+
+[cmake.defines.feature_kde=on]
 KATRAN_BUILD_KDE=ON
+
+[cmake.defines.feature_kde=off]
+KATRAN_BUILD_KDE=OFF
 
 [cmake.defines.test=on]
 BUILD_TESTS=ON
@@ -35,17 +44,19 @@ clang
 llvm
 
 [dependencies]
-bpftool
 CLI11
-fb303
-fbthrift
 folly
 fmt
 googletest
 libbpf
 libmnl
-opentelemetry-cpp
 zlib
+
+[dependencies.feature_kde=on]
+bpftool
+fb303
+fbthrift
+opentelemetry-cpp
 
 [shipit.pathmap]
 fbcode/katran/public_root = .
