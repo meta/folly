@@ -387,10 +387,76 @@ TEST(FBVector, overflowResize) {
 }
 
 TEST(FBVector, overflowAssign) {
-  folly::fbvector<std::string> vec;
+  folly::fbvector<std::string> vec{"a", "b"};
+  const auto* const data = vec.data();
   EXPECT_THROW(
       vec.assign(SIZE_MAX / sizeof(std::string) + 1, "hello"),
       std::length_error);
+  EXPECT_EQ(data, vec.data());
+  EXPECT_EQ((folly::fbvector<std::string>{"a", "b"}), vec);
+}
+
+namespace {
+// A random-access range of zeros of any length, without storage.
+struct ZerosIterator {
+  using iterator_category = std::random_access_iterator_tag;
+  using value_type = int;
+  using difference_type = std::ptrdiff_t;
+  using pointer = const int*;
+  using reference = const int&;
+
+  static constexpr int kZero = 0;
+  difference_type index = 0;
+
+  reference operator*() const { return kZero; }
+  ZerosIterator& operator++() {
+    ++index;
+    return *this;
+  }
+  difference_type operator-(const ZerosIterator& other) const {
+    return index - other.index;
+  }
+  bool operator==(const ZerosIterator&) const = default;
+};
+} // namespace
+
+TEST(FBVector, overflowAssignRange) {
+  folly::fbvector<int> vec{1, 2};
+  const auto* const data = vec.data();
+  const ZerosIterator last{static_cast<std::ptrdiff_t>(vec.max_size()) + 1};
+  EXPECT_THROW(vec.assign(ZerosIterator{}, last), std::length_error);
+  EXPECT_EQ(data, vec.data());
+  EXPECT_EQ((folly::fbvector<int>{1, 2}), vec);
+}
+
+TEST(FBVector, overflowReserve) {
+  folly::fbvector<std::string> vec;
+  EXPECT_THROW(
+      vec.reserve(SIZE_MAX / sizeof(std::string) + 1), std::length_error);
+  EXPECT_EQ(0, vec.capacity());
+}
+
+TEST(FBVector, overflowReserveInPlace) {
+  // large enough for jemalloc to try growing the buffer in place
+  folly::fbvector<int64_t> vec(1024, 7);
+  const auto* const data = vec.data();
+  const auto capacity = vec.capacity();
+  EXPECT_THROW(vec.reserve(SIZE_MAX / sizeof(int64_t) + 1), std::length_error);
+  EXPECT_EQ(data, vec.data());
+  EXPECT_EQ(capacity, vec.capacity());
+  EXPECT_EQ(folly::fbvector<int64_t>(1024, 7), vec);
+}
+
+TEST(FBVector, overflowInsert) {
+  folly::fbvector<int> vec{1, 2, 3};
+  const auto* const data = vec.data();
+  const auto capacity = vec.capacity();
+  // size() + n wraps
+  EXPECT_THROW(vec.insert(vec.end(), SIZE_MAX - 1, 4), std::length_error);
+  EXPECT_THROW(vec.insert(vec.begin(), SIZE_MAX - 1, 4), std::length_error);
+  EXPECT_EQ(data, vec.data());
+  EXPECT_EQ(capacity, vec.capacity());
+  EXPECT_EQ((folly::fbvector<int>{1, 2, 3}), vec);
 }
 
 namespace {

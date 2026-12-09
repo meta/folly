@@ -21,7 +21,6 @@
 #include <stdexcept>
 
 #include <folly/ScopeGuard.h>
-#include <folly/lang/CheckedMath.h>
 #include <folly/lang/Exception.h>
 
 namespace folly {
@@ -292,11 +291,7 @@ bool fbvector_erased_ops::resize(void* vector, std::size_t requested) const {
     return true;
   }
   const auto capacity = byte_distance(old.data, old.end_cap) / element_size();
-  // as fbvector, which checks the end of the elements it constructs
-  std::size_t requested_bytes = 0;
-  if (!checked_mul(&requested_bytes, requested, element_size())) {
-    throw_exception<std::length_error>("FBVector exceeded max size.");
-  }
+  const auto requested_bytes = storage_policy().bytes_for(requested);
   if (requested > capacity) {
     old = reserve_state(old, requested);
     write_(vector, old);

@@ -121,7 +121,6 @@ folly_add_library(
   SRCS FBVectorErased.cpp
   HEADERS FBVectorErased.h
   DEPS
-    folly_lang_checked_math
     folly_lang_exception
     folly_memory_malloc
     folly_scope_guard

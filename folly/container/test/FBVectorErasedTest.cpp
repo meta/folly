@@ -424,6 +424,24 @@ TEST(FBVectorErased, ReserveResizeClearAndShrink) {
   EXPECT_EQ(nullptr, ops<int>.data(v.object()));
 }
 
+TEST(FBVectorErased, CapacityOverflowPropagatesWithoutMutation) {
+  RawVector<int> v;
+  v.construct();
+  const int value = 29;
+  ASSERT_TRUE(ops<int>.append_copy(v.object(), &value));
+  const auto data = ops<int>.data(v.object());
+  const auto capacity = ops<int>.capacity(v.object());
+  EXPECT_THROW(
+      ops<int>.reserve(v.object(), std::numeric_limits<std::size_t>::max()),
+      std::length_error);
+  EXPECT_THROW(
+      ops<int>.resize(v.object(), std::numeric_limits<std::size_t>::max()),
+      std::length_error);
+  EXPECT_EQ(data, ops<int>.data(v.object()));
+  EXPECT_EQ(capacity, ops<int>.capacity(v.object()));
+  EXPECT_EQ((folly::fbvector<int>{29}), v.typed());
+}
+
 TEST_F(
     FBVectorErasedTrackedTest, ResizeClearAndDestroyEndEveryElementLifetime) {
   RawVector<Tracked> v;

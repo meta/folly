@@ -148,7 +148,7 @@ class fbvector {
       return storage_policy().allocation_size(bytes);
     }
 
-    static size_t good_allocation_count(size_t count) noexcept {
+    static size_t good_allocation_count(size_t count) {
       return good_allocation_size(storage_policy().bytes_for(count)) /
           sizeof(T);
     }
@@ -815,6 +815,9 @@ class fbvector {
   template <class U = T>
   void assign(size_type n, detail::fbvector_value_param_t<U> value) {
     if (n > capacity()) {
+      if (n > max_size()) {
+        throw_exception<std::length_error>("assign: beyond max-size");
+      }
       // Not enough space. Do not reserve in place, since we will
       // discard the old values anyways.
       if (dataIsInternalAndNotVT(value)) {
@@ -881,6 +884,9 @@ class fbvector {
       ForwardIterator first, ForwardIterator last, std::forward_iterator_tag) {
     const auto newSize = size_type(std::distance(first, last));
     if (newSize > capacity()) {
+      if (newSize > max_size()) {
+        throw_exception<std::length_error>("assign: beyond max-size");
+      }
       impl_.reset(newSize);
       M_uninitialized_copy_e(first, last);
     } else if (newSize <= size()) {
@@ -1319,8 +1325,8 @@ class fbvector {
  private: // we have the private section first because it defines some macros
   bool isValid(const_iterator it) { return cbegin() <= it && it <= cend(); }
 
-  size_type computeInsertCapacity(size_type n) {
-    size_type nc = std::max(computePushBackCapacity(), size() + n);
+  size_type computeInsertCapacity(size_type newSize) {
+    size_type nc = std::max(computePushBackCapacity(), newSize);
     size_type ac = Impl::good_allocation_count(nc);
     return ac;
   }
@@ -1439,18 +1445,18 @@ class fbvector {
   //---------------------------------------------------------------------------
   // use fresh?
 
-  bool insert_use_fresh(bool at_end, size_type n) {
+  bool insert_use_fresh(bool at_end, size_type newSize) {
     if (at_end) {
-      if (size() + n <= capacity()) {
+      if (newSize <= capacity()) {
         return false;
       }
-      if (reserve_in_place(size() + n)) {
+      if (reserve_in_place(newSize)) {
         return false;
       }
       return true;
     }
 
-    if (size() + n > capacity()) {
+    if (newSize > capacity()) {
       return true;
     }
 
@@ -1475,8 +1481,12 @@ class fbvector {
     if (n == 0) {
       return iterator(cpos);
     }
+    size_type newSize = 0;
+    if (!folly::checked_add(&newSize, size(), n)) {
+      folly::throw_exception<std::length_error>("fbvector size overflow");
+    }
     bool at_end = cpos == cend();
-    bool fresh = insert_use_fresh(at_end, n);
+    bool fresh = insert_use_fresh(at_end, newSize);
     if (!at_end) {
       if (!fresh && isInternalFunc()) {
         // check for internal data (technically not required by the standard)
@@ -1490,7 +1500,7 @@ class fbvector {
     size_type newCap; /* intentionally uninitialized */
 
     if (fresh) {
-      newCap = computeInsertCapacity(n);
+      newCap = computeInsertCapacity(newSize);
       b = M_allocate(newCap);
     } else {
       if (!at_end) {

@@ -17,10 +17,14 @@
 #pragma once
 
 #include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <cstdlib>
+#include <stdexcept>
 
 #include <folly/Portability.h>
+#include <folly/lang/CheckedMath.h>
+#include <folly/lang/Exception.h>
 #include <folly/memory/Malloc.h>
 
 namespace folly::detail {
@@ -45,7 +49,12 @@ struct fbvector_storage_policy {
       return capacity * 2;
     }
     if (capacity > 4096 * 32 / element_size) {
-      return capacity * 2;
+      // saturated, so that sizing the allocation reports the overflow
+      std::size_t doubled = 0;
+      if (!folly::checked_mul(&doubled, capacity, std::size_t{2})) {
+        return std::size_t(-1);
+      }
+      return doubled;
     }
     return (capacity * 3 + 1) / 2;
   }
@@ -55,17 +64,22 @@ struct fbvector_storage_policy {
     return folly::goodMallocSize(bytes);
   }
 
-  FOLLY_ALWAYS_INLINE std::size_t good_capacity(
-      std::size_t count) const noexcept {
+  FOLLY_ALWAYS_INLINE std::size_t good_capacity(std::size_t count) const {
     return allocation_size(bytes_for(count)) / element_size;
   }
 
-  FOLLY_ALWAYS_INLINE std::size_t bytes_for(std::size_t count) const noexcept {
-    return count * element_size;
+  FOLLY_ALWAYS_INLINE std::size_t bytes_for(std::size_t count) const {
+    std::size_t bytes = 0;
+    if (!folly::checked_mul(&bytes, count, element_size)) {
+      folly::throw_exception<std::length_error>("fbvector capacity overflow");
+    }
+    return bytes;
   }
 
+  // requires count * element_size not to overflow
   FOLLY_ALWAYS_INLINE void* allocate(std::size_t count) const {
-    return folly::checkedMalloc(bytes_for(count));
+    assert(count <= std::size_t(-1) / element_size);
+    return folly::checkedMalloc(count * element_size);
   }
 
   FOLLY_ALWAYS_INLINE void deallocate(
