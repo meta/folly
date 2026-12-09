@@ -109,35 +109,37 @@ class atomic_shared_ptr {
       kNativeLockFreeAtomic;
 
  public:
-  atomic_shared_ptr() noexcept { init(); }
-  explicit atomic_shared_ptr(SharedPtr foo) /* noexcept */
+  FOLLY_ALWAYS_INLINE atomic_shared_ptr() noexcept { init(); }
+  FOLLY_ALWAYS_INLINE explicit atomic_shared_ptr(SharedPtr foo) /* noexcept */
       : atomic_shared_ptr() {
     store(std::move(foo));
   }
   atomic_shared_ptr(const atomic_shared_ptr<T>&) = delete;
 
-  ~atomic_shared_ptr() { store(SharedPtr(nullptr)); }
-  void operator=(SharedPtr desired) /* noexcept */ {
+  FOLLY_ALWAYS_INLINE ~atomic_shared_ptr() { store(SharedPtr(nullptr)); }
+  FOLLY_ALWAYS_INLINE void operator=(SharedPtr desired) /* noexcept */ {
     store(std::move(desired));
   }
   void operator=(const atomic_shared_ptr<T>&) = delete;
 
-  bool is_lock_free() const noexcept {
+  FOLLY_ALWAYS_INLINE bool is_lock_free() const noexcept {
     // Reports lock freedom of the stored-pointer atomic and selected backend.
     // Even when true, load() can spin at the EXTERNAL_OFFSET local-count limit.
     // TODO: A lock-free external map could avoid this local-count limit.
     return ptr_.is_lock_free();
   }
 
-  SharedPtr load(
-      std::memory_order order = std::memory_order_seq_cst) const noexcept {
+  FOLLY_ALWAYS_INLINE SharedPtr
+  load(std::memory_order order = std::memory_order_seq_cst) const noexcept {
     auto local = takeOwnedBase(order);
     return get_shared_ptr(local, false);
   }
 
-  /* implicit */ operator SharedPtr() const { return load(); }
+  FOLLY_ALWAYS_INLINE /* implicit */ operator SharedPtr() const {
+    return load();
+  }
 
-  void store(
+  FOLLY_ALWAYS_INLINE void store(
       SharedPtr n,
       std::memory_order order = std::memory_order_seq_cst) /* noexcept */ {
     auto newptr = get_newptr(std::move(n));
@@ -145,7 +147,7 @@ class atomic_shared_ptr {
     release_external(old);
   }
 
-  SharedPtr exchange(
+  FOLLY_ALWAYS_INLINE SharedPtr exchange(
       SharedPtr n,
       std::memory_order order = std::memory_order_seq_cst) /* noexcept */ {
     auto newptr = get_newptr(std::move(n));
@@ -161,13 +163,13 @@ class atomic_shared_ptr {
     return old_ptr;
   }
 
-  bool compare_exchange_weak(
+  FOLLY_ALWAYS_INLINE bool compare_exchange_weak(
       SharedPtr& expected,
       const SharedPtr& n,
       std::memory_order mo = std::memory_order_seq_cst) noexcept {
     return compare_exchange_weak(expected, n, mo, memory_order_load(mo));
   }
-  bool compare_exchange_weak(
+  FOLLY_ALWAYS_INLINE bool compare_exchange_weak(
       SharedPtr& expected,
       const SharedPtr& n,
       std::memory_order success,
@@ -200,26 +202,26 @@ class atomic_shared_ptr {
       return false;
     }
   }
-  bool compare_exchange_weak(
+  FOLLY_ALWAYS_INLINE bool compare_exchange_weak(
       SharedPtr& expected,
       SharedPtr&& desired,
       std::memory_order mo = std::memory_order_seq_cst) noexcept {
     return compare_exchange_weak(expected, desired, mo, memory_order_load(mo));
   }
-  bool compare_exchange_weak(
+  FOLLY_ALWAYS_INLINE bool compare_exchange_weak(
       SharedPtr& expected,
       SharedPtr&& desired,
       std::memory_order success,
       std::memory_order failure) /* noexcept */ {
     return compare_exchange_weak(expected, desired, success, failure);
   }
-  bool compare_exchange_strong(
+  FOLLY_ALWAYS_INLINE bool compare_exchange_strong(
       SharedPtr& expected,
       const SharedPtr& n,
       std::memory_order mo = std::memory_order_seq_cst) noexcept {
     return compare_exchange_strong(expected, n, mo, memory_order_load(mo));
   }
-  bool compare_exchange_strong(
+  FOLLY_ALWAYS_INLINE bool compare_exchange_strong(
       SharedPtr& expected,
       const SharedPtr& n,
       std::memory_order success,
@@ -233,14 +235,14 @@ class atomic_shared_ptr {
 
     return false;
   }
-  bool compare_exchange_strong(
+  FOLLY_ALWAYS_INLINE bool compare_exchange_strong(
       SharedPtr& expected,
       SharedPtr&& desired,
       std::memory_order mo = std::memory_order_seq_cst) noexcept {
     return compare_exchange_strong(
         expected, desired, mo, memory_order_load(mo));
   }
-  bool compare_exchange_strong(
+  FOLLY_ALWAYS_INLINE bool compare_exchange_strong(
       SharedPtr& expected,
       SharedPtr&& desired,
       std::memory_order success,
@@ -256,27 +258,29 @@ class atomic_shared_ptr {
   // Marks a non-null stored pointer without a control block.
   static constexpr std::uint16_t OWNERLESS_PTR{0x4000};
 
-  static std::memory_order update_order(std::memory_order order) {
+  FOLLY_ALWAYS_INLINE static std::memory_order update_order(
+      std::memory_order order) {
     return order == std::memory_order_seq_cst
         ? order
         : std::memory_order_acq_rel;
   }
-  static bool is_empty(const PackedPtr& p) {
+  FOLLY_ALWAYS_INLINE static bool is_empty(const PackedPtr& p) {
     // Canonical empty has both words zero. A non-null value without an owner
     // always carries OWNERLESS_PTR, so the counted word alone identifies empty.
     return p.get() == nullptr && p.extra() == 0;
   }
-  static bool is_ownerless(const PackedPtr& p) {
+  FOLLY_ALWAYS_INLINE static bool is_ownerless(const PackedPtr& p) {
     return p.get() == nullptr && (p.extra() & OWNERLESS_PTR) != 0;
   }
-  static bool values_eq(const SharedPtr& a, const SharedPtr& b) {
+  FOLLY_ALWAYS_INLINE static bool values_eq(
+      const SharedPtr& a, const SharedPtr& b) {
     return a.get() == b.get() &&
         CountedDetail::get_counted_base(a) ==
         CountedDetail::get_counted_base(b);
   }
 
   template <bool kLoadSecond>
-  std::array<std::uint64_t, 2> load_words_unsafe(
+  FOLLY_ALWAYS_INLINE std::array<std::uint64_t, 2> load_words_unsafe(
       std::memory_order order) const noexcept {
     static_assert(sizeof(AtomicPtr) == 16 && alignof(AtomicPtr) == 16);
     // Deliberate C++ UB: these atomic<uint64_t> objects do not exist.
@@ -302,7 +306,8 @@ class atomic_shared_ptr {
     return result;
   }
 
-  PackedPtr load_ptr(std::memory_order order) const noexcept {
+  FOLLY_ALWAYS_INLINE PackedPtr
+  load_ptr(std::memory_order order) const noexcept {
     if constexpr (kUseArmRelaxedFullWidthSeed) {
       if (kIsArchAArch64Lrcpc3 && order != std::memory_order_seq_cst) {
         return ptr_.load(order);
@@ -327,12 +332,13 @@ class atomic_shared_ptr {
     }
   }
 
-  static void add_external(BasePtr* res, int64_t c = 0) {
+  FOLLY_ALWAYS_INLINE static void add_external(BasePtr* res, int64_t c = 0) {
     assert(res);
     CountedDetail::inc_shared_count(res, EXTERNAL_OFFSET + c);
     annotate_object_leaked(res);
   }
-  static void release_external(PackedPtr& res, int64_t c = 0) {
+  FOLLY_ALWAYS_INLINE static void release_external(
+      PackedPtr& res, int64_t c = 0) {
     if (!res.get()) {
       return;
     }
@@ -343,14 +349,14 @@ class atomic_shared_ptr {
     CountedDetail::release_shared(res.get(), diff);
   }
 
-  static PackedPtr get_newptr(const SharedPtr& n) {
+  FOLLY_ALWAYS_INLINE static PackedPtr get_newptr(const SharedPtr& n) {
     return get_newptr_impl<false>(n);
   }
-  static PackedPtr get_newptr(SharedPtr&& n) {
+  FOLLY_ALWAYS_INLINE static PackedPtr get_newptr(SharedPtr&& n) {
     return get_newptr_impl<true>(std::move(n));
   }
   template <bool kOwn, class S>
-  static PackedPtr get_newptr_impl(S&& n) {
+  FOLLY_ALWAYS_INLINE static PackedPtr get_newptr_impl(S&& n) {
     BasePtr* newval = CountedDetail::get_counted_base(n);
     auto* value = n.get();
     if (newval) {
@@ -364,18 +370,20 @@ class atomic_shared_ptr {
     return newptr;
   }
 
-  void init() {
+  FOLLY_ALWAYS_INLINE void init() {
     PackedPtr data;
     data.init();
     ptr_.store(data);
   }
 
-  bool owners_eq(const PackedPtr& p, const SharedPtr& expected) {
+  FOLLY_ALWAYS_INLINE bool owners_eq(
+      const PackedPtr& p, const SharedPtr& expected) {
     auto* base = CountedDetail::get_counted_base(expected);
     return p.get() == base && p.value == expected.get();
   }
 
-  SharedPtr get_shared_ptr(const PackedPtr& p, bool inc = true) const {
+  FOLLY_ALWAYS_INLINE SharedPtr
+  get_shared_ptr(const PackedPtr& p, bool inc = true) const {
     return CountedDetail::template get_shared_ptr_from_counted_base<T>(
         p.get(), p.value, inc);
   }
@@ -383,7 +391,8 @@ class atomic_shared_ptr {
   // Returns the control block, stored object pointer and local count or
   // ownerless discriminator. Owning snapshots reserve a reference; empty and
   // ownerless snapshots do not. Split ownerless seeds need an ordered reload.
-  PackedPtr takeOwnedBase(std::memory_order order) const noexcept {
+  FOLLY_ALWAYS_INLINE PackedPtr
+  takeOwnedBase(std::memory_order order) const noexcept {
     const auto acquire = memory_order_load(update_order(order));
     PackedPtr local, newlocal;
     local = load_ptr(acquire);
@@ -427,7 +436,7 @@ class atomic_shared_ptr {
     return newlocal;
   }
 
-  void putOwnedBase(
+  FOLLY_NOINLINE void putOwnedBase(
       BasePtr* p, std::uint16_t count, std::memory_order mo) const noexcept {
     PackedPtr local = load_ptr(std::memory_order_acquire);
     while (true) {
@@ -465,44 +474,51 @@ class atomic_shared_ptr {
  public:
   using value_type = std::shared_ptr<T>;
 
-  atomic_shared_ptr() = default;
-  atomic_shared_ptr(std::nullptr_t) noexcept {}
-  atomic_shared_ptr(std::shared_ptr<T> desired) noexcept
+  FOLLY_ALWAYS_INLINE atomic_shared_ptr() = default;
+  FOLLY_ALWAYS_INLINE atomic_shared_ptr(std::nullptr_t) noexcept {}
+  FOLLY_ALWAYS_INLINE atomic_shared_ptr(std::shared_ptr<T> desired) noexcept
       : rep_{std::move(desired)} {}
 
   atomic_shared_ptr(atomic_shared_ptr const&) = delete;
   atomic_shared_ptr(atomic_shared_ptr&&) = delete;
 
-  void operator=(std::nullptr_t) noexcept { store(nullptr); }
-  void operator=(std::shared_ptr<T> desired) noexcept {
+  FOLLY_ALWAYS_INLINE void operator=(std::nullptr_t) noexcept {
+    store(nullptr);
+  }
+  FOLLY_ALWAYS_INLINE void operator=(std::shared_ptr<T> desired) noexcept {
     store(std::move(desired));
   }
 
   void operator=(atomic_shared_ptr const&) = delete;
   void operator=(atomic_shared_ptr&&) = delete;
 
-  /* implicit */ operator std::shared_ptr<T>() const noexcept { return load(); }
+  FOLLY_ALWAYS_INLINE /* implicit */ operator std::shared_ptr<T>()
+      const noexcept {
+    return load();
+  }
 
-  bool is_lock_free() const noexcept { return atomic_is_lock_free(&rep_); }
+  FOLLY_ALWAYS_INLINE bool is_lock_free() const noexcept {
+    return atomic_is_lock_free(&rep_);
+  }
 
-  std::shared_ptr<T> load(
+  FOLLY_ALWAYS_INLINE std::shared_ptr<T> load(
       std::memory_order order = std::memory_order_seq_cst) const noexcept {
     return atomic_load_explicit(&rep_, order);
   }
 
-  void store(
+  FOLLY_ALWAYS_INLINE void store(
       std::shared_ptr<T> desired,
       std::memory_order order = std::memory_order_seq_cst) noexcept {
     atomic_store_explicit(&rep_, std::move(desired), order);
   }
 
-  std::shared_ptr<T> exchange(
+  FOLLY_ALWAYS_INLINE std::shared_ptr<T> exchange(
       std::shared_ptr<T> desired,
       std::memory_order order = std::memory_order_seq_cst) noexcept {
     return atomic_exchange_explicit(&rep_, std::move(desired), order);
   }
 
-  bool compare_exchange_weak(
+  FOLLY_ALWAYS_INLINE bool compare_exchange_weak(
       std::shared_ptr<T>& expected,
       std::shared_ptr<T> desired,
       std::memory_order success,
@@ -511,7 +527,7 @@ class atomic_shared_ptr {
         &rep_, &expected, std::move(desired), success, failure);
   }
 
-  bool compare_exchange_weak(
+  FOLLY_ALWAYS_INLINE bool compare_exchange_weak(
       std::shared_ptr<T>& expected,
       std::shared_ptr<T> desired,
       std::memory_order order = std::memory_order_seq_cst) noexcept {
@@ -519,7 +535,7 @@ class atomic_shared_ptr {
         &rep_, &expected, std::move(desired), order, memory_order_load(order));
   }
 
-  bool compare_exchange_strong(
+  FOLLY_ALWAYS_INLINE bool compare_exchange_strong(
       std::shared_ptr<T>& expected,
       std::shared_ptr<T> desired,
       std::memory_order success,
@@ -528,7 +544,7 @@ class atomic_shared_ptr {
         &rep_, &expected, std::move(desired), success, failure);
   }
 
-  bool compare_exchange_strong(
+  FOLLY_ALWAYS_INLINE bool compare_exchange_strong(
       std::shared_ptr<T>& expected,
       std::shared_ptr<T> desired,
       std::memory_order order = std::memory_order_seq_cst) noexcept {

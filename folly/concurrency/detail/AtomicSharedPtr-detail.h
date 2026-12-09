@@ -114,7 +114,7 @@ template struct shared_ptr_internals::Rob<
     &std::__shared_ptr<const void, std::_S_atomic>::_M_refcount>;
 
 template <typename T>
-inline shared_ptr_internals::counted_base*
+FOLLY_ALWAYS_INLINE shared_ptr_internals::counted_base*
 shared_ptr_internals::get_counted_base(const std::shared_ptr<T>& bar) {
   // reinterpret_pointer_cast<const void>
   // Not quite C++ legal, but explicit template instantiation access to
@@ -125,7 +125,7 @@ shared_ptr_internals::get_counted_base(const std::shared_ptr<T>& bar) {
   return (ptr.*fieldPtr(access_refcount{})).*fieldPtr(access_base{});
 }
 
-inline void shared_ptr_internals::inc_shared_count(
+FOLLY_ALWAYS_INLINE void shared_ptr_internals::inc_shared_count(
     counted_base* base, long count) {
   // Check that we don't exceed the maximum number of atomic_shared_ptrs.
   // Consider setting EXTERNAL_COUNT lower if this CHECK is hit.
@@ -135,7 +135,7 @@ inline void shared_ptr_internals::inc_shared_count(
       &(base->*fieldPtr(access_use_count{})), static_cast<int>(count));
 }
 
-inline void shared_ptr_internals::release_shared(
+FOLLY_ALWAYS_INLINE void shared_ptr_internals::release_shared(
     counted_base* base, long count) {
   // If count == 1, this is equivalent to base->_M_release()
   if (__gnu_cxx::__exchange_and_add_dispatch(
@@ -151,7 +151,7 @@ inline void shared_ptr_internals::release_shared(
 }
 
 template <typename T>
-inline std::remove_extent_t<T>* shared_ptr_internals::release_ptr(
+FOLLY_ALWAYS_INLINE std::remove_extent_t<T>* shared_ptr_internals::release_ptr(
     std::shared_ptr<T>& p) {
   auto res = p.get();
   std::shared_ptr<const void>& ptr(
@@ -162,7 +162,7 @@ inline std::remove_extent_t<T>* shared_ptr_internals::release_ptr(
 }
 
 template <typename T>
-inline std::shared_ptr<T>
+FOLLY_ALWAYS_INLINE std::shared_ptr<T>
 shared_ptr_internals::get_shared_ptr_from_counted_base(
     counted_base* base, std::remove_extent_t<T>* ptr, bool inc) {
   std::shared_ptr<const void> owner;
@@ -242,7 +242,7 @@ template struct shared_ptr_internals::Rob<
         &std::__shared_count::__shared_owners_)>;
 
 template <typename T>
-inline shared_ptr_internals::counted_base*
+FOLLY_ALWAYS_INLINE shared_ptr_internals::counted_base*
 shared_ptr_internals::get_counted_base(const std::shared_ptr<T>& bar) {
   // reinterpret_pointer_cast<const void>
   // Not quite C++ legal, but explicit template instantiation access to
@@ -253,7 +253,7 @@ shared_ptr_internals::get_counted_base(const std::shared_ptr<T>& bar) {
   return ptr.*fieldPtr(access_shared_ptr_cntrl{});
 }
 
-inline void shared_ptr_internals::inc_shared_count(
+FOLLY_ALWAYS_INLINE void shared_ptr_internals::inc_shared_count(
     counted_base* base, long count) {
   auto& shared = base->*fieldPtr(access_shared_owners{});
   // Check that we don't exceed the maximum number of atomic_shared_ptrs.
@@ -264,7 +264,7 @@ inline void shared_ptr_internals::inc_shared_count(
   __atomic_add_fetch(&shared, count, __ATOMIC_RELAXED);
 }
 
-inline void shared_ptr_internals::release_shared(
+FOLLY_ALWAYS_INLINE void shared_ptr_internals::release_shared(
     counted_base* base, long count) {
   // If count == 1, this is equivalent to base->__release_shared().
   // Decrement all but one of our counts with a plain relaxed RMW (they
@@ -282,7 +282,7 @@ inline void shared_ptr_internals::release_shared(
 }
 
 template <typename T>
-inline std::remove_extent_t<T>* shared_ptr_internals::release_ptr(
+FOLLY_ALWAYS_INLINE std::remove_extent_t<T>* shared_ptr_internals::release_ptr(
     std::shared_ptr<T>& p) {
   auto res = p.get();
   std::shared_ptr<const void>& ptr(
@@ -293,7 +293,7 @@ inline std::remove_extent_t<T>* shared_ptr_internals::release_ptr(
 }
 
 template <typename T>
-inline std::shared_ptr<T>
+FOLLY_ALWAYS_INLINE std::shared_ptr<T>
 shared_ptr_internals::get_shared_ptr_from_counted_base(
     counted_base* base, std::remove_extent_t<T>* ptr, bool inc) {
   std::shared_ptr<const void> owner;
