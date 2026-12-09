@@ -26,6 +26,10 @@
 #include <sys/wait.h>
 #endif
 
+#if defined(__linux__)
+#include <sys/prctl.h>
+#endif
+
 #include <glog/logging.h>
 #include <folly/synchronization/test/Barrier.h>
 
@@ -1236,6 +1240,10 @@ TEST(Singleton, ShutdownTimerWithoutThreads) {
   // glibc cannot start the SIGEV_THREAD timer's thread under RLIMIT_NPROC=0.
   auto destroyWithoutThreads =
       [&](bool hangInDestructor, bool noSignals = false) {
+#if defined(__linux__)
+        // Two of these children abort on purpose; keep them from dumping core.
+        prctl(PR_SET_DUMPABLE, 0);
+#endif
         hang = hangInDestructor;
         if (hang) {
           vault.setShutdownTimeout(10ms);
