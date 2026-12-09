@@ -68,6 +68,32 @@ struct hash<StringVector> {
 };
 } // namespace std
 
+namespace {
+// The transparent string and range hashers cannot throw for the usual keys,
+// and libstdc++'s unordered containers keep caching their hashes.
+template <typename T>
+using AccessHash = folly::HeterogeneousAccessHash<T>;
+template <typename T>
+constexpr bool nothrow_access_hash_v =
+    std::is_nothrow_invocable_v<AccessHash<T> const&, T const&>;
+static_assert(nothrow_access_hash_v<std::string>);
+static_assert(nothrow_access_hash_v<std::string_view>);
+static_assert(nothrow_access_hash_v<folly::StringPiece>);
+static_assert(nothrow_access_hash_v<folly::fbstring>);
+static_assert(std::is_nothrow_invocable_v< //
+    AccessHash<std::string> const&,
+    std::string_view const&>);
+#if defined(__GLIBCXX__)
+static_assert(!std::__is_fast_hash<AccessHash<std::string>>::value);
+static_assert(!std::__is_fast_hash<AccessHash<std::string_view>>::value);
+static_assert(!std::__is_fast_hash<AccessHash<std::vector<int>>>::value);
+static_assert(
+    !std::__is_fast_hash<folly::detail::TransparentRangeHash<char>>::value);
+// Hashers that are not transparent keep libstdc++'s default.
+static_assert(std::__is_fast_hash<AccessHash<int>>::value);
+#endif
+} // namespace
+
 TEST(HeterogeneousAccess, transparentIsSelected) {
   checkTransparent<std::string>();
   checkTransparent<std::wstring>();

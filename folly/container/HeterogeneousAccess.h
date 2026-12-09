@@ -148,7 +148,8 @@ struct TransparentRangeHash {
 
   template <typename U>
     requires std::constructible_from<Range<T const*>, U const&>
-  std::size_t operator()(U const& stringish) const {
+  std::size_t operator()(U const& stringish) const noexcept(
+      noexcept(hasher<Range<T const*>>{}(Range<T const*>{stringish}))) {
     return hasher<Range<T const*>>{}(Range<T const*>{stringish});
   }
 };
@@ -162,9 +163,11 @@ struct TransparentRangeHash<char> {
   using is_compatible =
       std::is_base_of<detail::TransparentRangeHash<char>, TOtherHash>;
 
+  // Hashing the StringPiece's bytes cannot throw, so only building it can.
   template <typename U>
     requires std::constructible_from<StringPiece, U const&>
-  std::size_t operator()(U const& stringish) const {
+  std::size_t operator()(U const& stringish) const
+      noexcept(noexcept(StringPiece{stringish})) {
     auto sp = StringPiece{stringish};
     return static_cast<std::size_t>(folly::hash::rapidhashNano_with_seed(
         sp.data(), sp.size(), hash::detail::RandomSeed::seed()));
@@ -245,3 +248,17 @@ struct HeterogeneousPreHashCompatible<Hash1, Hash2, void>
     : Hash2::template is_compatible<Hash1> {};
 
 } // namespace folly
+
+#if defined(__GLIBCXX__)
+namespace std {
+// The transparent string and range hashers are marked slow, so libstdc++
+// containers keep caching their hashes; see the __is_fast_hash comment in
+// folly/hash/Hash.h.
+template <typename T>
+struct __is_fast_hash<::folly::detail::TransparentRangeHash<T>> : false_type {};
+template <typename T>
+struct __is_fast_hash<::folly::HeterogeneousAccessHash<T>>
+    : bool_constant<
+          !::folly::detail::TransparentlyConvertibleToRange<T>::value> {};
+} // namespace std
+#endif

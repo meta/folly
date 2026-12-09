@@ -304,14 +304,17 @@ class Range {
    *
    * @methodset Range
    */
-  constexpr Range(Iter start, Iter end) : b_(start), e_(end) {}
+  constexpr Range(Iter start, Iter end) noexcept(
+      std::is_nothrow_copy_constructible_v<Iter>)
+      : b_(start), e_(end) {}
   /**
    *  Works only for random-access iterators
    *
    *
    * @methodset Range
    */
-  constexpr Range(Iter start, size_t size) : b_(start), e_(start + size) {}
+  constexpr Range(Iter start, size_t size) noexcept(std::is_pointer_v<Iter>)
+      : b_(start), e_(start + size) {}
 
   /* implicit */ Range(std::nullptr_t) = delete;
 
@@ -326,7 +329,7 @@ class Range {
       class Alloc,
       class T = Iter,
       typename detail::IsCharPointer<T>::const_type = 0>
-  /* implicit */ Range(const string<Alloc>& str)
+  /* implicit */ Range(const string<Alloc>& str) noexcept
       : b_(str.data()), e_(b_ + str.size()) {}
 
   template <
@@ -370,7 +373,8 @@ class Range {
           Iter(c.data());
           Iter(c.data() + c.size());
         })
-  /* implicit */ constexpr Range(Container const& container)
+  /* implicit */ constexpr Range(Container const& container) noexcept(
+      noexcept(Range(container.data(), container.size())))
       : Range(container.data(), container.size()) {}
 
   template <class Container>
