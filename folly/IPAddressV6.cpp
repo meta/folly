@@ -94,6 +94,12 @@ Expected<IPAddressV6, IPAddressFormatError> IPAddressV6::tryFromString(
     return makeUnexpected(IPAddressFormatError::INVALID_IP);
   }
 
+  // The parsers below read a C string, so they stop at a NUL byte and never
+  // see what follows. Without this check "::1\0junk" parses as ::1.
+  if (str.find('\0') != StringPiece::npos) {
+    return makeUnexpected(IPAddressFormatError::INVALID_IP);
+  }
+
   auto ip = str.front() == '[' && str.back() == ']'
       ? str.subpiece(1, str.size() - 2)
       : str;

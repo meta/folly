@@ -98,6 +98,11 @@ IPAddressV4::IPAddressV4(StringPiece addr) : addr_() {
 
 Expected<IPAddressV4, IPAddressFormatError> IPAddressV4::tryFromString(
     StringPiece str) noexcept {
+  // inet_pton() reads a C string, so it stops at a NUL byte and never sees
+  // what follows. Without this check "1.2.3.4\0junk" parses as 1.2.3.4.
+  if (str.find('\0') != StringPiece::npos) {
+    return makeUnexpected(IPAddressFormatError::INVALID_IP);
+  }
   struct in_addr inAddr;
   if (inet_pton(AF_INET, str.str().c_str(), &inAddr) != 1) {
     return makeUnexpected(IPAddressFormatError::INVALID_IP);

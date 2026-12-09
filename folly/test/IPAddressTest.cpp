@@ -535,6 +535,19 @@ TEST(IPAddress, validate) {
   EXPECT_FALSE(IPAddress::validate("asdf"));
 }
 
+TEST(IPAddress, validateRejectsEmbeddedNul) {
+  // The parsers read a C string, so everything after a NUL byte is invisible
+  // to them. Code that validates the text and then uses the whole of it must
+  // not disagree with what was parsed.
+  using namespace std::string_view_literals;
+  EXPECT_FALSE(IPAddressV4::validate("1.2.3.4\0junk"sv));
+  EXPECT_FALSE(IPAddressV6::validate("::1\0junk"sv));
+  EXPECT_FALSE(IPAddress::validate("1.2.3.4\0junk"sv));
+  EXPECT_FALSE(IPAddress::validate("::1\0junk"sv));
+  EXPECT_TRUE(IPAddressV4::tryFromString("1.2.3.4\0junk"sv).hasError());
+  EXPECT_TRUE(IPAddressV6::tryFromString("::1\0junk"sv).hasError());
+}
+
 // Test addresses constructed using a in[6]_addr value
 TEST_P(IPAddressTest, CtorAddress) {
   AddressData param = GetParam();
