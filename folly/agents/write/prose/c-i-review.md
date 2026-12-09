@@ -13,7 +13,11 @@ each needed connection in the prose or their expected knowledge. Flag a missing
 connection even when the reader calls the text clear. Sources cannot fill a gap
 in the explanation.
 
-For each proposed addition, name the reader task or required relationship it
-serves. For each proposed cut, show that the artifact's purpose does not need
+Add or propose a fact only when you can name what the reader would misunderstand
+or do wrong without it. Some true facts only support a claim the text already
+makes, such as the mechanism behind it. Include such a fact only when the
+reader's task depends on it. To check, ask whether the reader would understand
+or act differently if the claim held for another reason or came from another
+source. For each proposed cut, show that the artifact's purpose does not need
 the fact. Truth, relatedness, or hypothetical usefulness does not justify
 keeping it; shorter alone does not justify cutting it.

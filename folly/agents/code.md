@@ -87,10 +87,14 @@ Familiar pseudocode is fine; it need not match the implementation language.
 - Lead with the condition or purpose, not the operation. Include the mechanism
   when the reader needs it to understand why the check is needed or why the
   condition holds.
-- When a comment relies on a fact outside the nearby code, verify it and name
-  its source. State what the code can rely on and read the comment beside the
-  code. If the local reason or result depends on how the guarantee holds,
-  include the step or condition that makes it follow.
+- When a comment relies on a fact outside the nearby code:
+  - Verify the fact and each name you use.
+  - Name what provides it, such as the code, contract, or measurement.
+  - Add an external reference, such as a task, doc, or link, only when the
+    reader must consult it to change the code safely.
+  - State what the code relies on. If the local reason or result depends on how
+    that guarantee holds, include the step or condition that makes it follow.
+  - Check that the comment makes sense beside the code.
 - Apply the same standard to code-adjacent prose, including `static_assert`
   messages: include text only when it adds information the expression does not
   already carry.
