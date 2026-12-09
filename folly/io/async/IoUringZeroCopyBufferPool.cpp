@@ -16,12 +16,15 @@
 
 #include <folly/io/async/IoUringZeroCopyBufferPool.h>
 
+#include <algorithm>
 #include <mutex>
+#include <span>
 #include <stdexcept>
 
 #include <folly/Conv.h>
 #include <folly/GLog.h>
 #include <folly/String.h>
+#include <folly/Utility.h>
 #include <folly/container/DynamicRingQueue.h>
 #include <folly/lang/Align.h>
 #include <folly/portability/GFlags.h>
@@ -145,6 +148,7 @@ class IoUringZeroCopyBufferPoolImpl {
       const struct io_uring_cqe* cqe,
       const struct io_uring_zcrx_cqe* rcqe) noexcept;
   void returnBuffer(Buffer* buf) noexcept;
+  void returnBuffers(std::span<Buffer* const> buffers) noexcept;
 
   // For testing
   uint32_t* getHead() const noexcept { return rqRing_.khead; }
@@ -576,9 +580,20 @@ void IoUringZeroCopyBufferPoolImpl::refillBuffer(Buffer* buffer) noexcept {
 }
 
 void IoUringZeroCopyBufferPoolImpl::returnBuffer(Buffer* buffer) noexcept {
+  returnBuffers({&buffer, 1});
+}
+
+void IoUringZeroCopyBufferPoolImpl::returnBuffers(
+    std::span<Buffer* const> buffers) noexcept {
+  if (buffers.empty()) {
+    return;
+  }
+  const uint32_t count = to_narrow(buffers.size());
   std::unique_lock lock{mutex_};
   if (wantsShutdown_) [[unlikely]] {
-    auto refs = --shutdownReferences_;
+    DCHECK_GE(shutdownReferences_, count);
+    shutdownReferences_ -= count;
+    auto refs = shutdownReferences_;
     lock.unlock();
     delayedDestroy(refs);
     return;
@@ -587,22 +602,25 @@ void IoUringZeroCopyBufferPoolImpl::returnBuffer(Buffer* buffer) noexcept {
   uint32_t startTail = rqTail_;
   uint32_t freeEntries = getRingFreeCount();
 
-  if (freeEntries > 0) {
-    refillBuffer(buffer);
-    freeEntries--;
-  } else {
-    pendingBuffers_.push(buffer);
+  const uint32_t direct = std::min(count, freeEntries);
+  for (uint32_t i = 0; i < direct; i++) {
+    refillBuffer(buffers[i]);
+  }
+  freeEntries -= direct;
 
+  if (direct < count) {
+    for (uint32_t i = direct; i < count; i++) {
+      pendingBuffers_.push(buffers[i]);
+    }
     requestRefillQueueFlush();
-    return;
+  } else {
+    const uint32_t refillCount =
+        to_narrow(std::min<size_t>(pendingBuffers_.size(), freeEntries));
+    for (uint32_t i = 0; i < refillCount; i++) {
+      refillBuffer(pendingBuffers_.pop());
+    }
+    freeEntries -= refillCount;
   }
-
-  uint32_t refillCount =
-      std::min<uint64_t>(pendingBuffers_.size(), freeEntries);
-  for (uint32_t i = 0; i < refillCount; i++) {
-    refillBuffer(pendingBuffers_.pop());
-  }
-  freeEntries -= refillCount;
 
   if (rqTail_ != startTail) {
     io_uring_smp_store_release(rqRing_.ktail, rqTail_);

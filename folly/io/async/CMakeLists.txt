@@ -667,6 +667,7 @@ folly_add_library(
     folly_portability_sys_mman
     folly_string
     folly_synchronization_distributed_mutex
+    folly_utility
   EXPORTED_DEPS
     folly_file
     folly_io_async_liburing
