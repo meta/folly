@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <exception>
 #include <forward_list>
 #include <iostream>
 #include <iterator>
@@ -949,24 +950,144 @@ TEST(smallVector, HeapAllocationSize) {
   EXPECT_GE(vec.heap_allocation_size(), 1000 * sizeof(int));
 }
 
-template <int N>
-void testSelfResize() {
+template <int N, typename T>
+void testSelfResize(T const& fill) {
   for (int i = 1; i < 33; ++i) {
-    folly::small_vector<int, N> vec(i, 42);
+    folly::small_vector<T, N> vec(i, fill);
     auto newSize = vec.capacity() + 1;
     // NB: vec[0] aliases storage in vec itself, exercising the case where
     // the fill value must be preserved across reallocation.
     vec.resize(newSize, vec[0]);
     EXPECT_EQ(vec.size(), newSize);
-    for (auto value : vec) {
-      EXPECT_EQ(value, 42);
+    for (auto const& value : vec) {
+      EXPECT_EQ(value, fill);
     }
   }
 }
 
 TEST(smallVector, SelfResize) {
-  testSelfResize<1>();
-  testSelfResize<0>();
+  testSelfResize<1, int>(42);
+  testSelfResize<0, int>(42);
+}
+
+TEST(smallVector, SelfResizeNonTrivial) {
+  testSelfResize<1, std::string>("abc");
+  testSelfResize<0, std::string>("abc");
+}
+
+namespace {
+// Tracks live objects and throws from the copy constructor once the copy
+// budget is exhausted, so a throwing fill can be simulated deterministically.
+struct ThrowingCopy {
+  struct CopyThrow : std::exception {};
+
+  static int live;
+  static int copiesLeft;
+
+  int value = 0;
+
+  explicit ThrowingCopy(int v = 0) : value(v) { ++live; }
+  ThrowingCopy(ThrowingCopy const& o) : value(o.value) {
+    if (copiesLeft-- <= 0) {
+      throw CopyThrow{};
+    }
+    ++live;
+  }
+  ThrowingCopy(ThrowingCopy&& o) noexcept : value(o.value) { ++live; }
+  ThrowingCopy& operator=(ThrowingCopy const& o) {
+    value = o.value;
+    return *this;
+  }
+  ThrowingCopy& operator=(ThrowingCopy&& o) noexcept {
+    value = o.value;
+    return *this;
+  }
+  ~ThrowingCopy() { --live; }
+};
+
+int ThrowingCopy::live = 0;
+int ThrowingCopy::copiesLeft = 0;
+} // namespace
+
+TEST(smallVector, SelfResizeThrowingFill) {
+  // If a fill copy throws while the new elements are being built in the new
+  // buffer, the copies already built must be destroyed, the buffer freed,
+  // and the original elements left intact.
+  ThrowingCopy::live = 0;
+  {
+    folly::small_vector<ThrowingCopy, 2> vec;
+    vec.emplace_back(42);
+    vec.emplace_back(42);
+    EXPECT_EQ(vec.capacity(), 2);
+    // Budget: two copies succeed, the third throws.
+    ThrowingCopy::copiesLeft = 2;
+    EXPECT_THROW(vec.resize(5, vec[0]), ThrowingCopy::CopyThrow);
+    EXPECT_EQ(vec.size(), 2);
+    EXPECT_EQ(vec[0].value, 42);
+    EXPECT_EQ(vec[1].value, 42);
+    EXPECT_EQ(ThrowingCopy::live, 2);
+  }
+  EXPECT_EQ(ThrowingCopy::live, 0);
+}
+
+namespace {
+// Tracks live objects and throws from the move constructor once the move
+// budget is exhausted, so a throwing move during reallocation can be
+// simulated deterministically. Unlike ThrowingCopy above, only a basic
+// guarantee holds here: elements already moved-from are left in a valid
+// but unspecified state.
+struct ThrowingMove {
+  struct MoveThrow : std::exception {};
+
+  static int live;
+  static int movesLeft;
+
+  int value = 0;
+
+  explicit ThrowingMove(int v = 0) : value(v) { ++live; }
+  ThrowingMove(ThrowingMove const& o) : value(o.value) { ++live; }
+  ThrowingMove(ThrowingMove&& o) noexcept(false) : value(o.value) {
+    if (movesLeft-- <= 0) {
+      throw MoveThrow{};
+    }
+    ++live;
+  }
+  ThrowingMove& operator=(ThrowingMove const& o) {
+    value = o.value;
+    return *this;
+  }
+  ThrowingMove& operator=(ThrowingMove&& o) noexcept {
+    value = o.value;
+    return *this;
+  }
+  ~ThrowingMove() { --live; }
+};
+
+int ThrowingMove::live = 0;
+int ThrowingMove::movesLeft = 0;
+} // namespace
+
+TEST(smallVector, SelfResizeThrowingMove) {
+  // Fill copies are built first (copying cannot throw here); moving the
+  // existing elements then throws partway through relocation. The new
+  // buffer is rolled back and freed, the vector keeps its size with no
+  // leak, but only a basic guarantee holds: the already-moved-from
+  // prefix is left valid but unspecified, so only the untouched suffix
+  // keeps its values.
+  ThrowingMove::live = 0;
+  {
+    folly::small_vector<ThrowingMove, 2> vec;
+    vec.emplace_back(1);
+    vec.emplace_back(2);
+    EXPECT_EQ(vec.capacity(), 2);
+    // Budget: one move succeeds, the next throws.
+    ThrowingMove::movesLeft = 1;
+    EXPECT_THROW(vec.resize(5, vec[0]), ThrowingMove::MoveThrow);
+    EXPECT_EQ(vec.size(), 2);
+    EXPECT_EQ(ThrowingMove::live, 2);
+    EXPECT_EQ(vec[1].value, 2);
+  }
+  EXPECT_EQ(ThrowingMove::live, 0);
 }
 
 template <int N>

@@ -29,6 +29,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -39,12 +40,14 @@
 #include <folly/Portability.h>
 #include <folly/ScopeGuard.h>
 #include <folly/Traits.h>
+#include <folly/Utility.h>
 #include <folly/functional/Invoke.h>
 #include <folly/hash/Hash.h>
 #include <folly/lang/Align.h>
 #include <folly/lang/Assume.h>
 #include <folly/lang/CheckedMath.h>
 #include <folly/lang/Exception.h>
+#include <folly/lang/pointer.h>
 #include <folly/memory/Malloc.h>
 #include <folly/memory/SanitizeLeak.h>
 #include <folly/portability/Malloc.h>
@@ -370,32 +373,41 @@ struct IntegralSizePolicy<SizeType, true, AlwaysUseHeap>
 
   /*
    * Move a range to a range of uninitialized memory. Assumes the
-   * ranges don't overlap. Inserts an element at out + pos using
-   * emplaceFunc(). out will contain (end - begin) + 1 elements on success and
-   * none on failure. If emplaceFunc() throws [begin, end) is unmodified.
+   * ranges don't overlap. Inserts n elements at out + pos using
+   * emplaceFunc(). out will contain (end - begin) + n elements on success
+   * and none on failure. If emplaceFunc() throws [begin, end) is unmodified.
    */
   template <class T, class EmplaceFunc>
   void moveToUninitializedEmplace(
-      T* begin, T* end, T* out, SizeType pos, EmplaceFunc&& emplaceFunc) {
-    // Must be called first so that if it throws [begin, end) is unmodified.
+      T* begin,
+      T* end,
+      T* out,
+      SizeType pos,
+      EmplaceFunc&& emplaceFunc,
+      SizeType n = 1) {
+    // Construct the new elements first, while [begin, end) is still intact:
+    // they may be initialized from an element of that range. If this throws,
+    // nothing has been moved.
     // We have to support the strong exception guarantee for emplace_back().
-    emplaceFunc(out + pos);
-    // move old elements to the left of the new one
+    detail::small_vector_detail::populateMemForward(out + pos, n, emplaceFunc);
+    // move old elements to the left of the new ones
     FOLLY_PUSH_WARNING
     FOLLY_MSVC_DISABLE_WARNING(4702) {
+      // Only the new elements are known to be live here: if the move below
+      // throws, its own rollback destroys what it built.
       auto rollback = makeGuard([&] { //
-        std::destroy_at(out + pos);
+        std::destroy(out + pos, out + pos + n);
       });
       if (begin) {
         this->moveToUninitialized(begin, begin + pos, out);
       }
       rollback.dismiss();
     }
-    // move old elements to the right of the new one
+    // move old elements to the right of the new ones
     {
-      auto rollback = makeGuard([&] { std::destroy_n(out, pos + 1); });
+      auto rollback = makeGuard([&] { std::destroy(out, out + pos + n); });
       if (begin + pos < end) {
-        this->moveToUninitialized(begin + pos, end, out + pos + 1);
+        this->moveToUninitialized(begin + pos, end, out + pos + n);
       }
       rollback.dismiss();
     }
@@ -417,7 +429,8 @@ struct IntegralSizePolicy<SizeType, false, AlwaysUseHeap>
       T* /* end */,
       T* /* out */,
       SizeType /* pos */,
-      EmplaceFunc&& /* emplaceFunc */) {
+      EmplaceFunc&& /* emplaceFunc */,
+      SizeType /* n */ = 1) {
     assume_unreachable();
   }
 };
@@ -823,21 +836,23 @@ class small_vector
       FOLLY_POP_WARNING
       return;
     }
-    if (sz > capacity() && !empty()) {
-      auto less = std::less<value_type const*>{};
-      auto* value = std::addressof(v);
-      if (!less(value, data()) && less(value, data() + size())) {
-        value_type copy(v);
-        resize(sz, copy);
-        return;
-      }
+    auto oldSize = size();
+    auto extra = sz - oldSize;
+    if (sz > capacity() &&
+        pointer_in_range(std::span(*this), std::addressof(v))) [[unlikely]] {
+      // The fill value refers to an element of this vector and would be
+      // invalidated by relocation. Construct all new elements from it
+      // first, while the original storage is still intact, and only
+      // then relocate the existing elements.
+      makeSize(
+          sz, [&](value_type* p) { std::construct_at(p, v); }, oldSize, extra);
+    } else {
+      makeSize(sz);
+      detail::small_vector_detail::populateMemForward(
+          begin() + size(), extra, [&](value_type* p) {
+            std::construct_at(p, v);
+          });
     }
-    auto extra = sz - size();
-    makeSize(sz);
-    detail::small_vector_detail::populateMemForward(
-        begin() + size(), extra, [&](value_type* p) {
-          std::construct_at(p, v);
-        });
     this->incrementSize(extra);
   }
 
@@ -1239,8 +1254,7 @@ class small_vector
     this->incrementSize(n);
     {
       auto rollback = makeGuard([&] { freeHeap(); });
-      detail::small_vector_detail::populateMemForward(
-          data(), n, std::forward<InitFunc>(func));
+      detail::small_vector_detail::populateMemForward(data(), n, func);
       rollback.dismiss();
     }
   }
@@ -1278,13 +1292,19 @@ class small_vector
   }
 
   template <typename EmplaceFunc>
-  void makeSize(size_type newSize, EmplaceFunc&& emplaceFunc, size_type pos) {
-    assert(size() == capacity());
+  void makeSize(
+      size_type newSize,
+      EmplaceFunc&& emplaceFunc,
+      size_type pos,
+      size_type n = 1) {
+    // Always reallocates, so growth is required: newSize must exceed
+    // capacity.
+    assert(newSize > capacity());
 
     makeSizeInternal<
         /* Insert */ true,
         /* IgnoreExistingData */ false,
-        EmplaceFunc>(newSize, std::forward<EmplaceFunc>(emplaceFunc), pos);
+        EmplaceFunc>(newSize, std::forward<EmplaceFunc>(emplaceFunc), pos, n);
   }
 
   /*
@@ -1292,14 +1312,17 @@ class small_vector
    * Will move/copy elements if we are spilling to heap_ or needed to
    * allocate a new region, but if resized in place doesn't initialize
    * anything in the new region.  In any case doesn't change size().
-   * Supports insertion of new element during reallocation by given
-   * pointer to new element and position of new element.
+   * Supports inserting `n` new elements at position `pos` during
+   * reallocation; each is constructed by emplaceFunc(slot).
    * NOTE: If reallocation is not needed, insert must be false,
    * because we only know how to emplace elements into new memory.
    */
   template <bool Insert, bool IgnoreExistingData, typename EmplaceFunc>
   void makeSizeInternal(
-      size_type newSize, EmplaceFunc&& emplaceFunc, size_type pos) {
+      size_type newSize,
+      EmplaceFunc&& emplaceFunc,
+      size_type pos,
+      size_type n = 1) {
     if (newSize > max_size()) {
       throw_exception<std::length_error>("max_size exceeded in small_vector");
     }
@@ -1352,9 +1375,14 @@ class small_vector
       });
       if constexpr (Insert) {
         static_assert(!IgnoreExistingData);
-        // move and insert the new element
+        // move and insert the new elements
         this->moveToUninitializedEmplace(
-            begin(), end(), newp, pos, std::forward<EmplaceFunc>(emplaceFunc));
+            begin(),
+            end(),
+            newp,
+            to_narrow(pos),
+            std::forward<EmplaceFunc>(emplaceFunc),
+            to_narrow(n));
       } else if constexpr (!IgnoreExistingData) {
         // move without inserting new element
         if (data()) {

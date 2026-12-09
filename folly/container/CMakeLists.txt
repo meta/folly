@@ -310,6 +310,7 @@ folly_add_library(
     folly_lang_assume
     folly_lang_checked_math
     folly_lang_exception
+    folly_lang_pointer
     folly_likely
     folly_memory_malloc
     folly_memory_sanitize_leak
@@ -317,6 +318,7 @@ folly_add_library(
     folly_portability_malloc
     folly_scope_guard
     folly_traits
+    folly_utility
 )
 
 folly_add_library(
