@@ -389,6 +389,9 @@ std::size_t exception_ptr_use_count_(std::exception_ptr const& ptr) noexcept {
 #if defined(_LIBCPP_VERSION) && !defined(__FreeBSD__)
 
 bool exception_ptr_access_rt_v_() noexcept {
+#if defined(__EMSCRIPTEN__)
+  return false;
+#else
   static_assert(exception_ptr_access_ct || kIsAppleIOS, "mismatch");
   FOLLY_PUSH_WARNING
   FOLLY_CLANG_DISABLE_WARNING("-Wunsupported-availability-guard")
@@ -398,6 +401,7 @@ bool exception_ptr_access_rt_v_() noexcept {
 #endif
       ;
   FOLLY_POP_WARNING
+#endif
 }
 
 static void* cxxabi_get_object(std::exception_ptr const& ptr) noexcept {

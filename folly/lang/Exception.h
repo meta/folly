@@ -424,6 +424,10 @@ inline constexpr bool exception_ptr_access_ct = false;
 #else
 inline constexpr bool exception_ptr_access_ct = true;
 #endif
+#elif defined(__EMSCRIPTEN__)
+// Emscripten JS-emulated exceptions use a distinct __cxa_exception layout
+// without Itanium _Unwind_Exception; fall back to standard exception_ptr ops.
+inline constexpr bool exception_ptr_access_ct = false;
 #else
 inline constexpr bool exception_ptr_access_ct = true;
 #endif
