@@ -17,6 +17,7 @@
 #include <folly/compression/Compression.h>
 
 #include <algorithm>
+#include <fstream>
 #include <random>
 #include <set>
 #include <thread>
@@ -367,6 +368,42 @@ INSTANTIATE_TEST_SUITE_P(
             CodecType::LZ4_VARINT_SIZE,
             CodecType::LZMA2_VARINT_SIZE,
         }))));
+
+TEST(SnappyTest, UncompressHugeVarintDoesNotAllocate) {
+  if (!hasCodec(CodecType::SNAPPY)) {
+    return;
+  }
+  // 5-byte Snappy varint declaring 0x7fffffff (~2 GiB) with no payload.
+  // Without pre-validating the stream, SnappyCodec allocates 2 GiB via
+  // IOBuf::create() before RawUncompress fails.
+  static constexpr uint8_t kHugeSnappy[] = {0xff, 0xff, 0xff, 0xff, 0x07};
+  auto input = IOBuf::wrapBuffer(kHugeSnappy, sizeof(kHugeSnappy));
+  auto codec = getCodec(CodecType::SNAPPY);
+
+  auto readVmPeakKb = []() -> int64_t {
+    std::ifstream f("/proc/self/status");
+    std::string line;
+    while (std::getline(f, line)) {
+      if (line.rfind("VmPeak:", 0) == 0) {
+        return std::stoll(line.substr(7));
+      }
+    }
+    return -1;
+  };
+
+  // Warm up codec state before taking the baseline VmPeak.
+  auto warmup = IOBuf::wrapBuffer("hello", 5);
+  auto compressed = codec->compress(warmup.get());
+  (void)codec->uncompress(compressed.get());
+
+  const int64_t beforeKb = readVmPeakKb();
+  EXPECT_THROW(codec->uncompress(input.get()), std::runtime_error);
+  const int64_t afterKb = readVmPeakKb();
+  if (beforeKb > 0 && afterKb > 0) {
+    // Must not have spiked virtual memory by ~2 GiB for a 5-byte input.
+    EXPECT_LT(afterKb - beforeKb, 256 * 1024);
+  }
+}
 
 TEST(LZMATest, UncompressBadVarint) {
   if (hasStreamCodec(CodecType::LZMA2_VARINT_SIZE)) {

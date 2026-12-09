@@ -965,14 +965,28 @@ std::unique_ptr<IOBuf> SnappyCodec::doCompress(const IOBuf* data) {
 std::unique_ptr<IOBuf> SnappyCodec::doUncompress(
     const IOBuf* data, Optional<uint64_t> uncompressedLength) {
   uint32_t actualUncompressedLength = 0;
+  uint64_t compressedLength = 0;
 
   {
     IOBufSnappySource source(data);
+    compressedLength = source.Available();
     if (!snappy::GetUncompressedLength(&source, &actualUncompressedLength)) {
       throw std::runtime_error("snappy::GetUncompressedLength failed");
     }
     if (uncompressedLength && *uncompressedLength != actualUncompressedLength) {
       throw std::runtime_error("snappy: invalid uncompressed length");
+    }
+  }
+
+  // A 5-byte Snappy varint can declare up to 4 GiB of output. Validate the
+  // compressed stream before allocating a large output buffer so truncated
+  // or malformed inputs cannot force multi-gigabyte upfront allocations.
+  constexpr uint32_t kValidateThreshold = uint32_t(4) << 20;
+  if (actualUncompressedLength > kValidateThreshold &&
+      actualUncompressedLength > compressedLength * 4) {
+    IOBufSnappySource source(data);
+    if (!snappy::IsValidCompressed(&source)) {
+      throw std::runtime_error("snappy::RawUncompress failed");
     }
   }
 
