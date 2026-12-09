@@ -70,6 +70,16 @@ Keep operational instructions direct and token-efficient. To decide whether a
 rule change needs a maintainer-note update, follow
 `{FA}/write/contributor-notes.md`.
 
+## Continue empirical work
+
+Before stopping, identify evidence for a verified improvement, for no credible
+way to advance within scope, or for a consequential choice the user must make.
+Apply earlier decisions that still settle the choice. If you ask, explain what
+the user needs to decide and why.
+
+If none of those conditions holds, take the next useful action within scope that
+could change the decision.
+
 ## Report experiments
 
 When reporting evidence for a rule change, show the exact intervention beside a
