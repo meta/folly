@@ -255,8 +255,9 @@ class atomic_shared_ptr {
   // counts.  This is the max number of threads that can access this
   // atomic_shared_ptr at once before we start blocking.
   static constexpr std::uint16_t EXTERNAL_OFFSET{0x2000};
-  // Marks a non-null stored pointer without a control block.
-  static constexpr std::uint16_t OWNERLESS_PTR{0x4000};
+  // Metadata code for a non-null stored pointer with a null control block.
+  // For a non-null control block, these bits hold the local count.
+  static constexpr std::uint16_t kOwnerless{1};
 
   FOLLY_ALWAYS_INLINE static std::memory_order update_order(
       std::memory_order order) {
@@ -266,11 +267,8 @@ class atomic_shared_ptr {
   }
   FOLLY_ALWAYS_INLINE static bool is_empty(const PackedPtr& p) {
     // Canonical empty has both words zero. A non-null value without an owner
-    // always carries OWNERLESS_PTR, so the counted word alone identifies empty.
+    // uses kOwnerless, so the counted word alone identifies empty.
     return p.get() == nullptr && p.extra() == 0;
-  }
-  FOLLY_ALWAYS_INLINE static bool is_ownerless(const PackedPtr& p) {
-    return p.get() == nullptr && (p.extra() & OWNERLESS_PTR) != 0;
   }
   FOLLY_ALWAYS_INLINE static bool values_eq(
       const SharedPtr& a, const SharedPtr& b) {
@@ -279,9 +277,8 @@ class atomic_shared_ptr {
         CountedDetail::get_counted_base(b);
   }
 
-  template <bool kLoadSecond>
-  FOLLY_ALWAYS_INLINE std::array<std::uint64_t, 2> load_words_unsafe(
-      std::memory_order order) const noexcept {
+  FOLLY_ALWAYS_INLINE const std::atomic<std::uint64_t>* split_words_unsafe()
+      const noexcept {
     static_assert(sizeof(AtomicPtr) == 16 && alignof(AtomicPtr) == 16);
     // Deliberate C++ UB: these atomic<uint64_t> objects do not exist.
     // Full-width validation does not make these reads defined.
@@ -295,15 +292,13 @@ class atomic_shared_ptr {
     //
     // Only the zero discriminator is final. Owned snapshots reserve a
     // reference by CAS; ownerless snapshots need a full-width ordered reload.
-    const auto* words =
-        reinterpret_cast<const std::atomic<std::uint64_t>*>(&ptr_);
-    std::array<std::uint64_t, 2> result{words[0].load(order), 0};
-    if constexpr (kLoadSecond) {
-      if (result[0] != 0) {
-        result[1] = words[1].load(std::memory_order_relaxed);
-      }
-    }
-    return result;
+    return reinterpret_cast<const std::atomic<std::uint64_t>*>(&ptr_);
+  }
+
+  FOLLY_ALWAYS_INLINE static PackedPtr load_nonempty_split_seed_unsafe(
+      const std::atomic<std::uint64_t>* words, std::uint64_t first) noexcept {
+    return std::bit_cast<PackedPtr>(
+        std::array{first, words[1].load(std::memory_order_relaxed)});
   }
 
   FOLLY_ALWAYS_INLINE PackedPtr
@@ -319,14 +314,19 @@ class atomic_shared_ptr {
         return seed;
       }
       if constexpr (!kIsSanitizeThread) {
-        if (is_empty(seed) && load_words_unsafe<false>(order)[0] == 0) {
+        if (is_empty(seed) && split_words_unsafe()[0].load(order) == 0) {
           return {};
         }
       }
       // Ownerless or a nonempty discriminator observed after the empty seed.
       return ptr_.load(order);
     } else if constexpr (kSplitLoad) {
-      return std::bit_cast<PackedPtr>(load_words_unsafe<true>(order));
+      const auto* words = split_words_unsafe();
+      const auto first = words[0].load(order);
+      if (first == 0) {
+        return {};
+      }
+      return load_nonempty_split_seed_unsafe(words, first);
     } else {
       return ptr_.load(order);
     }
@@ -366,7 +366,7 @@ class atomic_shared_ptr {
       CountedDetail::release_ptr(n);
     }
     PackedPtr newptr;
-    newptr.init(newval, !newval && value ? OWNERLESS_PTR : 0, value);
+    newptr.init(newval, !newval && value ? kOwnerless : 0, value);
     return newptr;
   }
 
@@ -395,11 +395,22 @@ class atomic_shared_ptr {
   takeOwnedBase(std::memory_order order) const noexcept {
     const auto acquire = memory_order_load(update_order(order));
     PackedPtr local, newlocal;
-    local = load_ptr(acquire);
+    if constexpr (kSplitLoad) {
+      const auto* words = split_words_unsafe();
+      const auto first = words[0].load(acquire);
+      if (first == 0) {
+        return {};
+      }
+      local = load_nonempty_split_seed_unsafe(words, first);
+    } else {
+      local = load_ptr(acquire);
+    }
     while (true) {
       if (!local.get()) {
         if constexpr (kSplitLoad) {
-          if (is_ownerless(local)) {
+          // The unused PackedSyncPtr lock bit stays clear. With a null
+          // owner, the only nonzero counted word is kOwnerless.
+          if (std::bit_cast<std::uint64_t>(local.counted) != 0) {
             local = ptr_.load(acquire);
             if (local.get()) {
               continue;
@@ -438,6 +449,7 @@ class atomic_shared_ptr {
 
   FOLLY_NOINLINE void putOwnedBase(
       BasePtr* p, std::uint16_t count, std::memory_order mo) const noexcept {
+    // Only snapshots with the non-null owner p can reach the validating CAS.
     PackedPtr local = load_ptr(std::memory_order_acquire);
     while (true) {
       if (local.get() != p) {
