@@ -18,7 +18,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <optional>
 
 namespace folly {
 
@@ -55,50 +54,6 @@ bool parseHostAndPort(StringPiece s, StringPiece& host, StringPiece& port) {
   return port.empty() ||
       (port.removePrefix(':') &&
        std::all_of(port.begin(), port.end(), isDigit));
-}
-
-// The `^` and `$` anchors of the query parameter pattern also match at line
-// breaks, except between '\r' and '\n'.
-bool isLineBreak(char c) {
-  return c == '\n' || c == '\r' || c == '\f';
-}
-
-bool isCrLf(StringPiece s, size_t i) {
-  return i > 0 && i < s.size() && s[i - 1] == '\r' && s[i] == '\n';
-}
-
-bool isLineStart(StringPiece s, size_t i) {
-  return i == 0 || (isLineBreak(s[i - 1]) && !isCrLf(s, i));
-}
-
-bool isLineEnd(StringPiece s, size_t i) {
-  return i == s.size() || (isLineBreak(s[i]) && !isCrLf(s, i));
-}
-
-struct QueryParam {
-  size_t nameEnd;
-  size_t valueBegin;
-  size_t end;
-};
-
-// Matches `([^=&]*)=?([^=&]*)(?=&|$)` at `begin` with backtracking regex
-// semantics, trying the longest name and value first.
-std::optional<QueryParam> matchQueryParam(StringPiece query, size_t begin) {
-  auto findDelimiter = [&](size_t from) {
-    return std::min(query.find_first_of("=&", from), query.size());
-  };
-  size_t nameEnd = findDelimiter(begin);
-  size_t valueEnd = nameEnd < query.size() && query[nameEnd] == '='
-      ? findDelimiter(nameEnd + 1)
-      : nameEnd;
-  for (size_t end = valueEnd + 1; end-- > begin;) {
-    if (isLineEnd(query, end) || query[end] == '&') {
-      return end > nameEnd
-          ? QueryParam{nameEnd, nameEnd + 1, end}
-          : QueryParam{end, end, end};
-    }
-  }
-  return std::nullopt;
 }
 
 } // namespace
@@ -228,36 +183,14 @@ std::string Uri::hostname() const {
 
 const std::vector<std::pair<std::string, std::string>>& Uri::getQueryParams() {
   if (!query_.empty() && queryParams_.empty()) {
-    // Finds successive matches of `(^|&)([^=&]*)=?([^=&]*)(?=&|$)` and skips
-    // parameters without a name.
     StringPiece query(query_);
-    size_t start = 0;
-    while (start <= query.size()) {
-      size_t begin = start;
-      std::optional<QueryParam> param;
-      if (isLineStart(query, start)) {
-        param = matchQueryParam(query, begin);
-        if (param && param->end == start) {
-          // An empty match where the previous match ended doesn't count, so
-          // try '&'.
-          param.reset();
-        }
+    while (!query.empty()) {
+      StringPiece value = query.split_step('&');
+      StringPiece name = value.split_step('=');
+      // Skip parameters without a name or with more than one '='.
+      if (!name.empty() && value.find('=') == StringPiece::npos) {
+        queryParams_.emplace_back(name.str(), value.str());
       }
-      if (!param && start < query.size() && query[start] == '&') {
-        begin = start + 1;
-        param = matchQueryParam(query, begin);
-      }
-      if (!param) {
-        ++start;
-        continue;
-      }
-      if (param->nameEnd > begin) {
-        queryParams_.emplace_back(
-            query.subpiece(begin, param->nameEnd - begin).str(),
-            query.subpiece(param->valueBegin, param->end - param->valueBegin)
-                .str());
-      }
-      start = param->end;
     }
   }
   return queryParams_;

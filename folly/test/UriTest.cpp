@@ -711,17 +711,19 @@ TEST(Uri, QueryParams) {
       {"a==b", {}},
       {"a=b=c&d=e", {{"d", "e"}}},
       {"a%3D=b%26+c", {{"a%3D", "b%26+c"}}},
-      // A parameter can also start after and end before CR, LF or FF, but
-      // not between CR and LF, and its name and value can span them.
-      {"a=b\nc=d", {{"a", "b"}, {"c", "d"}}},
-      {"a=b\rc=d", {{"a", "b"}, {"c", "d"}}},
-      {"a=b\fc=d", {{"a", "b"}, {"c", "d"}}},
-      {"a=b\r\nc=d", {{"a", "b"}, {"c", "d"}}},
-      {"a=b=c\nd=e", {{"d", "e"}}},
-      {"a=b\r\nc=d=e", {{"a", "b"}}},
+      // CR, LF and FF are ordinary characters.
+      {"a=b\nc=d", {}},
+      {"a=b\rc=d", {}},
+      {"a=b\fc=d", {}},
+      {"a=b\r\nc=d", {}},
+      {"a=b=c\nd=e", {}},
+      {"a=b\r\nc=d=e", {}},
       {"a\nb=c", {{"a\nb", "c"}}},
       {"a=b\nc", {{"a", "b\nc"}}},
-      {"ab\ncd=e=f", {{"ab", ""}}},
+      {"a=b\rc", {{"a", "b\rc"}}},
+      {"a=b\fc", {{"a", "b\fc"}}},
+      {"a=b\n&c=d", {{"a", "b\n"}, {"c", "d"}}},
+      {"ab\ncd=e=f", {}},
       {"\na=b=c", {}},
   };
   for (const auto& [query, params] : cases) {
