@@ -281,6 +281,12 @@ struct IoUringOptions {
     return *this;
   }
 
+  IoUringOptions& setZeroCopyRxReturnBatchSize(uint32_t v) {
+    zcRxReturnBatchSize = v;
+
+    return *this;
+  }
+
   IoUringOptions& setEnableIncrementalBuffers(bool v) {
     enableIncrementalBuffers = v;
 
@@ -357,6 +363,9 @@ struct IoUringOptions {
   int zcRxNumBuffers{-1};
   int zcRxRefillEntries{-1};
   uint32_t zcRxBufferSizeHint{0};
+  // Freed zcrx buffers each thread holds per pool before returning them in
+  // one batch. 1 returns every buffer when it is freed. At most 64.
+  uint32_t zcRxReturnBatchSize{1};
 
   // Incremental Buffers
   bool enableIncrementalBuffers{false};

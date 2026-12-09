@@ -1076,6 +1076,7 @@ bool IoUringBackend::createZcBufferPool() {
       .ifindex = static_cast<uint32_t>(options_.zcRxIfindex),
       .queueId = static_cast<uint16_t>(options_.zcRxQueueId),
       .noDev = options_.zcRxNoDev,
+      .returnBatchSize = options_.zcRxReturnBatchSize,
   };
   zcBufferPool_ = IoUringZeroCopyBufferPool::create(params);
   return zcBufferPool_ != nullptr;
