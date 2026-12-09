@@ -122,6 +122,7 @@ fb_dirsync_cpp_benchmark(
         "//folly:benchmark",
         "//folly/concurrency:atomic_shared_ptr",
         "//folly/init:init",
+        "//folly/lang:keep",
         "//folly/synchronization/test:barrier",
     ],
 )

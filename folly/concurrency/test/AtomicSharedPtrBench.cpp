@@ -17,14 +17,117 @@
 #include <folly/concurrency/AtomicSharedPtr.h>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
+#include <new>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <folly/Benchmark.h>
 #include <folly/init/Init.h>
+#include <folly/lang/Keep.h>
 #include <folly/synchronization/test/Barrier.h>
+
+namespace folly::test::atomic_shared_ptr_codegen {
+
+using AtomicPtr = atomic_shared_ptr<int>;
+using Ptr = std::shared_ptr<int>;
+
+// Keep one named caller per valid public order combination, even when multiple
+// combinations currently emit identical code.
+// Load and exchange probes construct the result in uninitialized storage
+// supplied by the caller, so their C-linkage functions can return void.
+#define FOLLY_ATOMIC_SHARED_PTR_PROBE_LOAD(order)                        \
+  extern "C" FOLLY_KEEP void probe_folly_atomic_shared_ptr_load_##order( \
+      Ptr* out, const AtomicPtr& ptr) {                                  \
+    ::new (out) Ptr(ptr.load(std::memory_order_##order));                \
+  }
+
+FOLLY_ATOMIC_SHARED_PTR_PROBE_LOAD(relaxed)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_LOAD(consume)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_LOAD(acquire)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_LOAD(seq_cst)
+
+#undef FOLLY_ATOMIC_SHARED_PTR_PROBE_LOAD
+
+#define FOLLY_ATOMIC_SHARED_PTR_PROBE_STORE(order)                        \
+  extern "C" FOLLY_KEEP void probe_folly_atomic_shared_ptr_store_##order( \
+      AtomicPtr& ptr, Ptr&& desired) {                                    \
+    ptr.store(std::move(desired), std::memory_order_##order);             \
+  }                                                                       \
+  extern "C" FOLLY_KEEP void                                              \
+  probe_folly_atomic_shared_ptr_store_##order##_empty(AtomicPtr& ptr) {   \
+    ptr.store({}, std::memory_order_##order);                             \
+  }
+
+FOLLY_ATOMIC_SHARED_PTR_PROBE_STORE(relaxed)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_STORE(release)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_STORE(seq_cst)
+
+#undef FOLLY_ATOMIC_SHARED_PTR_PROBE_STORE
+
+#define FOLLY_ATOMIC_SHARED_PTR_PROBE_EXCHANGE(order)                        \
+  extern "C" FOLLY_KEEP void probe_folly_atomic_shared_ptr_exchange_##order( \
+      Ptr* out, AtomicPtr& ptr, Ptr&& desired) {                             \
+    ::new (out)                                                              \
+        Ptr(ptr.exchange(std::move(desired), std::memory_order_##order));    \
+  }
+
+FOLLY_ATOMIC_SHARED_PTR_PROBE_EXCHANGE(relaxed)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_EXCHANGE(consume)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_EXCHANGE(acquire)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_EXCHANGE(release)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_EXCHANGE(acq_rel)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_EXCHANGE(seq_cst)
+
+#undef FOLLY_ATOMIC_SHARED_PTR_PROBE_EXCHANGE
+
+#define FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS(op, order)                       \
+  extern "C" FOLLY_KEEP bool probe_folly_atomic_shared_ptr_##op##_##order( \
+      AtomicPtr& ptr, Ptr& expected, const Ptr& desired) {                 \
+    return ptr.op(expected, desired, std::memory_order_##order);           \
+  }
+
+#define FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_PAIR(op, success, failure) \
+  extern "C" FOLLY_KEEP bool                                         \
+  probe_folly_atomic_shared_ptr_##op##_##success##_##failure(        \
+      AtomicPtr& ptr, Ptr& expected, const Ptr& desired) {           \
+    return ptr.op(                                                   \
+        expected,                                                    \
+        desired,                                                     \
+        std::memory_order_##success,                                 \
+        std::memory_order_##failure);                                \
+  }
+
+// Failure is a load, so it cannot use release or acq_rel.
+#define FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_ORDERS(op, order)  \
+  FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS(op, order)               \
+  FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_PAIR(op, order, relaxed) \
+  FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_PAIR(op, order, consume) \
+  FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_PAIR(op, order, acquire) \
+  FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_PAIR(op, order, seq_cst)
+
+FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_ORDERS(compare_exchange_weak, relaxed)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_ORDERS(compare_exchange_weak, consume)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_ORDERS(compare_exchange_weak, acquire)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_ORDERS(compare_exchange_weak, release)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_ORDERS(compare_exchange_weak, acq_rel)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_ORDERS(compare_exchange_weak, seq_cst)
+
+FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_ORDERS(compare_exchange_strong, relaxed)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_ORDERS(compare_exchange_strong, consume)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_ORDERS(compare_exchange_strong, acquire)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_ORDERS(compare_exchange_strong, release)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_ORDERS(compare_exchange_strong, acq_rel)
+FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_ORDERS(compare_exchange_strong, seq_cst)
+
+#undef FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_ORDERS
+#undef FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS_PAIR
+#undef FOLLY_ATOMIC_SHARED_PTR_PROBE_CAS
+
+} // namespace folly::test::atomic_shared_ptr_codegen
 
 namespace {
 
