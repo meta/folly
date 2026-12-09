@@ -401,6 +401,32 @@ fb_dirsync_cpp_unittest(
 )
 
 fb_dirsync_cpp_benchmark(
+    name = "seq_bench",
+    srcs = ["SeqBench.cpp"],
+    deps = [
+        "//folly:benchmark",
+        "//folly:c_portability",
+        "//folly/init:init",
+        "//folly/lang:keep",
+        "//folly/portability:asm",
+        "//folly/synchronization:seq",
+    ],
+)
+
+fb_dirsync_cpp_unittest(
+    name = "seq_test",
+    srcs = ["SeqTest.cpp"],
+    deps = [
+        "//folly:portability",
+        "//folly/portability:gtest",
+        "//folly/portability:pthread",
+        "//folly/synchronization:seq",
+        "//folly/synchronization:wait_options",
+        "//folly/test:deterministic_schedule",
+    ],
+)
+
+fb_dirsync_cpp_benchmark(
     name = "small_locks_benchmark",
     srcs = ["SmallLocksBenchmark.cpp"],
     deps = [

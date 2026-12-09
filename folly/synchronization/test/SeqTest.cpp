@@ -1,0 +1,1062 @@
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include <folly/synchronization/Seq.h>
+
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <cstdint>
+#include <cstdlib>
+#include <functional>
+#include <limits>
+#include <thread>
+#include <type_traits>
+
+#if !defined(_WIN32)
+#include <signal.h>
+#endif
+
+#include <folly/Portability.h>
+#include <folly/portability/GTest.h>
+#include <folly/portability/PThread.h>
+#include <folly/synchronization/WaitOptions.h>
+#include <folly/test/DeterministicSchedule.h>
+
+using folly::seq_count;
+using folly::seq_count_stamp;
+using deterministic_schedule = folly::test::DeterministicSchedule;
+
+static_assert(
+    sizeof(seq_count<std::uint64_t>) == sizeof(std::atomic<std::uint64_t>));
+static_assert(
+    alignof(seq_count<std::uint64_t>) == alignof(std::atomic<std::uint64_t>));
+static_assert(std::is_standard_layout_v<seq_count<std::uint64_t>>);
+static_assert(
+    seq_count<std::uint64_t>::policy.step == folly::seq_count_step::unit);
+static_assert(!std::is_copy_constructible_v<seq_count<std::uint64_t>>);
+static_assert(!std::is_copy_assignable_v<seq_count<std::uint64_t>>);
+
+static_assert(sizeof(seq_count_stamp<std::uint64_t>) == sizeof(std::uint64_t));
+static_assert(std::is_trivially_copyable_v<seq_count_stamp<std::uint64_t>>);
+
+namespace {
+
+template <typename Seq>
+void complete_write(Seq& seq) {
+  seq.write_end(seq.write_begin());
+}
+
+} // namespace
+
+template <typename T>
+class AtomicSeqCountTest : public testing::Test {};
+
+using seq_count_value_types =
+    testing::Types<std::uint8_t, std::uint16_t, std::uint32_t, std::uint64_t>;
+TYPED_TEST_SUITE(AtomicSeqCountTest, seq_count_value_types);
+
+TYPED_TEST(AtomicSeqCountTest, StampBusyAndCount) {
+  using stamp = seq_count_stamp<TypeParam>;
+  EXPECT_FALSE(stamp{}.busy());
+  EXPECT_EQ(0, stamp{}.count());
+  EXPECT_EQ(stamp{}, stamp::from_raw(0));
+  EXPECT_NE(stamp::from_raw(2), stamp::from_raw(4));
+
+  EXPECT_FALSE(stamp::from_raw(6).busy());
+  EXPECT_EQ(3, stamp::from_raw(6).count());
+  EXPECT_TRUE(stamp::from_raw(7).busy());
+  EXPECT_EQ(3, stamp::from_raw(7).count());
+  EXPECT_EQ(7, stamp::from_raw(7).to_raw());
+}
+
+TYPED_TEST(AtomicSeqCountTest, StampCountSince) {
+  using stamp = seq_count_stamp<TypeParam>;
+  constexpr auto max_raw_stamp = std::numeric_limits<TypeParam>::max();
+  EXPECT_EQ(0, stamp::from_raw(0).count_since(stamp::from_raw(0)));
+  EXPECT_EQ(0, stamp::from_raw(1).count_since(stamp::from_raw(0)));
+  EXPECT_EQ(1, stamp::from_raw(2).count_since(stamp::from_raw(0)));
+  EXPECT_EQ(1, stamp::from_raw(7).count_since(stamp::from_raw(4)));
+  EXPECT_EQ(2, stamp::from_raw(4).count_since(stamp::from_raw(1)));
+  EXPECT_EQ(
+      1, stamp::from_raw(0).count_since(stamp::from_raw(max_raw_stamp - 1)));
+  EXPECT_EQ(
+      2, stamp::from_raw(2).count_since(stamp::from_raw(max_raw_stamp - 1)));
+}
+
+TYPED_TEST(AtomicSeqCountTest, WriteMarksAStampBusy) {
+  seq_count<TypeParam> seq;
+  EXPECT_EQ(seq_count_stamp<TypeParam>{}, seq.load());
+
+  auto const begin = seq.write_begin();
+  EXPECT_FALSE(begin.busy());
+  EXPECT_EQ(0, begin.count());
+  EXPECT_TRUE(seq.load().busy());
+  EXPECT_EQ(0, seq.load().count());
+
+  seq.write_end(begin);
+  EXPECT_FALSE(seq.load().busy());
+  EXPECT_EQ(1, seq.load().count());
+}
+
+TYPED_TEST(AtomicSeqCountTest, ReadRetriesAcrossAWrite) {
+  seq_count<TypeParam> seq;
+  auto const before = seq.read_begin();
+  EXPECT_FALSE(seq.read_retry(before));
+
+  auto const begin = seq.write_begin();
+  auto const during = seq.read_begin();
+  EXPECT_TRUE(seq.read_retry(before));
+  EXPECT_TRUE(seq.read_retry(during)); // busy, though unchanged
+
+  seq.write_end(begin);
+  EXPECT_TRUE(seq.read_retry(before));
+  EXPECT_TRUE(seq.read_retry(during));
+
+  auto const after = seq.read_begin();
+  EXPECT_FALSE(seq.read_retry(after));
+}
+
+TYPED_TEST(AtomicSeqCountTest, CountSinceAcrossWraparound) {
+  constexpr int writes = 100;
+  seq_count<TypeParam> seq;
+  for (int i = 0; i < writes; ++i) {
+    complete_write(seq);
+  }
+  auto const older = seq.load();
+  for (int i = 0; i < writes; ++i) {
+    complete_write(seq);
+  }
+  EXPECT_TRUE(seq.read_retry(older));
+  EXPECT_EQ(writes, seq.load().count_since(older));
+}
+
+TYPED_TEST(AtomicSeqCountTest, WriteEndAddsIncrement) {
+  constexpr folly::seq_count_policy Policy{
+      .step = folly::seq_count_step::arbitrary,
+  };
+  seq_count<TypeParam, Policy> seq;
+  auto const older = seq.load();
+
+  auto const begin = seq.write_begin();
+  EXPECT_TRUE(seq.read_retry(older));
+  seq.write_end(begin, 3);
+  EXPECT_FALSE(seq.load().busy());
+  EXPECT_EQ(3, seq.load().count());
+
+  complete_write(seq);
+  EXPECT_EQ(4, seq.load().count());
+  EXPECT_EQ(4, seq.load().count_since(older));
+  EXPECT_EQ(4, seq.load().count_since(begin));
+}
+
+TYPED_TEST(AtomicSeqCountTest, IncrementsAcrossWraparound) {
+  constexpr int writes = 100;
+  constexpr int increment = 3;
+  constexpr int batches = 30;
+  constexpr folly::seq_count_policy Policy{
+      .step = folly::seq_count_step::arbitrary,
+  };
+  seq_count<TypeParam, Policy> seq;
+  for (int i = 0; i < writes; ++i) {
+    complete_write(seq);
+  }
+  auto const older = seq.load();
+  for (int i = 0; i < batches; ++i) {
+    seq.write_end(seq.write_begin(), increment);
+  }
+  EXPECT_TRUE(seq.read_retry(older));
+  EXPECT_EQ(batches * increment, seq.load().count_since(older));
+}
+
+namespace {
+
+/// Writes a pair of equal values and checks that every snapshot holds an
+/// equal pair, whose value is the count of its stamp.
+template <template <typename> class Atom, bool Fences>
+void run_snapshot_test(std::uint64_t writes) {
+  constexpr auto store_order =
+      Fences ? std::memory_order_relaxed : std::memory_order_release;
+  constexpr auto load_order =
+      Fences ? std::memory_order_relaxed : std::memory_order_acquire;
+
+  seq_count<std::uint64_t, {}, Atom> seq;
+  Atom<std::uint64_t> first{0};
+  Atom<std::uint64_t> second{0};
+
+  auto writer = deterministic_schedule::thread([&] {
+    for (std::uint64_t i = 1; i <= writes; ++i) {
+      auto const begin = seq.write_begin();
+      if constexpr (Fences) {
+        std::atomic_thread_fence(std::memory_order_release);
+      }
+      first.store(i, store_order);
+      second.store(i, store_order);
+      seq.write_end(begin);
+    }
+  });
+
+  std::uint64_t mismatches = 0;
+  for (std::uint64_t value = 0; value != writes;) {
+    auto const begin = seq.read_begin();
+    value = first.load(load_order);
+    auto const other = second.load(load_order);
+    if constexpr (Fences) {
+      std::atomic_thread_fence(std::memory_order_acquire);
+    }
+    if (seq.read_retry(begin)) {
+      value = 0;
+      continue;
+    }
+    mismatches += value != other;
+    mismatches += value != begin.count();
+  }
+
+  deterministic_schedule::join(writer);
+  EXPECT_EQ(0, mismatches);
+}
+
+/// Writer critical section i stores first = i unless 3 divides i, and stores
+/// second = i only if 2 divides i, so sections that are odd multiples of 3
+/// store nothing. Each successful reader critical section must see, for its
+/// count k, the last i <= k that stored each value, or else 0.
+template <template <typename> class Atom>
+void run_partial_write_test(std::uint64_t writes) {
+  seq_count<std::uint64_t, {}, Atom> seq;
+  Atom<std::uint64_t> first{0};
+  Atom<std::uint64_t> second{0};
+
+  auto writer = deterministic_schedule::thread([&] {
+    for (std::uint64_t i = 1; i <= writes; ++i) {
+      auto const begin = seq.write_begin();
+      if (i % 3 != 0) {
+        first.store(i, std::memory_order_release);
+      }
+      if (i % 2 == 0) {
+        second.store(i, std::memory_order_release);
+      }
+      seq.write_end(begin);
+    }
+  });
+
+  auto const last_first = [](std::uint64_t k) {
+    return k == 0 || k % 3 != 0 ? k : k - 1;
+  };
+  auto const last_second = [](std::uint64_t k) { return k - k % 2; };
+
+  std::uint64_t mismatches = 0;
+  for (std::uint64_t count = 0; count != writes;) {
+    auto const begin = seq.read_begin();
+    auto const a = first.load(std::memory_order_acquire);
+    auto const b = second.load(std::memory_order_acquire);
+    if (seq.read_retry(begin)) {
+      continue;
+    }
+    count = begin.count();
+    mismatches += a != last_first(count);
+    mismatches += b != last_second(count);
+  }
+
+  deterministic_schedule::join(writer);
+  EXPECT_EQ(0, mismatches);
+}
+
+/// Adds batches of 1 to 4 values to a running count, using each batch's size
+/// as its writer critical section's increment, and checks that each
+/// successful reader critical section sees the running count of its stamp.
+template <template <typename> class Atom>
+void run_increment_test(std::uint64_t writes) {
+  auto const batch = [](std::uint64_t i) { return i % 4 + 1; };
+  std::uint64_t expected = 0;
+  for (std::uint64_t i = 1; i <= writes; ++i) {
+    expected += batch(i);
+  }
+
+  constexpr folly::seq_count_policy Policy{
+      .step = folly::seq_count_step::arbitrary,
+  };
+  seq_count<std::uint64_t, Policy, Atom> seq;
+  Atom<std::uint64_t> total{0};
+
+  auto writer = deterministic_schedule::thread([&] {
+    std::uint64_t sum = 0;
+    for (std::uint64_t i = 1; i <= writes; ++i) {
+      auto const begin = seq.write_begin();
+      sum += batch(i);
+      total.store(sum, std::memory_order_release);
+      seq.write_end(begin, batch(i));
+    }
+  });
+
+  std::uint64_t mismatches = 0;
+  for (std::uint64_t value = 0; value != expected;) {
+    auto const begin = seq.read_begin();
+    value = total.load(std::memory_order_acquire);
+    if (seq.read_retry(begin)) {
+      value = 0;
+      continue;
+    }
+    mismatches += value != begin.count();
+  }
+
+  deterministic_schedule::join(writer);
+  EXPECT_EQ(0, mismatches);
+}
+
+constexpr std::uint64_t snapshot_writes =
+    folly::kIsSanitizeThread ? 10'000 : 1'000'000;
+
+} // namespace
+
+TEST(AtomicSeqCountTest, SnapshotsWithReleaseAcquireData) {
+  run_snapshot_test<std::atomic, false>(snapshot_writes);
+}
+
+TEST(AtomicSeqCountTest, SnapshotsWithFences) {
+  run_snapshot_test<std::atomic, true>(snapshot_writes);
+}
+
+TEST(AtomicSeqCountTest, DeterministicSnapshots) {
+  for (unsigned seed = 0; seed < 8; ++seed) {
+    deterministic_schedule sched(deterministic_schedule::uniform(seed));
+    run_snapshot_test<folly::test::DeterministicAtomic, false>(100);
+  }
+}
+
+TEST(AtomicSeqCountTest, SnapshotsWithIncrements) {
+  run_increment_test<std::atomic>(snapshot_writes);
+}
+
+TEST(AtomicSeqCountTest, DeterministicSnapshotsWithIncrements) {
+  for (unsigned seed = 0; seed < 8; ++seed) {
+    deterministic_schedule sched(deterministic_schedule::uniform(seed));
+    run_increment_test<folly::test::DeterministicAtomic>(100);
+  }
+}
+
+namespace {
+
+template <folly::seq_count_step Step>
+constexpr folly::seq_count_policy twin_policy{
+    .storage = folly::seq_value_storage::twin, .step = Step};
+
+template <folly::seq_sync_writers Writers>
+void check_waiting_policy() {
+  using namespace std::chrono_literals;
+  constexpr folly::seq_count_policy Policy{.writers = Writers};
+  seq_count<std::uint32_t, Policy> seq;
+  auto const options = folly::WaitOptions{}.spin_max(0ns);
+  auto const first = seq.write_begin(options);
+  std::atomic<bool> timed_out{false};
+  std::uint32_t acquired{};
+  std::thread waiter([&] {
+    EXPECT_FALSE(seq.try_write_begin());
+    EXPECT_FALSE(seq.try_write_begin_for(1ms, options));
+    EXPECT_FALSE(seq.try_read_begin_for(1ms, options));
+    timed_out.store(true, std::memory_order_release);
+    auto const second = seq.write_begin(options);
+    acquired = second.count();
+    seq.write_end(second);
+  });
+  while (!timed_out.load(std::memory_order_acquire)) {
+    std::this_thread::yield();
+  }
+  EXPECT_EQ(seq.load().to_raw(), first.to_raw() | 1u);
+  seq.write_end(first);
+  waiter.join();
+  EXPECT_EQ(1u, acquired);
+  EXPECT_EQ(2u, seq.read_begin_wait(options).count());
+  auto const far = std::chrono::steady_clock::duration::max();
+  auto const third = seq.try_write_begin_for(far, options);
+  ASSERT_TRUE(third);
+  EXPECT_EQ(2u, third->count());
+  seq.write_end(*third);
+}
+
+struct wait_clock {
+  using duration = std::chrono::nanoseconds;
+  using rep = duration::rep;
+  using period = duration::period;
+  using time_point = std::chrono::time_point<wait_clock>;
+  [[maybe_unused]] static constexpr bool is_steady = true;
+  static inline unsigned samples = 0;
+  static inline std::function<time_point()> sample;
+
+  static time_point now() noexcept {
+    ++samples;
+    return sample ? sample() : time_point{duration{1}};
+  }
+};
+
+template <folly::seq_sync_mm Mm, template <typename> class Atom>
+void check_asymmetric_publication(std::uint64_t writes) {
+  constexpr folly::seq_count_policy Policy{.mm = Mm};
+  using count = seq_count<std::uint64_t, Policy, Atom>;
+  static_assert(count::data_store_order == std::memory_order_relaxed);
+  static_assert(count::data_load_order == std::memory_order_relaxed);
+  count seq;
+  Atom<std::uint64_t> data{0};
+  auto writer = deterministic_schedule::thread([&] {
+    for (std::uint64_t i = 1; i <= writes; ++i) {
+      auto const begin = seq.write_begin();
+      data.store(i, count::data_store_order);
+      seq.write_end(begin);
+    }
+  });
+  std::uint64_t observed = 0;
+  do {
+    auto const begin = seq.read_begin();
+    if (begin.busy()) {
+      continue;
+    }
+    auto const value = data.load(count::data_load_order);
+    if (!seq.read_retry(begin)) {
+      EXPECT_EQ(begin.count(), value);
+      observed = value;
+    }
+  } while (observed != writes);
+  deterministic_schedule::join(writer);
+}
+
+} // namespace
+
+using word = std::uintptr_t;
+
+constexpr folly::seq_count_policy signal_solo_policy{
+    .mm = folly::seq_sync_mm::signal};
+using solo_seq_count = seq_count<word, signal_solo_policy>;
+
+static_assert(sizeof(solo_seq_count) == sizeof(std::atomic<word>));
+static_assert(alignof(solo_seq_count) == alignof(std::atomic<word>));
+static_assert(std::is_standard_layout_v<solo_seq_count>);
+static_assert(!std::is_copy_constructible_v<solo_seq_count>);
+static_assert(!std::is_move_constructible_v<solo_seq_count>);
+static_assert(!std::is_copy_assignable_v<solo_seq_count>);
+constinit solo_seq_count signal_seq_constant_initialized;
+
+namespace {
+
+template <typename T>
+struct observed_atomic {
+  static constexpr bool is_always_lock_free =
+      std::atomic<T>::is_always_lock_free;
+  static inline unsigned reads = 0;
+  static inline unsigned writes = 0;
+
+  explicit observed_atomic(T value) noexcept : value_{value} {}
+
+  T load(std::memory_order order) const noexcept {
+    EXPECT_EQ(std::memory_order_relaxed, order);
+    ++reads;
+    return value_.load(order);
+  }
+
+  void store(T value, std::memory_order order) noexcept {
+    EXPECT_EQ(std::memory_order_relaxed, order);
+    ++writes;
+    value_.store(value, order);
+  }
+
+ private:
+  std::atomic<T> value_;
+};
+
+struct signal_state {
+  solo_seq_count seq;
+  std::atomic<word> first{0};
+  std::atomic<word> second{0};
+  std::atomic<word> observed_first{0};
+  std::atomic<word> observed_second{0};
+  std::atomic<word> observed_stamp{0};
+  std::atomic<bool> failed{false};
+  std::atomic<bool> done{false};
+};
+
+constinit signal_state solo_state;
+static_assert(std::atomic<word>::is_always_lock_free);
+static_assert(std::atomic<bool>::is_always_lock_free);
+
+extern "C" void inspect_signal_state(int) {
+  auto& state = solo_state;
+  auto const begin = state.seq.read_begin();
+  if (begin.busy()) {
+    state.failed.store(true, std::memory_order_relaxed);
+  } else {
+    auto const first = state.first.load(std::memory_order_relaxed);
+    auto const second = state.second.load(std::memory_order_relaxed);
+    bool const failed = state.seq.read_retry(begin);
+    state.failed.store(failed, std::memory_order_relaxed);
+    if (!failed) {
+      state.observed_first.store(first, std::memory_order_relaxed);
+      state.observed_second.store(second, std::memory_order_relaxed);
+      state.observed_stamp.store(begin.to_raw(), std::memory_order_relaxed);
+    }
+  }
+  std::atomic_signal_fence(std::memory_order_release);
+  state.done.store(true, std::memory_order_relaxed);
+}
+
+// The tests own SIGTERM during registration and send it only to this thread.
+class signal_registration {
+ public:
+  using handler = decltype(inspect_signal_state);
+  enum class result { error, blocked, installed };
+
+  explicit signal_registration(handler* fn) noexcept {
+#if defined(_WIN32)
+    winHandler_ = fn;
+    winPrevious_ = std::signal(SIGTERM, fn);
+    if (winPrevious_ != SIG_ERR) {
+      result_ = result::installed;
+    }
+#else
+    sigset_t mask;
+    if (pthread_sigmask(SIG_SETMASK, nullptr, &mask) != 0) {
+      return;
+    }
+    auto const blocked = sigismember(&mask, SIGTERM);
+    if (blocked != 0) {
+      result_ = blocked == 1 ? result::blocked : result::error;
+      return;
+    }
+    struct sigaction action{};
+    action.sa_handler = fn;
+    action.sa_flags = SA_RESTART;
+    if (sigemptyset(&action.sa_mask) == 0 &&
+        sigaction(SIGTERM, &action, &previous_) == 0) {
+      result_ = result::installed;
+    }
+#endif
+  }
+
+  signal_registration(signal_registration const&) = delete;
+  signal_registration(signal_registration&&) = delete;
+  signal_registration& operator=(signal_registration const&) = delete;
+  signal_registration& operator=(signal_registration&&) = delete;
+
+  ~signal_registration() {
+    if (result_ != result::installed) {
+      return;
+    }
+#if defined(_WIN32)
+    if (std::signal(SIGTERM, winPrevious_) == SIG_ERR) {
+      std::abort();
+    }
+#else
+    if (sigaction(SIGTERM, &previous_, nullptr) != 0) {
+      std::abort();
+    }
+#endif
+  }
+
+  result status() const noexcept { return result_; }
+
+  [[nodiscard]] int raise() const noexcept {
+#if defined(_WIN32)
+    // The Windows CRT can reset the handler on delivery.
+    if (std::signal(SIGTERM, winHandler_) == SIG_ERR) {
+      return -1;
+    }
+#endif
+    return std::raise(SIGTERM);
+  }
+
+ private:
+  result result_ = result::error;
+
+#if defined(_WIN32)
+  handler* winHandler_ = nullptr;
+  handler* winPrevious_ = SIG_ERR;
+#else
+  struct sigaction previous_{};
+#endif
+};
+
+void check_signal_snapshot(
+    signal_registration const& registration,
+    solo_seq_count::stamp_type base,
+    bool failed,
+    word first = 0,
+    word second = 0,
+    word count = 0) {
+  auto& state = solo_state;
+  state.done.store(false, std::memory_order_relaxed);
+  ASSERT_EQ(0, registration.raise());
+  // A successful send must be handled before restoring the old disposition.
+  if (!state.done.load(std::memory_order_relaxed)) {
+    std::abort();
+  }
+  std::atomic_signal_fence(std::memory_order_acquire);
+  EXPECT_EQ(failed, state.failed.load(std::memory_order_relaxed));
+  if (!failed) {
+    EXPECT_EQ(first, state.observed_first.load(std::memory_order_relaxed));
+    EXPECT_EQ(second, state.observed_second.load(std::memory_order_relaxed));
+    auto const observed = solo_seq_count::stamp_type::from_raw(
+        state.observed_stamp.load(std::memory_order_relaxed));
+    EXPECT_EQ(count, observed.count_since(base));
+  }
+}
+
+} // namespace
+
+TEST(AtomicSignalSeqCountTest, OnlyRelaxedAccessesAndNoReaderPolling) {
+  using atomic_type = observed_atomic<word>;
+  seq_count<word, signal_solo_policy, observed_atomic> seq;
+  seq.write_end(seq.write_begin());
+  atomic_type::reads = 0;
+  atomic_type::writes = 0;
+  auto const begin = seq.read_begin();
+  EXPECT_EQ(1, atomic_type::reads);
+  EXPECT_FALSE(seq.read_retry(begin));
+  EXPECT_EQ(2, atomic_type::reads);
+  EXPECT_EQ(0, atomic_type::writes);
+
+  auto const write = seq.write_begin();
+  auto const busy = seq.read_begin();
+  atomic_type::reads = 0;
+  atomic_type::writes = 0;
+  EXPECT_TRUE(seq.read_retry(busy));
+  EXPECT_EQ(0, atomic_type::reads);
+  EXPECT_EQ(0, atomic_type::writes);
+  seq.write_end(write);
+}
+
+TEST(AtomicSignalSeqCountTest, SignalReadsCommittedPartialAndEmptyWrites) {
+  signal_registration registration(inspect_signal_state);
+  if (registration.status() == signal_registration::result::blocked) {
+    GTEST_SKIP() << "SIGTERM is blocked on the test thread";
+  }
+  ASSERT_EQ(signal_registration::result::installed, registration.status());
+  auto& state = solo_state;
+  auto const base = state.seq.load();
+  state.first.store(0, std::memory_order_relaxed);
+  state.second.store(0, std::memory_order_relaxed);
+  check_signal_snapshot(registration, base, false);
+
+  auto const first = state.seq.write_begin();
+  check_signal_snapshot(registration, base, true);
+  state.first.store(1, std::memory_order_relaxed);
+  check_signal_snapshot(registration, base, true);
+  state.second.store(1, std::memory_order_relaxed);
+  check_signal_snapshot(registration, base, true);
+  state.seq.write_end(first);
+  check_signal_snapshot(registration, base, false, 1, 1, 1);
+
+  auto const partial = state.seq.write_begin();
+  state.first.store(2, std::memory_order_relaxed);
+  state.seq.write_end(partial);
+  check_signal_snapshot(registration, base, false, 2, 1, 2);
+  state.seq.write_end(state.seq.write_begin());
+  check_signal_snapshot(registration, base, false, 2, 1, 3);
+}
+
+#if !defined(_WIN32)
+
+TEST(AtomicSignalSeqCountTest, AsynchronousSignalOnTheWriterThread) {
+  signal_registration registration(inspect_signal_state);
+  if (registration.status() == signal_registration::result::blocked) {
+    GTEST_SKIP() << "SIGTERM is blocked on the test thread";
+  }
+  ASSERT_EQ(signal_registration::result::installed, registration.status());
+  auto& state = solo_state;
+  state.second.store(0, std::memory_order_relaxed);
+  auto const target = pthread_self();
+  auto const deliver = [&] {
+    state.done.store(false, std::memory_order_relaxed);
+    int error = 0;
+    std::thread sender([&] { error = pthread_kill(target, SIGTERM); });
+    sender.join();
+    ASSERT_EQ(0, error);
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds{10};
+    while (!state.done.load(std::memory_order_relaxed) &&
+           std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::yield();
+    }
+    // The send succeeded. Do not restore the old disposition on timeout.
+    if (!state.done.load(std::memory_order_relaxed)) {
+      std::abort();
+    }
+    std::atomic_signal_fence(std::memory_order_acquire);
+  };
+
+  auto const begin = state.seq.write_begin();
+  state.first.store(1, std::memory_order_relaxed);
+  deliver();
+  state.second.store(1, std::memory_order_relaxed);
+  state.seq.write_end(begin);
+  if (HasFatalFailure()) {
+    return;
+  }
+  EXPECT_TRUE(state.failed.load(std::memory_order_relaxed));
+  ASSERT_NO_FATAL_FAILURE(deliver());
+  EXPECT_FALSE(state.failed.load(std::memory_order_relaxed));
+  EXPECT_EQ(1, state.observed_first.load(std::memory_order_relaxed));
+  EXPECT_EQ(1, state.observed_second.load(std::memory_order_relaxed));
+  auto const observed = solo_seq_count::stamp_type::from_raw(
+      state.observed_stamp.load(std::memory_order_relaxed));
+  EXPECT_EQ(1, observed.count_since(begin));
+}
+
+extern "C" void inspect_prior_signal(int, siginfo_t*, void*) {}
+
+TEST(AtomicSignalSeqCountTest, PosixSignalRegistrationRestoresAction) {
+  sigset_t signal;
+  ASSERT_EQ(0, sigemptyset(&signal));
+  ASSERT_EQ(0, sigaddset(&signal, SIGTERM));
+  sigset_t original_mask;
+  ASSERT_EQ(0, pthread_sigmask(SIG_SETMASK, nullptr, &original_mask));
+  if (sigismember(&original_mask, SIGTERM) == 1) {
+    GTEST_SKIP() << "SIGTERM is blocked on the test thread";
+  }
+
+  ASSERT_EQ(0, pthread_sigmask(SIG_BLOCK, &signal, nullptr));
+  {
+    signal_registration blocked(inspect_signal_state);
+    EXPECT_EQ(signal_registration::result::blocked, blocked.status());
+  }
+  ASSERT_EQ(0, pthread_sigmask(SIG_SETMASK, &original_mask, nullptr));
+
+  struct sigaction action{};
+  action.sa_sigaction = inspect_prior_signal;
+  action.sa_flags = SA_SIGINFO | SA_RESTART;
+  ASSERT_EQ(0, sigemptyset(&action.sa_mask));
+  ASSERT_EQ(0, sigaddset(&action.sa_mask, SIGINT));
+  struct sigaction original_action{};
+  ASSERT_EQ(0, sigaction(SIGTERM, &action, &original_action));
+
+  // Scope fatal assertions so the signal action and mask are always restored.
+  [&] {
+    struct sigaction expected{};
+    ASSERT_EQ(0, sigaction(SIGTERM, nullptr, &expected));
+    {
+      signal_registration registration(inspect_signal_state);
+      ASSERT_EQ(signal_registration::result::installed, registration.status());
+    }
+    struct sigaction restored{};
+    ASSERT_EQ(0, sigaction(SIGTERM, nullptr, &restored));
+    ASSERT_EQ(expected.sa_flags, restored.sa_flags);
+    EXPECT_EQ(expected.sa_sigaction, restored.sa_sigaction);
+    EXPECT_EQ(1, sigismember(&restored.sa_mask, SIGINT));
+  }();
+
+  if (sigaction(SIGTERM, &original_action, nullptr) != 0) {
+    std::abort();
+  }
+}
+
+#endif
+
+namespace {
+
+constexpr folly::seq_count_policy signal_twin_policy{
+    .mm = folly::seq_sync_mm::signal,
+    .storage = folly::seq_value_storage::twin,
+    .step = folly::seq_count_step::unit};
+
+struct twin_signal_state {
+  folly::seq_count<word, signal_twin_policy> seq;
+  std::atomic<word> slots[2][2]{};
+  std::atomic<word> first{0};
+  std::atomic<word> second{0};
+  std::atomic<word> count{0};
+  std::atomic<bool> accepted{false};
+};
+
+constinit twin_signal_state twin_state;
+
+extern "C" void inspect_signal_twin(int) {
+  auto& state = twin_state;
+  auto const begin = state.seq.read_begin();
+  auto const first =
+      state.slots[begin.slot()][0].load(std::memory_order_relaxed);
+  auto const second =
+      state.slots[begin.slot()][1].load(std::memory_order_relaxed);
+  if (!state.seq.read_retry(begin)) {
+    state.first.store(first, std::memory_order_relaxed);
+    state.second.store(second, std::memory_order_relaxed);
+    state.count.store(begin.count(), std::memory_order_relaxed);
+    std::atomic_signal_fence(std::memory_order_release);
+    state.accepted.store(true, std::memory_order_relaxed);
+  }
+}
+
+} // namespace
+
+TEST(AtomicSignalSeqCountTest, PolicyTwinSurvivesInterruptedSlotReplacement) {
+  signal_registration registration(inspect_signal_twin);
+  if (registration.status() == signal_registration::result::blocked) {
+    GTEST_SKIP() << "SIGTERM is blocked on the test thread";
+  }
+  ASSERT_EQ(signal_registration::result::installed, registration.status());
+  auto& state = twin_state;
+  auto const first = state.seq.write_begin();
+  state.slots[first.next_slot()][0].store(11, std::memory_order_relaxed);
+  state.slots[first.next_slot()][1].store(22, std::memory_order_relaxed);
+  state.seq.write_end(first);
+  auto const second = state.seq.write_begin();
+  state.slots[second.next_slot()][0].store(33, std::memory_order_relaxed);
+  state.accepted.store(false, std::memory_order_relaxed);
+  auto const result = registration.raise();
+  state.slots[second.next_slot()][1].store(44, std::memory_order_relaxed);
+  state.seq.write_end(second);
+  ASSERT_EQ(0, result);
+  if (!state.accepted.load(std::memory_order_relaxed)) {
+    std::abort();
+  }
+  std::atomic_signal_fence(std::memory_order_acquire);
+  EXPECT_EQ(11u, state.first.load(std::memory_order_relaxed));
+  EXPECT_EQ(22u, state.second.load(std::memory_order_relaxed));
+  EXPECT_EQ(second.count(), state.count.load(std::memory_order_relaxed));
+}
+
+TEST(AtomicSeqCountTest, UnitTwinRetainsSlotThroughTheNextPublication) {
+  seq_count<std::uint8_t, twin_policy<folly::seq_count_step::unit>> seq;
+  for (int i = 0; i < 127; ++i) {
+    complete_write(seq);
+  }
+  auto const before = seq.read_begin();
+  EXPECT_EQ(1u, before.slot());
+  auto const writer = seq.write_begin();
+  EXPECT_EQ(0u, writer.next_slot());
+  EXPECT_FALSE(seq.read_retry(before));
+  EXPECT_EQ(1u, seq.read_begin().slot());
+  seq.write_end(writer);
+  EXPECT_EQ(0u, seq.load().count());
+  EXPECT_EQ(0u, seq.load().slot());
+  EXPECT_EQ(1u, seq.load().count_since(before));
+  EXPECT_FALSE(seq.read_retry(before));
+  auto const overwrite = seq.write_begin();
+  EXPECT_EQ(before.slot(), overwrite.next_slot());
+  EXPECT_TRUE(seq.read_retry(before));
+  seq.write_end(overwrite);
+}
+
+TEST(AtomicSeqCountTest, ArbitraryTwinFlipsTheSlotForEvenSteps) {
+  seq_count<std::uint8_t, twin_policy<folly::seq_count_step::arbitrary>> seq;
+  seq.write_end(seq.write_begin(), 63);
+  auto const before = seq.read_begin();
+  auto const writer = seq.write_begin();
+  EXPECT_FALSE(seq.read_retry(before));
+  seq.write_end(writer, 2);
+  EXPECT_EQ(writer.next_slot(), seq.load().slot());
+  EXPECT_NE(before.slot(), seq.load().slot());
+  EXPECT_EQ(1u, seq.load().count());
+  EXPECT_EQ(2u, seq.load().count_since(before));
+  EXPECT_TRUE(seq.read_retry(before));
+}
+
+TEST(AtomicSeqCountTest, SpinWriterAndReaderWaitOptions) {
+  check_waiting_policy<folly::seq_sync_writers::spin>();
+}
+
+TEST(AtomicSeqCountTest, ParkedWriterAndReaderWaitOptions) {
+  check_waiting_policy<folly::seq_sync_writers::block>();
+}
+
+TEST(AtomicSeqCountTest, TimedBeginTriesBeforeCheckingDeadline) {
+  constexpr folly::seq_count_policy Policy{
+      .writers = folly::seq_sync_writers::spin,
+  };
+  seq_count<std::uint32_t, Policy> seq;
+  wait_clock::samples = 0;
+  auto const expired = wait_clock::time_point{};
+  auto const reader = seq.try_read_begin_until(expired);
+  ASSERT_TRUE(reader);
+  EXPECT_EQ(0u, reader->count());
+  auto const writer = seq.try_write_begin_until(expired);
+  ASSERT_TRUE(writer);
+  seq.write_end(*writer);
+  EXPECT_EQ(0u, wait_clock::samples);
+}
+
+TEST(AtomicSeqCountTest, NonpositiveTimeoutStillTriesOnce) {
+  using namespace std::chrono_literals;
+  constexpr folly::seq_count_policy Policy{
+      .writers = folly::seq_sync_writers::block,
+  };
+  seq_count<std::uint32_t, Policy> seq;
+  EXPECT_TRUE(seq.try_read_begin_for(-1ns));
+  auto const writer = seq.try_write_begin_for(0ns);
+  ASSERT_TRUE(writer);
+  EXPECT_FALSE(seq.try_read_begin_for(0ns));
+  EXPECT_FALSE(seq.try_write_begin_for(-1ns));
+  seq.write_end(*writer);
+  auto const reader = seq.try_read_begin_for(0ns);
+  ASSERT_TRUE(reader);
+  EXPECT_EQ(1u, reader->count());
+}
+
+TEST(AtomicSeqCountTest, TimedRetriesDoNotTryAfterObservedExpiry) {
+  constexpr folly::seq_count_policy Policy{
+      .writers = folly::seq_sync_writers::spin,
+  };
+  using counter = seq_count<std::uint32_t, Policy>;
+  auto const expired = wait_clock::time_point{};
+  auto const check = [&](auto attempt) {
+    counter seq;
+    auto const owner = seq.write_begin();
+    bool published = false;
+    wait_clock::sample = [&] {
+      if (!published) {
+        seq.write_end(owner);
+        published = true;
+      }
+      return wait_clock::time_point{wait_clock::duration{1}};
+    };
+    // The first attempt misses. The clock sample runs the publication,
+    // but reports an expired deadline before the next attempt.
+    auto const result = attempt(seq, expired);
+    wait_clock::sample = {};
+    EXPECT_TRUE(published);
+    EXPECT_FALSE(result);
+  };
+  check([](counter& seq, auto deadline) {
+    return seq.try_read_begin_until(deadline);
+  });
+  check([](counter& seq, auto deadline) {
+    return seq.try_write_begin_until(deadline);
+  });
+}
+
+namespace {
+
+template <typename T>
+struct publish_observing_atomic : folly::test::DeterministicAtomic<T> {
+  using base = folly::test::DeterministicAtomic<T>;
+  using base::base;
+  static inline T prior{};
+
+  T exchange(T value, std::memory_order order) noexcept {
+    return prior = base::exchange(value, order);
+  }
+};
+
+} // namespace
+
+TEST(AtomicSeqCountTest, ExpiredParkDoesNotMarkWaiters) {
+  using namespace std::chrono_literals;
+  constexpr folly::seq_count_policy Policy{
+      .writers = folly::seq_sync_writers::block,
+  };
+  using counter = seq_count<std::uint32_t, Policy, publish_observing_atomic>;
+  using stamp = counter::stamp_type;
+  counter seq;
+  auto const writer = seq.write_begin();
+  // The retry sees time remaining; the park's own check sees expiry.
+  wait_clock::samples = 0;
+  wait_clock::sample = [] {
+    return wait_clock::time_point{wait_clock::samples == 1 ? 0ns : 1ns};
+  };
+  auto const result = seq.try_read_begin_until(
+      wait_clock::time_point{1ns}, folly::WaitOptions{}.spin_max(0ns));
+  wait_clock::sample = {};
+  seq.write_end(writer);
+  EXPECT_FALSE(result);
+  EXPECT_GE(wait_clock::samples, 2u);
+  EXPECT_EQ(
+      0u, publish_observing_atomic<std::uint32_t>::prior & stamp::waiters_mask);
+}
+
+TEST(AtomicSeqCountTest, MaximumDeadlineRemainsFinite) {
+  using namespace std::chrono_literals;
+  constexpr folly::seq_count_policy Policy{
+      .writers = folly::seq_sync_writers::block,
+  };
+  seq_count<std::uint32_t, Policy> seq;
+  auto const writer = seq.write_begin();
+  auto const max = wait_clock::time_point::max();
+  wait_clock::samples = 0;
+  wait_clock::sample = [&] {
+    return wait_clock::samples <= 2 ? max - 1ns : max;
+  };
+  auto const result =
+      seq.try_read_begin_until(max, folly::WaitOptions{}.spin_max(0ns));
+  wait_clock::sample = {};
+  seq.write_end(writer);
+  EXPECT_FALSE(result);
+  EXPECT_GE(wait_clock::samples, 2u);
+}
+
+TEST(AtomicSeqCountTest, FarFutureMixedDurationDeadlineDoesNotOverflow) {
+  using namespace std::chrono_literals;
+  constexpr folly::seq_count_policy Policy{
+      .writers = folly::seq_sync_writers::block,
+  };
+  seq_count<std::uint32_t, Policy> seq;
+  auto const writer = seq.write_begin();
+  auto const far = std::chrono::time_point<wait_clock, std::chrono::seconds>{
+      std::chrono::seconds::max() - 1s};
+  wait_clock::samples = 0;
+  wait_clock::sample = [&] {
+    if (wait_clock::samples == 2) {
+      seq.write_end(writer);
+    }
+    return wait_clock::time_point{1ns};
+  };
+  auto const result =
+      seq.try_write_begin_until(far, folly::WaitOptions{}.spin_max(0ns));
+  wait_clock::sample = {};
+  ASSERT_TRUE(result);
+  EXPECT_EQ(1u, result->count());
+  seq.write_end(*result);
+}
+
+TEST(AtomicSeqCountTest, MaximumSpinBudgetDoesNotOverflow) {
+  using namespace std::chrono_literals;
+  constexpr folly::seq_count_policy Policy{
+      .writers = folly::seq_sync_writers::spin,
+  };
+  seq_count<std::uint32_t, Policy> seq;
+  auto const writer = seq.write_begin();
+  auto const timeout = seq.try_read_begin_for(
+      1ms, folly::WaitOptions{}.spin_max(std::chrono::nanoseconds::max()));
+  seq.write_end(writer);
+  EXPECT_FALSE(timeout);
+}
+
+TEST(AtomicSeqCountTest, ReadersLightPublication) {
+  check_asymmetric_publication<
+      folly::seq_sync_mm::asymmetric_thread_favor_reads,
+      std::atomic>(1024);
+}
+
+TEST(AtomicSeqCountTest, WritersLightPublication) {
+  check_asymmetric_publication<
+      folly::seq_sync_mm::asymmetric_thread_favor_writes,
+      std::atomic>(1024);
+}
+
+TEST(AtomicSeqCountTest, DeterministicAsymmetricPublication) {
+  deterministic_schedule sched(deterministic_schedule::uniform(0));
+  check_asymmetric_publication<
+      folly::seq_sync_mm::asymmetric_thread_favor_reads,
+      folly::test::DeterministicAtomic>(100);
+  check_asymmetric_publication<
+      folly::seq_sync_mm::asymmetric_thread_favor_writes,
+      folly::test::DeterministicAtomic>(100);
+}
+
+TEST(AtomicSeqCountTest, SnapshotsWithPartialWrites) {
+  run_partial_write_test<std::atomic>(snapshot_writes);
+}
+
+TEST(AtomicSeqCountTest, DeterministicSnapshotsWithPartialWrites) {
+  for (unsigned seed = 0; seed < 8; ++seed) {
+    deterministic_schedule sched(deterministic_schedule::uniform(seed));
+    run_partial_write_test<folly::test::DeterministicAtomic>(100);
+  }
+}

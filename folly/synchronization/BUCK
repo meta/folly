@@ -378,6 +378,22 @@ fb_dirsync_cpp_library(
 )
 
 fb_dirsync_cpp_library(
+    name = "seq",
+    headers = ["Seq.h"],
+    apple_sdks = (IOS, APPLETVOS, MACOSX, WATCHOS),
+    exported_deps = [
+        ":asymmetric_thread_fence",
+        ":atomic_notification",
+        ":wait_options",
+        "//folly:c_portability",
+        "//folly:chrono",
+        "//folly:traits",
+        "//folly/lang:safe_assert",
+        "//folly/portability:asm",
+    ],
+)
+
+fb_dirsync_cpp_library(
     name = "small_locks",
     headers = ["SmallLocks.h"],
     exported_deps = [

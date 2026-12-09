@@ -356,6 +356,20 @@ folly_add_library(
 )
 
 folly_add_library(
+  NAME seq
+  HEADERS Seq.h
+  EXPORTED_DEPS
+    folly_c_portability
+    folly_chrono
+    folly_lang_safe_assert
+    folly_portability_asm
+    folly_synchronization_asymmetric_thread_fence
+    folly_synchronization_atomic_notification
+    folly_synchronization_wait_options
+    folly_traits
+)
+
+folly_add_library(
   NAME small_locks
   HEADERS SmallLocks.h
   EXPORTED_DEPS
