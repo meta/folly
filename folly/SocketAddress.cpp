@@ -347,31 +347,41 @@ void SocketAddress::setFromSockaddr(
   // Check the length to make sure we can access address->sa_family
   if (std::cmp_less(
           addrlen,
-          offsetof(struct sockaddr, sa_family) + sizeof(address->sa_family))) {
+          offsetof(struct sockaddr, sa_family) + sizeof(sa_family_t))) {
     throw std::invalid_argument(
         "SocketAddress::setFromSockaddr() called "
         "with length too short for a sockaddr");
   }
 
-  if (address->sa_family == AF_INET) {
+  // The caller may hand over fewer bytes than sizeof(sockaddr). Read the
+  // family with memcpy rather than address->sa_family: the member access
+  // needs the full struct size under UBSAN even though only family is read.
+  sa_family_t family;
+  memcpy(
+      &family,
+      reinterpret_cast<const char*>(address) +
+          offsetof(struct sockaddr, sa_family),
+      sizeof(family));
+
+  if (family == AF_INET) {
     if (std::cmp_less(addrlen, sizeof(struct sockaddr_in))) {
       throw std::invalid_argument(
           "SocketAddress::setFromSockaddr() called "
           "with length too short for a sockaddr_in");
     }
     setFromSockaddr(reinterpret_cast<const struct sockaddr_in*>(address));
-  } else if (address->sa_family == AF_INET6) {
+  } else if (family == AF_INET6) {
     if (std::cmp_less(addrlen, sizeof(struct sockaddr_in6))) {
       throw std::invalid_argument(
           "SocketAddress::setFromSockaddr() called "
           "with length too short for a sockaddr_in6");
     }
     setFromSockaddr(reinterpret_cast<const struct sockaddr_in6*>(address));
-  } else if (address->sa_family == AF_UNIX) {
+  } else if (family == AF_UNIX) {
     setFromSockaddr(
         reinterpret_cast<const struct sockaddr_un*>(address), addrlen);
 #if FOLLY_HAVE_VSOCK
-  } else if (address->sa_family == AF_VSOCK) {
+  } else if (family == AF_VSOCK) {
     if (std::cmp_less(addrlen, sizeof(struct sockaddr_vm))) {
       throw std::invalid_argument(
           "SocketAddress::setFromSockaddr() called "

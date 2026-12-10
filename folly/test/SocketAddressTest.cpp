@@ -16,6 +16,7 @@
 
 #include <folly/SocketAddress.h>
 
+#include <cstring>
 #include <iostream>
 #include <sstream>
 #include <system_error>
@@ -1009,9 +1010,12 @@ TEST(SocketAddress, VsockTooShort) {
   // sockaddr_vm has. Reading the cid and the port then runs past the end.
   // The buffer is exactly as long as the bytes that are given, so ASAN
   // reports the read.
+  // Write the family with memcpy: address->sa_family needs sizeof(sockaddr)
+  // bytes under UBSAN even though only the family bytes are accessed.
   auto buf = std::make_unique<char[]>(sizeof(sa_family_t));
+  sa_family_t family = AF_VSOCK;
+  memcpy(buf.get(), &family, sizeof(family));
   auto* address = reinterpret_cast<sockaddr*>(buf.get());
-  address->sa_family = AF_VSOCK;
 
   SocketAddress addr;
   EXPECT_THROW(
