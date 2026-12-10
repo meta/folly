@@ -110,14 +110,25 @@ std::string getExtOid(const X509_EXTENSION* extension) {
   // Query for extension OID
   constexpr int buf_size = 256;
   std::string ret(buf_size, '\0');
-  auto length = OBJ_obj2txt(ret.data(), ret.size(), object, 1);
-
-  if (length > buf_size) {
-    // Reserve one byte for the terminating zero
-    ret.resize(length, '\0');
-    OBJ_obj2txt(ret.data(), ret.size(), object, 1);
+  auto length =
+      OBJ_obj2txt(ret.data(), static_cast<int>(ret.size()), object, 1);
+  if (length < 0) {
+    return {};
   }
-  ret.resize(length);
+
+  if (length >= buf_size) {
+    if (length == std::numeric_limits<int>::max()) {
+      return {};
+    }
+    // OBJ_obj2txt() returns the length excluding the NUL terminator, so
+    // reserve length + 1 bytes so the final character is not overwritten.
+    ret.resize(static_cast<size_t>(length) + 1, '\0');
+    length = OBJ_obj2txt(ret.data(), static_cast<int>(ret.size()), object, 1);
+    if (length < 0) {
+      return {};
+    }
+  }
+  ret.resize(static_cast<size_t>(length));
   return ret;
 }
 

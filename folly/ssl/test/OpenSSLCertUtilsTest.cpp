@@ -651,3 +651,41 @@ TEST_P(OpenSSLCertUtilsTest, TestX509NoUriSans) {
   auto uris = folly::ssl::OpenSSLCertUtils::getSubjectAltNameURIs(*x509);
   EXPECT_EQ(uris.size(), 0);
 }
+
+TEST(OpenSSLCertUtilsTest, TestLongAndInvalidExtensionOid) {
+  folly::ssl::X509UniquePtr x509(X509_new());
+  ASSERT_NE(x509, nullptr);
+
+  // Build an OID whose dotted representation is > 256 bytes so the retry
+  // branch in getExtOid() runs. Without +1 for the NUL terminator, the last
+  // digit is overwritten with '\0' and getExtension() fails to match it.
+  std::string longOid = "1.2";
+  for (int i = 0; i < 65; ++i) {
+    longOid += ".1234";
+  }
+  ASSERT_GT(longOid.size(), 256u);
+
+  std::unique_ptr<ASN1_OBJECT, decltype(&ASN1_OBJECT_free)> obj(
+      OBJ_txt2obj(longOid.c_str(), 1), &ASN1_OBJECT_free);
+  ASSERT_NE(obj, nullptr);
+  std::unique_ptr<ASN1_OCTET_STRING, decltype(&ASN1_OCTET_STRING_free)> val(
+      ASN1_OCTET_STRING_new(), &ASN1_OCTET_STRING_free);
+  ASSERT_NE(val, nullptr);
+  ASSERT_EQ(
+      1,
+      ASN1_OCTET_STRING_set(
+          val.get(), reinterpret_cast<const unsigned char*>("\x04\x02ok"), 4));
+
+  folly::ssl::X509ExtensionUniquePtr ext(
+      X509_EXTENSION_create_by_OBJ(nullptr, obj.get(), 0, val.get()));
+  ASSERT_NE(ext, nullptr);
+  ASSERT_EQ(1, X509_add_ext(x509.get(), ext.get(), -1));
+
+  auto matched = folly::ssl::OpenSSLCertUtils::getExtension(*x509, longOid);
+  ASSERT_EQ(1u, matched.size());
+  EXPECT_EQ("ok", matched[0]);
+
+  auto all = folly::ssl::OpenSSLCertUtils::getAllExtensions(*x509);
+  ASSERT_EQ(1u, all.size());
+  EXPECT_EQ(longOid, all[0].first);
+}
