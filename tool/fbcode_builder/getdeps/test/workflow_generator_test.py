@@ -66,7 +66,7 @@ def _make_args(project: str, output_dir: str, **overrides: Any) -> argparse.Name
         "project_install_prefix": [],
         "disallow_system_packages": False,
         "run_on_all_branches": False,
-        "ubuntu_version": "24.04",
+        "ubuntu_version": workflow_generator.DEFAULT_UBUNTU_VERSION,
         "cpu_cores": None,
         "runs_on": None,
         "cron": None,

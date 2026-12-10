@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .buildopts import setup_build_options
 from .cmd_base import BUILD_TYPE_ARG, ProjectCmdBase
-from .getdeps_platform import HostType
+from .getdeps_platform import DEFAULT_UBUNTU_VERSION, HostType
 from .load import ManifestLoader
 from .subcmd import cmd
 
@@ -329,7 +329,10 @@ class GenerateGitHubActionsCmd(ProjectCmdBase):
             "query_paths_cmd": query_paths_cmd,
             "rust_version": rust_version if emit_rust else None,
             "rust_version_cap": rust_version.capitalize() if emit_rust else None,
-            "fetch_cmd_prefix": f"{getdepscmd}{allow_sys_arg} fetch --no-tests ",
+            "fetch_cmd_prefix": (
+                f"{getdepscmd}{allow_sys_arg} --features-from {manifest.name} "
+                "fetch --no-tests "
+            ),
             "same_repo_fetches": same_repo_fetches,
             "project_name": manifest.name,
             "final_build_cmd": final_build_cmd,
@@ -353,7 +356,9 @@ class GenerateGitHubActionsCmd(ProjectCmdBase):
             help="Allow CI to fire on all branches - Handy for testing",
         )
         parser.add_argument(
-            "--ubuntu-version", default="24.04", help="Version of Ubuntu to use"
+            "--ubuntu-version",
+            default=DEFAULT_UBUNTU_VERSION,
+            help="Version of Ubuntu to use",
         )
         parser.add_argument(
             "--cpu-cores",

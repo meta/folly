@@ -71,61 +71,61 @@ jobs:
 
     - name: Fetch ninja
       if: ${{ steps.paths.outputs.ninja_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests ninja
+      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages --features-from di fetch --no-tests ninja
     - name: Fetch cmake
       if: ${{ steps.paths.outputs.cmake_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests cmake
+      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages --features-from di fetch --no-tests cmake
     - name: Fetch fast_float
       if: ${{ steps.paths.outputs.fast_float_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests fast_float
+      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages --features-from di fetch --no-tests fast_float
     - name: Fetch fmt
       if: ${{ steps.paths.outputs.fmt_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests fmt
+      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages --features-from di fetch --no-tests fmt
     - name: Fetch gflags
       if: ${{ steps.paths.outputs.gflags_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests gflags
+      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages --features-from di fetch --no-tests gflags
     - name: Fetch glog
       if: ${{ steps.paths.outputs.glog_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests glog
+      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages --features-from di fetch --no-tests glog
     - name: Fetch libatomic
       if: ${{ steps.paths.outputs.libatomic_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests libatomic
+      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages --features-from di fetch --no-tests libatomic
     - name: Fetch libdwarf
       if: ${{ steps.paths.outputs.libdwarf_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests libdwarf
+      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages --features-from di fetch --no-tests libdwarf
     - name: Fetch libevent
       if: ${{ steps.paths.outputs.libevent_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests libevent
+      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages --features-from di fetch --no-tests libevent
     - name: Fetch openssl
       if: ${{ steps.paths.outputs.openssl_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests openssl
+      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages --features-from di fetch --no-tests openssl
     - name: Fetch zstd
       if: ${{ steps.paths.outputs.zstd_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests zstd
+      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages --features-from di fetch --no-tests zstd
     - name: Fetch googletest
       if: ${{ steps.paths.outputs.googletest_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests googletest
+      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages --features-from di fetch --no-tests googletest
     - name: Fetch zlib
       if: ${{ steps.paths.outputs.zlib_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests zlib
+      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages --features-from di fetch --no-tests zlib
     - name: Fetch autoconf
       if: ${{ steps.paths.outputs.autoconf_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests autoconf
+      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages --features-from di fetch --no-tests autoconf
     - name: Fetch automake
       if: ${{ steps.paths.outputs.automake_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests automake
+      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages --features-from di fetch --no-tests automake
     - name: Fetch libtool
       if: ${{ steps.paths.outputs.libtool_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests libtool
+      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages --features-from di fetch --no-tests libtool
     - name: Fetch libiberty
       if: ${{ steps.paths.outputs.libiberty_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests libiberty
+      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages --features-from di fetch --no-tests libiberty
     - name: Fetch libunwind
       if: ${{ steps.paths.outputs.libunwind_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests libunwind
+      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages --features-from di fetch --no-tests libunwind
     - name: Fetch folly
       if: ${{ steps.paths.outputs.folly_SOURCE }}
-      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests folly
+      run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages --features-from di fetch --no-tests folly
 
     - name: Build di
       run: python3 tool/fbcode_builder/getdeps.py --allow-system-packages build --build-type RelWithDebInfo --src-dir=. di --project-install-prefix di:/usr/local

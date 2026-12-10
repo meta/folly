@@ -71,82 +71,82 @@ jobs:
 
     - name: Fetch clang21
       if: ${{ steps.paths.outputs.clang21_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests clang21
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests clang21
     - name: Fetch ninja
       if: ${{ steps.paths.outputs.ninja_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests ninja
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests ninja
     - name: Fetch cmake
       if: ${{ steps.paths.outputs.cmake_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests cmake
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests cmake
     - name: Fetch boost
       if: ${{ steps.paths.outputs.boost_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests boost
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests boost
     - name: Fetch fmt
       if: ${{ steps.paths.outputs.fmt_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests fmt
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests fmt
     - name: Fetch googletest
       if: ${{ steps.paths.outputs.googletest_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests googletest
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests googletest
     - name: Fetch xxhash
       if: ${{ steps.paths.outputs.xxhash_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests xxhash
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests xxhash
     - name: Fetch zlib
       if: ${{ steps.paths.outputs.zlib_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests zlib
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests zlib
     - name: Fetch zstd
       if: ${{ steps.paths.outputs.zstd_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests zstd
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests zstd
     - name: Fetch fast_float
       if: ${{ steps.paths.outputs.fast_float_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests fast_float
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests fast_float
     - name: Fetch gflags
       if: ${{ steps.paths.outputs.gflags_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests gflags
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests gflags
     - name: Fetch glog
       if: ${{ steps.paths.outputs.glog_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests glog
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests glog
     - name: Fetch libatomic
       if: ${{ steps.paths.outputs.libatomic_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests libatomic
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests libatomic
     - name: Fetch libdwarf
       if: ${{ steps.paths.outputs.libdwarf_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests libdwarf
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests libdwarf
     - name: Fetch libevent
       if: ${{ steps.paths.outputs.libevent_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests libevent
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests libevent
     - name: Fetch lz4
       if: ${{ steps.paths.outputs.lz4_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests lz4
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests lz4
     - name: Fetch openssl
       if: ${{ steps.paths.outputs.openssl_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests openssl
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests openssl
     - name: Fetch highs-optimizer
       if: ${{ steps.paths.outputs.highs-optimizer_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests highs-optimizer
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests highs-optimizer
     - name: Fetch sqlite3
       if: ${{ steps.paths.outputs.sqlite3_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests sqlite3
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests sqlite3
     - name: Fetch autoconf
       if: ${{ steps.paths.outputs.autoconf_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests autoconf
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests autoconf
     - name: Fetch automake
       if: ${{ steps.paths.outputs.automake_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests automake
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests automake
     - name: Fetch libtool
       if: ${{ steps.paths.outputs.libtool_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests libtool
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests libtool
     - name: Fetch libiberty
       if: ${{ steps.paths.outputs.libiberty_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests libiberty
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests libiberty
     - name: Fetch libunwind
       if: ${{ steps.paths.outputs.libunwind_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests libunwind
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests libunwind
     - name: Fetch folly
       if: ${{ steps.paths.outputs.folly_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests folly
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests folly
     - name: Fetch fbthrift
       if: ${{ steps.paths.outputs.fbthrift_SOURCE }}
-      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages fetch --no-tests fbthrift
+      run: python3 build/fbcode_builder/getdeps.py --allow-system-packages --features-from rebalancer fetch --no-tests fbthrift
 
     - name: Free up disk space before build
       run: |

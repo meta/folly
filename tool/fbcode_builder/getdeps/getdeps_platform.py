@@ -12,6 +12,13 @@ import shlex
 import sys
 
 
+DEFAULT_UBUNTU_VERSION = "24.04"
+
+
+def get_default_ubuntu_oci_tag() -> str:
+    return f"ubuntu_{DEFAULT_UBUNTU_VERSION.replace('.', '')}"
+
+
 def is_windows() -> bool:
     """Returns true if the system we are currently running on
     is a Windows system"""
