@@ -291,6 +291,20 @@ foo = bar
             boost.get_section_as_args("rpms", {**el10, "shared_lib": "on"}), []
         )
 
+    def test_katran_is_not_satisfied_by_compiler_packages(self) -> None:
+        patch_loader(__name__)
+        manifests = load_all_manifests(MagicMock(spec=BuildOptions))
+        katran = manifests["katran"]
+        for section in ("debs", "rpms"):
+            self.assertEqual(
+                katran.get_section_as_args(section, {}),
+                [],
+                msg=(
+                    "Katran compiler packages are build requirements, not a "
+                    "system replacement for Katran"
+                ),
+            )
+
     def test_mismatch_name(self) -> None:
         with self.assertRaisesRegex(
             Exception,

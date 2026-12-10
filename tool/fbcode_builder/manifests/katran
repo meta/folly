@@ -35,14 +35,6 @@ BUILD_TESTS=ON
 [cmake.defines.test=off]
 BUILD_TESTS=OFF
 
-[debs]
-clang
-llvm
-
-[rpms]
-clang
-llvm
-
 [dependencies]
 CLI11
 folly
