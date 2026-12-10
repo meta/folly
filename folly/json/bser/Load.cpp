@@ -16,6 +16,8 @@
 
 #include <folly/json/bser/Bser.h>
 
+#include <limits>
+
 #include <folly/io/Cursor.h>
 
 using namespace folly;
@@ -69,9 +71,19 @@ static std::string decodeString(Cursor& curs) {
     throw std::range_error("string length must not be negative");
   }
 
+  // Check that the declared length is actually present before allocating, so
+  // a few wire bytes cannot ask for a multi-gigabyte string.
+  if (uint64_t(len) > std::numeric_limits<size_t>::max() ||
+      !curs.canAdvance(size_t(len))) {
+    throwDecodeError(
+        curs,
+        "no data available while decoding a string, header was "
+        "not decoded properly");
+  }
+
   // We could use Cursor::readFixedString() here, but we'd like
   // to throw our own exception with some increased diagnostics.
-  str.resize(len);
+  str.resize(size_t(len));
 
   // The start of the string data, mutable.
   auto* dest = &str[0];
@@ -122,6 +134,40 @@ static dynamic decodeTemplate(Cursor& curs, size_t remaining_depth) {
   auto names = decodeArray(curs, remaining_depth);
 
   auto size = decodeInt(curs);
+  if (size < 0) {
+    throwDecodeError(curs, "template length must not be negative");
+  }
+  if (names.empty() && size > 0) {
+    // With no property names, each row would consume zero bytes and loop
+    // up to INT64_MAX times from a tiny input.
+    throwDecodeError(
+        curs, "template with empty property list cannot have rows");
+  }
+  if (!names.empty()) {
+    if (uint64_t(size) > std::numeric_limits<size_t>::max() / names.size() ||
+        !curs.canAdvance(size_t(size) * names.size())) {
+      throwDecodeError(curs, "not enough data for template rows");
+    }
+    // Each row duplicates every template property name into its own object;
+    // cap total replicated key bytes so a tiny payload with a long key and
+    // many 1-byte Skip cells cannot amplify into multi-GiB allocations.
+    constexpr size_t kMaxTemplateExpandedKeyBytes = 256ULL * 1024 * 1024;
+    size_t rowKeyBytes = 0;
+    for (const auto& name : names) {
+      if (!name.isString()) {
+        throwDecodeError(curs, "template property names must be strings");
+      }
+      const size_t keyLen = name.getString().size();
+      if (keyLen > kMaxTemplateExpandedKeyBytes - rowKeyBytes) {
+        throwDecodeError(curs, "template property names exceed size limit");
+      }
+      rowKeyBytes += keyLen;
+    }
+    if (rowKeyBytes > 0 &&
+        uint64_t(size) > kMaxTemplateExpandedKeyBytes / rowKeyBytes) {
+      throwDecodeError(curs, "template key expansion exceeds size limit");
+    }
+  }
 
   while (size-- > 0) {
     dynamic obj = dynamic::object;
@@ -219,7 +265,15 @@ static size_t decodeHeader(Cursor& curs) {
       int_size = 0;
   }
 
-  return int_size + 3 /* magic + int type */ + decodeInt(curs);
+  auto bodyLen = decodeInt(curs);
+  if (bodyLen < 0) {
+    throwDecodeError(curs, "PDU length must not be negative");
+  }
+  const size_t headerSize = size_t(int_size) + 3;
+  if (uint64_t(bodyLen) > std::numeric_limits<size_t>::max() - headerSize) {
+    throwDecodeError(curs, "PDU length overflow");
+  }
+  return headerSize + size_t(bodyLen);
 }
 
 size_t decodePduLength(const folly::IOBuf* buf) {

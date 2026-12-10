@@ -146,5 +146,67 @@ TEST(Bser, CursorLength) {
   }
 }
 
+TEST(Bser, RejectsTruncatedStringLengthBeforeAllocating) {
+  // Magic (0x00 0x01), header int8 len = 10, String (0x02), int64 len = 2^40,
+  // with no string bytes present. Without a pre-check, decodeString calls
+  // str.resize(2^40) before noticing the data is missing.
+  const uint8_t blob[] = {
+      0x00,
+      0x01,
+      0x03,
+      0x0a, // magic + int8 body len
+      0x02,
+      0x06, // String + Int64 length
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x01,
+      0x00,
+      0x00, // 2^40 (LE)
+  };
+  EXPECT_THROW(
+      folly::bser::parseBser(folly::ByteRange(blob, sizeof(blob))),
+      folly::bser::BserDecodeError);
+}
+
+TEST(Bser, RejectsEmptyNamesTemplateWithRows) {
+  // Magic, header len, Template (0x0b), Array (0x00) of 0 names, Int64 row
+  // count = 2^30. Without a check, decodeTemplate pushes 2^30 empty objects
+  // while reading zero bytes.
+  const uint8_t blob[] = {
+      0x00,
+      0x01,
+      0x03,
+      0x0d, // magic + int8 body len
+      0x0b, // Template
+      0x00,
+      0x03,
+      0x00, // Array, int8 size = 0
+      0x06,
+      0x00,
+      0x00,
+      0x00,
+      0x40,
+      0x00,
+      0x00,
+      0x00,
+      0x00, // int64 2^30
+  };
+  EXPECT_THROW(
+      folly::bser::parseBser(folly::ByteRange(blob, sizeof(blob))),
+      folly::bser::BserDecodeError);
+}
+
+TEST(Bser, RejectsNegativeHeaderLength) {
+  // Magic (0x00 0x01), int8 length = -10 (0xf6). Without a negative check,
+  // int_size + 3 + (-10) wraps size_t to SIZE_MAX - 5.
+  const uint8_t blob[] = {0x00, 0x01, 0x03, 0xf6};
+  auto buf = folly::IOBuf::wrapBuffer(blob, sizeof(blob));
+  EXPECT_THROW(
+      folly::bser::decodePduLength(buf.get()), folly::bser::BserDecodeError);
+}
+
 /* vim:ts=2:sw=2:et:
  */
