@@ -22,6 +22,7 @@
 #include <mutex>
 #include <utility>
 
+#include <folly/CppAttributes.h>
 #include <folly/Executor.h>
 #include <folly/SpinLock.h>
 #include <folly/Synchronized.h>
@@ -553,8 +554,12 @@ class SharedMutexFair : private folly::NonCopyableNonMovable {
 
   struct ExclusiveMutex {
     std::unique_ptr<std::mutex> impl_{std::make_unique<std::mutex>()};
-    void lock() { return impl_->lock(); }
-    void unlock() { return impl_->unlock(); }
+    [[FOLLY_ATTR_CLANG_NO_THREAD_SAFETY_ANALYSIS]] void lock() {
+      return impl_->lock();
+    }
+    [[FOLLY_ATTR_CLANG_NO_THREAD_SAFETY_ANALYSIS]] void unlock() {
+      return impl_->unlock();
+    }
   };
   using Mutex = std::conditional_t<kIsSanitizeThread, ExclusiveMutex, SpinLock>;
   folly::Synchronized<State, Mutex> state_;

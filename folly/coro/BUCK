@@ -648,6 +648,7 @@ fb_dirsync_cpp_library(
     headers = ["SharedMutex.h"],
     use_raw_headers = True,
     exported_deps = [
+        "//folly:cpp_attributes",
         "//folly:executor",
         "//folly:spin_lock",
         "//folly:synchronized",

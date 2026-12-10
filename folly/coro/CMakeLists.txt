@@ -487,6 +487,7 @@ folly_add_library(
     folly_coro_coroutine
     folly_coro_shared_lock
     folly_coro_via_if_async
+    folly_cpp_attributes
     folly_executor
     folly_spin_lock
     folly_synchronized
