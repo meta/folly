@@ -18,6 +18,8 @@
 
 #include <folly/Portability.h>
 
+#include <memory>
+
 #include <folly/coro/AsyncGenerator.h>
 #include <folly/coro/Task.h>
 
@@ -34,12 +36,29 @@ class AsyncGeneratorWrapper {
  public:
   AsyncGeneratorWrapper() = default;
   explicit AsyncGeneratorWrapper(coro::AsyncGenerator<T>&& gen)
-      : gen_(std::move(gen)) {}
+      : gen_(std::make_shared<coro::AsyncGenerator<T>>(std::move(gen))) {}
 
-  coro::Task<NextResult<T>> getNext() { co_return co_await gen_.next(); }
+  ~AsyncGeneratorWrapper() = default;
+
+  AsyncGeneratorWrapper(const AsyncGeneratorWrapper&) = delete;
+  AsyncGeneratorWrapper& operator=(const AsyncGeneratorWrapper&) = delete;
+  AsyncGeneratorWrapper(AsyncGeneratorWrapper&&) = default;
+  AsyncGeneratorWrapper& operator=(AsyncGeneratorWrapper&&) = default;
+
+  coro::Task<NextResult<T>> getNext() { return getNext(gen_); }
 
  private:
-  coro::AsyncGenerator<T> gen_;
+  // Callers hand this task to an executor and keep only the task, so it can
+  // outlive the wrapper; it owns the generator for as long as it runs.
+  static coro::Task<NextResult<T>> getNext(
+      std::shared_ptr<coro::AsyncGenerator<T>> gen) {
+    if (!gen) {
+      co_return NextResult<T>{};
+    }
+    co_return co_await gen->next();
+  }
+
+  std::shared_ptr<coro::AsyncGenerator<T>> gen_;
 };
 
 } // namespace python

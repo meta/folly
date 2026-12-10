@@ -39,6 +39,14 @@ class GeneratorTest(unittest.IsolatedAsyncioTestCase):
                 True, "this will be run when generator is empty, as expected"
             )
 
+    async def test_iterator_dropped_while_anext_is_pending(self) -> None:
+        # The C++ task outlives __anext__, and once Python drops the iterator
+        # nothing but that task keeps the generator alive.
+        gen = SimpleGenerator("normal")
+        fut = gen.__anext__()
+        del gen
+        self.assertEqual(await fut, 1)
+
     async def test_iter_generator_error(self) -> None:
         gen = SimpleGenerator("error")
         async for v in gen:

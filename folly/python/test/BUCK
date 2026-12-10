@@ -126,6 +126,24 @@ fb_dirsync_rule(
 )
 
 fb_dirsync_cpp_unittest(
+    name = "async_generator_wrapper_lifetime_test",
+    srcs = [
+        "AsyncGeneratorWrapperLifetimeTest.cpp",
+    ],
+    supports_static_listing = False,
+    xplat_impl = folly_xplat_cxx_test,
+    deps = [
+        "//folly/coro:baton",
+        "//folly/coro:blocking_wait",
+        "//folly/coro:task",
+        "//folly/executors:manual_executor",
+        "//folly/memory:sanitize_leak",
+        "//folly/portability:gtest",
+        "//folly/python:async_generator_lib",
+    ],
+)
+
+fb_dirsync_cpp_unittest(
     name = "AsyncGeneratorTest",
     srcs = [
         "AsyncGeneratorTest.cpp",
