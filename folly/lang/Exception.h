@@ -24,9 +24,7 @@
 #include <type_traits>
 #include <utility>
 
-#if __has_include(<fmt/format.h>)
 #include <fmt/format.h>
-#endif
 
 #include <folly/CPortability.h>
 #include <folly/CppAttributes.h>
@@ -140,8 +138,6 @@ template <typename Ex, typename... Args>
       static_cast<Args&&>(args)...);
 }
 
-#if __has_include(<fmt/format.h>)
-
 namespace detail {
 
 template <typename Ex, typename... Args, typename Str>
@@ -198,8 +194,6 @@ template <typename Ex, typename... Args>
       detail::throw_exception_arg_t<Args&&>...>(
       str, static_cast<Args&&>(args)...);
 }
-
-#endif
 
 /// invoke_cold
 ///
