@@ -22,6 +22,7 @@ import pickle
 import struct
 import unittest
 import weakref
+from typing import Callable
 
 from folly.build_mode import folly_is_asan_build, folly_is_debug_build
 from folly.iobuf import copy_from_buffer, IOBuf, WritableIOBuf
@@ -228,6 +229,72 @@ class IOBufTests(unittest.TestCase):
         for cls in (IOBuf, WritableIOBuf):
             for data in (one_d, two_d):
                 self.assertEqual(bytes(cls(data)), b"0123456789abcdef")
+
+    def test_uninitialized_wrapper_raises(self) -> None:
+        # A wrapper made by `__new__` points at no buffer: every access that
+        # would dereference it must raise instead of crashing.
+        other = IOBuf(b"x")
+        common: dict[str, Callable[[IOBuf], object]] = {
+            "clone": lambda b: b.clone(),
+            "cloneCoalesced": lambda b: b.cloneCoalesced(),
+            "next": lambda b: b.next,
+            "prev": lambda b: b.prev,
+            "is_chained": lambda b: b.is_chained,
+            "chain_size": lambda b: b.chain_size(),
+            "chain_count": lambda b: b.chain_count(),
+            "bytes": bytes,
+            "bool": bool,
+            "len": len,
+            "memoryview": memoryview,
+            "iter": lambda b: next(iter(b)),
+            "hash": hash,
+            # The C API other extensions use to take a copy of the chain.
+            "iobuf_from_python_iobuf": to_uppercase_string,
+            "iobuf_ptr_from_python_iobuf": to_uppercase_string_heap,
+        }
+        writable: dict[str, Callable[[WritableIOBuf], object]] = {
+            "append": lambda b: b.append(1),
+            "prepend": lambda b: b.prepend(1),
+            "trim_start": lambda b: b.trim_start(1),
+            "trim_end": lambda b: b.trim_end(1),
+            "append_to_chain": lambda b: b.append_to_chain(
+                WritableIOBuf(bytearray(b"x"))
+            ),
+            "coalesce": lambda b: b.coalesce(),
+            "length": lambda b: b.length(),
+            "capacity": lambda b: b.capacity(),
+        }
+        cases: list[
+            tuple[str, Callable[[], IOBuf], dict[str, Callable[..., object]]]
+        ] = [
+            ("IOBuf.__new__", lambda: IOBuf.__new__(IOBuf), common),
+            (
+                "WritableIOBuf.__new__",
+                lambda: WritableIOBuf.__new__(WritableIOBuf),
+                {**common, **writable},
+            ),
+        ]
+        for wrapper, make, operations in cases:
+            for name, operation in operations.items():
+                expected = (
+                    "^Cannot coalesce an IOBuf that does not own its chain$"
+                    if name == "coalesce"
+                    else "^IOBuf is not initialized$"
+                )
+                with self.assertRaisesRegex(
+                    RuntimeError, expected, msg=f"{wrapper}: {name}"
+                ):
+                    operation(make())
+        # These already handle a wrapper with no buffer, and keep doing so.
+        for make in (
+            lambda: IOBuf.__new__(IOBuf),
+            lambda: WritableIOBuf.__new__(WritableIOBuf),
+        ):
+            with self.assertRaisesRegex(ValueError, "^Cannot convert a null IOBuf$"):
+                make().chain_bytes()
+            self.assertIsInstance(make() == other, bool)
+            self.assertIsInstance(other == make(), bool)
+            self.assertIsInstance(make() < other, bool)
 
 
 class CopyFromBufferTests(unittest.TestCase):

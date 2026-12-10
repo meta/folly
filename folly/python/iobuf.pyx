@@ -106,6 +106,13 @@ def copy_from_buffer(data, length=None):
         iobuf_copy_from_buffer(view.view.buf, nbytes)
     ))
 
+cdef inline cIOBuf* _ptr(IOBuf buf) except NULL:
+    # `_this` is NULL for a wrapper made by `__new__`, which Python code
+    # can reach.
+    if buf._this == NULL:
+        raise RuntimeError("IOBuf is not initialized")
+    return buf._this
+
 cdef IOBuf from_unique_ptr(unique_ptr[cIOBuf] ciobuf):
     inst = <IOBuf>IOBuf.__new__(IOBuf)
     inst._ours = move(ciobuf)
@@ -129,10 +136,10 @@ cdef api object python_writable_iobuf_from_ptr(unique_ptr[cIOBuf] iobuf):
     return writable_from_unique_ptr(move(iobuf))
 
 cdef cIOBuf from_python_iobuf(object obj) except *:
-    return deref((<IOBuf?>obj).c_clone())
+    return deref(_ptr(<IOBuf?>obj).clone())
 
 cdef cIOBuf* ptr_from_python_iobuf(object obj) except NULL:
-    return (<IOBuf?>obj).c_clone().release()
+    return _ptr(<IOBuf?>obj).clone().release()
 
 
 cdef class IOBuf:
@@ -214,46 +221,49 @@ cdef class IOBuf:
 
     def clone(self):
         """ Clone the iobuf chain """
-        return from_unique_ptr(self._this.clone())
+        return from_unique_ptr(_ptr(self).clone())
 
     def cloneCoalesced(self):
         """ Clone the iobuf chain """
-        return from_unique_ptr(move(self._this.cloneCoalesced()))
+        return from_unique_ptr(move(_ptr(self).cloneCoalesced()))
 
     @property
     def next(self):
-        _next = self._this.next()
-        if _next == self._this:
+        cdef cIOBuf* this = _ptr(self)
+        _next = this.next()
+        if _next == this:
             return None
 
         return IOBuf.create(_next, self if self._parent is None else self._parent)
 
     @property
     def prev(self):
-        _prev = self._this.prev()
-        if _prev == self._this:
+        cdef cIOBuf* this = _ptr(self)
+        _prev = this.prev()
+        if _prev == this:
             return None
 
         return IOBuf.create(_prev, self if self._parent is None else self._parent)
 
     @property
     def is_chained(self):
-        return self._this.isChained()
+        return _ptr(self).isChained()
 
     def chain_size(self):
-        return self._this.computeChainDataLength()
+        return _ptr(self).computeChainDataLength()
 
     def chain_count(self):
-        return self._this.countChainElements()
+        return _ptr(self).countChainElements()
 
     def chain_bytes(self):
         return iobuf_chain_to_bytes(self._this)
 
     def __bytes__(self):
-        return <bytes>self._this.data()[:self._this.length()]
+        cdef cIOBuf* this = _ptr(self)
+        return <bytes>this.data()[:this.length()]
 
     def __bool__(self):
-        return not self._this.empty()
+        return not _ptr(self).empty()
 
     def __copy__(self):
         return self
@@ -264,10 +274,11 @@ cdef class IOBuf:
     def __getbuffer__(self, Py_buffer *buffer, int flags):
         if flags & PyBUF_WRITABLE:
             raise BufferError("IOBuf is read-only; use WritableIOBuf for a writable buffer")
-        self.shape[0] = self._this.length()
+        cdef cIOBuf* this = _ptr(self)
+        self.shape[0] = this.length()
         self.strides[0] = 1
 
-        buffer.buf = <void *>self._this.data()
+        buffer.buf = <void *>this.data()
         buffer.format = NULL
         buffer.internal = NULL
         buffer.itemsize = 1
@@ -287,7 +298,7 @@ cdef class IOBuf:
         pass
 
     def __len__(self):
-        return self._this.length()
+        return _ptr(self).length()
 
     def __iter__(self):
         "Iterates through the chain of buffers returning a memory view for each"
@@ -353,14 +364,15 @@ cdef class WritableIOBuf(IOBuf):
         __cache[(<unsigned long>self._this, id(self))] = self
 
     def __getbuffer__(self, Py_buffer *buffer, int flags):
-        self.shape[0] = self._this.length()
+        cdef cIOBuf* this = _ptr(self)
+        self.shape[0] = this.length()
         self.strides[0] = 1
 
-        buffer.buf = <void *>self._this.data()
+        buffer.buf = <void *>this.data()
         buffer.format = NULL
         buffer.internal = NULL
         buffer.itemsize = 1
-        buffer.len = self._this.length()
+        buffer.len = this.length()
         buffer.ndim = 1
         buffer.obj = self
         buffer.readonly = 0
@@ -381,39 +393,44 @@ cdef class WritableIOBuf(IOBuf):
         if amount < 0:
             raise ValueError("Cannot append, amount must be positive")
 
-        if amount > self._this.tailroom():
+        cdef cIOBuf* this = _ptr(self)
+        if amount > this.tailroom():
             raise ValueError("Cannot append more than capacity")
 
-        self._this.append(amount)
+        this.append(amount)
 
     def prepend(self, ssize_t amount):
         if amount < 0:
             raise ValueError("Cannot prepend, amount must be positive")
 
-        if amount > self._this.headroom():
+        cdef cIOBuf* this = _ptr(self)
+        if amount > this.headroom():
             raise ValueError("Cannot prepend more than headroom")
 
-        self._this.prepend(amount)
+        this.prepend(amount)
 
     def trim_start(self, ssize_t amount):
         if amount < 0:
             raise ValueError("Cannot trim start, amount must be positive")
 
-        if amount > self._this.length():
+        cdef cIOBuf* this = _ptr(self)
+        if amount > this.length():
             raise ValueError("Cannot trim more than length")
 
-        self._this.trimStart(amount)
+        this.trimStart(amount)
 
     def trim_end(self, ssize_t amount):
         if amount < 0:
             raise ValueError("Cannot trim end, amount must be positive")
 
-        if amount > self._this.length():
+        cdef cIOBuf* this = _ptr(self)
+        if amount > this.length():
             raise ValueError("Cannot trim more than length")
 
-        self._this.trimEnd(amount)
+        this.trimEnd(amount)
 
     def append_to_chain(self, WritableIOBuf other not None):
+        cdef cIOBuf* this = _ptr(self)
         # Walk to the root: the owner a view recorded may since have been appended elsewhere.
         cdef IOBuf owner = self
         while owner._parent is not None:
@@ -424,7 +441,7 @@ cdef class WritableIOBuf(IOBuf):
             raise ValueError("Cannot append an IOBuf chain to itself")
         # other keeps pointing at its node, which the chain now owns.
         other._parent = owner
-        self._this.appendToChain(move(other._ours))
+        this.appendToChain(move(other._ours))
 
     def coalesce(self):
         if not self._ours:
@@ -432,13 +449,13 @@ cdef class WritableIOBuf(IOBuf):
         single = 1 if sys.version_info >= (3, 14) else 2
         if sys.getrefcount(self) > single:
             raise RuntimeError("Cannot coalesce IOBuf with more than one reference")
-        self._this.coalesce()
+        _ptr(self).coalesce()
 
     def length(self):
-        return self._this.length()
+        return _ptr(self).length()
 
     def capacity(self):
-        return self._this.capacity()
+        return _ptr(self).capacity()
 
     @staticmethod
     cdef WritableIOBuf create(cIOBuf* this, object parent):
@@ -453,20 +470,22 @@ cdef class WritableIOBuf(IOBuf):
 
     def clone(self):
         """ Clone the iobuf chain """
-        return writable_from_unique_ptr(self._this.clone())
+        return writable_from_unique_ptr(_ptr(self).clone())
 
     @property
     def next(self):
-        _next = self._this.next()
-        if _next == self._this:
+        cdef cIOBuf* this = _ptr(self)
+        _next = this.next()
+        if _next == this:
             return None
 
         return WritableIOBuf.create(_next, self if self._parent is None else self._parent)
 
     @property
     def prev(self):
-        _prev = self._this.prev()
-        if _prev == self._this:
+        cdef cIOBuf* this = _ptr(self)
+        _prev = this.prev()
+        if _prev == this:
             return None
 
         return WritableIOBuf.create(_prev, self if self._parent is None else self._parent)
