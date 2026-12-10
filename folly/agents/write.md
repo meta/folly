@@ -192,9 +192,8 @@ neither earns nor disqualifies it; keep it here only when the reviewer needs it
 before reading the code.
 
 **Prepare the reader to review.** For commit / diff messages and design docs,
-make the purpose clear early. Include the approach when the reader needs it to
-assess the work. Keep needed framing in the text; a brief reference to a prior
-`D<num>` can supply detail or evidence.
+make the purpose clear early. Keep needed framing in the text; a brief reference
+to a prior `D<num>` can supply detail or evidence.
 
 ## Titles
 
@@ -249,8 +248,10 @@ concerns; keep each section short. Sections that typically earn their keep:
 - Alternatives considered and why they lost.
 - Privacy / killswitch / rollback strategy.
 
-**Additional fixes.** Mark small incidental fixes so reviewers do not mistake
-them for part of the main change:
+**Additional fixes.** Mention a small incidental change only when a reviewer
+might otherwise wonder whether it is deliberate, such as a behavior change
+inside a refactor. Leave self-explanatory edits, like a typo fix, to the diff.
+Mark a mentioned fix so reviewers do not mistake it for part of the main change:
 
 - One simple fix:
   ```text
