@@ -796,6 +796,16 @@ fb_dirsync_cpp_unittest(
     ],
 )
 
+fb_dirsync_cpp_benchmark(
+    name = "group_varint_benchmark",
+    srcs = ["GroupVarintBenchmark.cpp"],
+    deps = [
+        "//folly:benchmark",
+        "//folly:group_varint",
+        "//folly/init:init",
+    ],
+)
+
 fb_dirsync_cpp_unittest(
     name = "group_varint_test_ssse3",
     srcs = ["GroupVarintTest.cpp"],

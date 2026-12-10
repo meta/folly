@@ -32,8 +32,10 @@ encode the length (in bytes) of each integer in the group.
 
 * `GroupVarintDecoder<T>`, where `T` is `uint32_t` or `uint64_t`:
 
-    Streaming decoder: extract values one at a time.  Handles the case where
-    the last group is incomplete.
+    Streaming decoder: extract values one at a time, or call `next_n` with a
+    writable `folly::Range<T*>`. `next_n` fills up to the range's size and
+    returns the number of values written. Handles the case where the last
+    group is incomplete.
 
 The 32-bit implementation is significantly faster than the 64-bit
 implementation; on platforms supporting the SSSE3 instruction set, we

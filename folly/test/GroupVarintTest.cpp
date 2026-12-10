@@ -18,6 +18,8 @@
 
 #include <algorithm>
 #include <cstdarg>
+#include <cstring>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -272,6 +274,117 @@ TEST(GroupVarint, GroupVarintDecoder) {
     EXPECT_FALSE(gv.next(&v));
     EXPECT_EQ(std::string("\x04", 1), std::string(gv.rest()));
   }
+}
+
+namespace {
+
+// Values spanning every encoded byte length, so groups vary in size.
+template <typename T>
+std::vector<T> makeValues(size_t n) {
+  std::vector<T> values(n);
+  for (size_t i = 0; i < n; ++i) {
+    values[i] = (T(1) << (i * 7 % (8 * sizeof(T)))) | T(i);
+  }
+  return values;
+}
+
+// Encoded data in a heap buffer of exactly its size, so that ASAN catches
+// any read past the end.
+class EncodedBuffer {
+ public:
+  template <typename T>
+  explicit EncodedBuffer(const std::vector<T>& values) {
+    std::string s;
+    {
+      GroupVarintEncoder<T, StringAppender> encoder(s);
+      for (const auto v : values) {
+        encoder.add(v);
+      }
+    }
+    size_ = s.size();
+    data_ = std::make_unique<char[]>(size_);
+    std::memcpy(data_.get(), s.data(), size_);
+  }
+
+  std::string_view view() const { return {data_.get(), size_}; }
+
+ private:
+  std::unique_ptr<char[]> data_;
+  size_t size_;
+};
+
+template <typename T>
+class GroupVarintDecoderBulkTest : public ::testing::Test {};
+
+using GroupVarintTypes = ::testing::Types<uint32_t, uint64_t>;
+TYPED_TEST_SUITE(GroupVarintDecoderBulkTest, GroupVarintTypes);
+
+} // namespace
+
+TYPED_TEST(GroupVarintDecoderBulkTest, DecodesWholeInput) {
+  constexpr size_t kGroupSize = GroupVarint<TypeParam>::kGroupSize;
+  for (size_t n = 0; n <= 8 * kGroupSize + 1; ++n) {
+    const auto values = makeValues<TypeParam>(n);
+    const EncodedBuffer encoded(values);
+
+    GroupVarintDecoder<TypeParam> decoder(encoded.view(), n);
+    std::vector<TypeParam> out(n);
+    EXPECT_EQ(n, decoder.next_n(range(out)));
+
+    EXPECT_EQ(values, out) << "n=" << n;
+    TypeParam v;
+    EXPECT_FALSE(decoder.next(&v));
+    EXPECT_TRUE(decoder.rest().empty());
+  }
+}
+
+TYPED_TEST(GroupVarintDecoderBulkTest, ReturnsFewerWhenInputRunsOut) {
+  const auto values = makeValues<TypeParam>(21);
+  const EncodedBuffer encoded(values);
+
+  GroupVarintDecoder<TypeParam> decoder(encoded.view());
+  std::vector<TypeParam> out(30);
+  EXPECT_EQ(values.size(), decoder.next_n(range(out)));
+
+  out.resize(values.size());
+  EXPECT_EQ(values, out);
+}
+
+TYPED_TEST(GroupVarintDecoderBulkTest, InterleavesWithSingleValueNext) {
+  const auto values = makeValues<TypeParam>(21);
+  const EncodedBuffer encoded(values);
+
+  GroupVarintDecoder<TypeParam> decoder(encoded.view());
+  std::vector<TypeParam> out(values.size());
+  const auto output = range(out);
+  ASSERT_TRUE(decoder.next(&out[0]));
+  ASSERT_EQ(10, decoder.next_n(output.subpiece(1, 10)));
+  EXPECT_EQ(TypeParam{0}, out[11]);
+  ASSERT_TRUE(decoder.next(&out[11]));
+  EXPECT_EQ(9, decoder.next_n(output.subpiece(12)));
+
+  EXPECT_EQ(values, out);
+  TypeParam v;
+  EXPECT_FALSE(decoder.next(&v));
+}
+
+TYPED_TEST(GroupVarintDecoderBulkTest, StopsAtMaxCountLikeSingleValueNext) {
+  const auto values = makeValues<TypeParam>(21);
+  const EncodedBuffer encoded(values);
+  constexpr size_t kMaxCount = 13;
+
+  GroupVarintDecoder<TypeParam> bulk(encoded.view(), kMaxCount);
+  std::vector<TypeParam> out(values.size());
+  EXPECT_EQ(kMaxCount, bulk.next_n(range(out)));
+
+  GroupVarintDecoder<TypeParam> single(encoded.view(), kMaxCount);
+  TypeParam v;
+  while (single.next(&v)) {
+  }
+  out.resize(kMaxCount);
+  EXPECT_EQ(
+      std::vector<TypeParam>(values.begin(), values.begin() + kMaxCount), out);
+  EXPECT_EQ(single.rest(), bulk.rest());
 }
 
 #endif

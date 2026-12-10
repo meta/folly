@@ -26,6 +26,7 @@
 #include <glog/logging.h>
 
 #include <folly/Portability.h>
+#include <folly/Range.h>
 #include <folly/detail/GroupVarintDetail.h>
 #include <folly/lang/Bits.h>
 #include <folly/portability/Builtins.h>
@@ -550,6 +551,41 @@ class GroupVarintDecoder {
   }
 
   /**
+   * Read up to out.size() values into out. Returns the number of values read.
+   */
+  size_t next_n(Range<type*> out) {
+    type* const dst = out.data();
+    const size_t n = out.size();
+    size_t done = 0;
+    for (; done < n && pos_ < count_; ++done) {
+      dst[done] = buf_[pos_++];
+    }
+    while (n - done >= Base::kGroupSize && remaining_ >= Base::kGroupSize) {
+      const size_t rem = size_t(end_ - p_);
+      if (rem < Base::kMaxSize) {
+        if (rem == 0) {
+          break;
+        }
+        if (limit_ - p_ < Base::kMaxSize) {
+          copyTailToTmp();
+        }
+        // A partial last group is shorter than its header claims; leave it to
+        // next().
+        if (Base::encodedSize(p_) > rem) {
+          break;
+        }
+      }
+      p_ = Base::decode(p_, dst + done);
+      done += Base::kGroupSize;
+      remaining_ -= Base::kGroupSize;
+    }
+    while (done < n && next(dst + done)) {
+      ++done;
+    }
+    return done;
+  }
+
+  /**
    * Read and return the next value.
    */
   bool next(type* val) {
@@ -567,10 +603,7 @@ class GroupVarintDecoder {
       // Base::kMaxSize - 1 bytes readable *after* the end, otherwise we'll copy
       // into a temporary buffer.
       if (limit_ - p_ < Base::kMaxSize) {
-        memcpy(tmp_, p_, rem);
-        p_ = tmp_;
-        end_ = p_ + rem;
-        limit_ = tmp_ + sizeof(tmp_);
+        copyTailToTmp();
       }
       pos_ = 0;
       const char* n = Base::decode(p_, buf_);
@@ -615,6 +648,16 @@ class GroupVarintDecoder {
   }
 
  private:
+  // Copies the remaining input into tmp_, so that decode() may read a full
+  // kMaxSize bytes past p_.
+  void copyTailToTmp() {
+    const size_t rem = size_t(end_ - p_);
+    memcpy(tmp_, p_, rem);
+    p_ = tmp_;
+    end_ = p_ + rem;
+    limit_ = tmp_ + sizeof(tmp_);
+  }
+
   const char* rrest_;
   const char* p_;
   const char* end_;

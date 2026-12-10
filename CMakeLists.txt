@@ -1857,6 +1857,10 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     glog_test
     SOURCES
     GLogTest.cpp
+    BENCHMARK
+    group_varint_benchmark
+    SOURCES
+    GroupVarintBenchmark.cpp
     TEST
     group_varint_test
     SOURCES
