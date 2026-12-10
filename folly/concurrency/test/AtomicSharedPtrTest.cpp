@@ -54,6 +54,8 @@ TEST(AtomicSharedPtr, operators) {
 #if FOLLY_HAS_ATOMIC_SHARED_PTR_HOOKED
   std::atomic<std::array<std::uint64_t, 2>> probe{};
   EXPECT_EQ(fooptr.is_lock_free(), probe.is_lock_free());
+#else
+  EXPECT_FALSE(fooptr.is_lock_free());
 #endif
   auto i = new int(5);
   std::shared_ptr<int> s(i);
@@ -617,6 +619,34 @@ TEST(AtomicSharedPtr, OwnerlessCompareExchangeAndExchange) {
   EXPECT_TRUE(ptr.compare_exchange_strong(expected, {}));
   ptr.store(std::shared_ptr<int>(std::shared_ptr<int>{}, nullptr));
   EXPECT_TRUE(ptr.compare_exchange_strong(expected, {}));
+}
+
+TEST(AtomicSharedPtr, DeleterReentersAtomic) {
+  // Deleters of values that an operation displaces can use the same atomic.
+  int value = 7;
+  int deletions = 0;
+  atomic_shared_ptr<int> ptr;
+  const auto reentrant = [&] {
+    return std::shared_ptr<int>(&value, [&](int*) {
+      ++deletions;
+      EXPECT_NE(ptr.load(), nullptr);
+      ptr.store(std::make_shared<int>(deletions));
+    });
+  };
+
+  ptr.store(reentrant());
+  ptr.store(std::make_shared<int>(0));
+  EXPECT_EQ(deletions, 1);
+  EXPECT_EQ(*ptr.load(), 1);
+
+  auto expected = reentrant();
+  EXPECT_FALSE(ptr.compare_exchange_strong(expected, reentrant()));
+  EXPECT_EQ(deletions, 3);
+  EXPECT_EQ(*ptr.load(), 3);
+  EXPECT_EQ(*expected, 1);
+
+  // Leave no reentrant value for the destructor, even if a check above fails.
+  ptr.store(nullptr);
 }
 
 #if FOLLY_HAS_ATOMIC_SHARED_PTR_HOOKED

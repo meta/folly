@@ -24,6 +24,7 @@ folly_add_library(
     folly_memory_sanitize_leak
     folly_packed_sync_ptr
     folly_synchronization_atomic_util
+    folly_synchronization_detail_sleeper
 )
 
 folly_add_library(

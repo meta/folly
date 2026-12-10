@@ -19,7 +19,11 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <cassert>
 #include <cstdint>
+#include <cstring>
+#include <memory>
+#include <new>
 #include <thread>
 
 #include <folly/PackedSyncPtr.h>
@@ -27,6 +31,7 @@
 #include <folly/concurrency/detail/AtomicSharedPtr-detail.h>
 #include <folly/memory/SanitizeLeak.h>
 #include <folly/synchronization/AtomicUtil.h>
+#include <folly/synchronization/detail/Sleeper.h>
 
 #if (defined(__GLIBCXX__) || FOLLY_HAS_ATOMIC_SHARED_PTR_HOOKED_LIBCXX) && \
     FOLLY_HAS_PACKED_SYNC_PTR
@@ -478,21 +483,101 @@ class atomic_shared_ptr {
 
 #else
 
+/*
+ * Lock-based fallback for platforms without the hooked implementation.
+ *
+ * The std::atomic_* free functions for std::shared_ptr are not used: libc++
+ * implements their compare-exchange by comparing only the control block, but
+ * compare-exchange must also compare the stored pointer.
+ *
+ * The value is kept as the two words of a std::shared_ptr<T>, the stored
+ * pointer and the control-block pointer, which libc++, libstdc++ and the MSVC
+ * STL all lay out in that order and which can be relocated by copying them.
+ * The lowest bit of the control-block pointer, which its alignment leaves
+ * zero, is the lock, so the object is no larger than a std::shared_ptr<T>.
+ *
+ * Every operation takes the lock, so operations on one object are totally
+ * ordered, which satisfies memory_order_seq_cst. The memory_order arguments
+ * are accepted for API compatibility and ignored.
+ *
+ * Values displaced by an operation are destroyed after the lock is released,
+ * so a deleter may use the same atomic_shared_ptr.
+ */
 template <typename T>
 class atomic_shared_ptr {
  private:
-  std::shared_ptr<T> rep_;
+  struct Rep {
+    std::uintptr_t ptr;
+    std::uintptr_t ctrl;
+  };
+  static_assert(sizeof(std::shared_ptr<T>) == sizeof(Rep));
+  static_assert(std::atomic<std::uintptr_t>::is_always_lock_free);
+
+  static constexpr std::uintptr_t kLocked = 1;
+
+  // Accessed only while the lock is held, or by the constructor and the
+  // destructor.
+  mutable std::uintptr_t ptr_ = 0;
+  // The control-block pointer, with kLocked set while the lock is held.
+  mutable std::atomic<std::uintptr_t> ctrl_ = 0;
+
+  // Moves the ownership held by p into the returned Rep and leaves p empty.
+  FOLLY_ALWAYS_INLINE static Rep toRep(std::shared_ptr<T>&& p) noexcept {
+    Rep rep;
+    std::memcpy(&rep, static_cast<const void*>(std::addressof(p)), sizeof(p));
+    assert(rep.ptr == reinterpret_cast<std::uintptr_t>(p.get()));
+    assert((rep.ctrl & kLocked) == 0);
+    ::new (static_cast<void*>(std::addressof(p))) std::shared_ptr<T>();
+    return rep;
+  }
+
+  // Returns a std::shared_ptr<T> that takes over the ownership held by rep.
+  FOLLY_ALWAYS_INLINE static std::shared_ptr<T> fromRep(
+      const Rep& rep) noexcept {
+    std::shared_ptr<T> p;
+    std::memcpy(static_cast<void*>(std::addressof(p)), &rep, sizeof(p));
+    return p;
+  }
+
+  Rep lock() const noexcept {
+    auto ctrl = ctrl_.load(std::memory_order_relaxed);
+    detail::Sleeper sleeper;
+    while (true) {
+      if (ctrl & kLocked) {
+        sleeper.wait();
+        ctrl = ctrl_.load(std::memory_order_relaxed);
+      } else if (ctrl_.compare_exchange_weak(
+                     ctrl,
+                     ctrl | kLocked,
+                     std::memory_order_acquire,
+                     std::memory_order_relaxed)) {
+        return {ptr_, ctrl};
+      }
+    }
+  }
+
+  FOLLY_ALWAYS_INLINE void unlock(const Rep& rep) const noexcept {
+    ptr_ = rep.ptr;
+    ctrl_.store(rep.ctrl, std::memory_order_release);
+  }
 
  public:
   using value_type = std::shared_ptr<T>;
 
   FOLLY_ALWAYS_INLINE atomic_shared_ptr() = default;
   FOLLY_ALWAYS_INLINE atomic_shared_ptr(std::nullptr_t) noexcept {}
-  FOLLY_ALWAYS_INLINE atomic_shared_ptr(std::shared_ptr<T> desired) noexcept
-      : rep_{std::move(desired)} {}
+  FOLLY_ALWAYS_INLINE atomic_shared_ptr(std::shared_ptr<T> desired) noexcept {
+    const auto rep = toRep(std::move(desired));
+    ptr_ = rep.ptr;
+    ctrl_.store(rep.ctrl, std::memory_order_relaxed);
+  }
 
   atomic_shared_ptr(atomic_shared_ptr const&) = delete;
   atomic_shared_ptr(atomic_shared_ptr&&) = delete;
+
+  FOLLY_ALWAYS_INLINE ~atomic_shared_ptr() {
+    fromRep({ptr_, ctrl_.load(std::memory_order_relaxed)});
+  }
 
   FOLLY_ALWAYS_INLINE void operator=(std::nullptr_t) noexcept {
     store(nullptr);
@@ -509,25 +594,28 @@ class atomic_shared_ptr {
     return load();
   }
 
-  FOLLY_ALWAYS_INLINE bool is_lock_free() const noexcept {
-    return atomic_is_lock_free(&rep_);
-  }
+  FOLLY_ALWAYS_INLINE bool is_lock_free() const noexcept { return false; }
 
   FOLLY_ALWAYS_INLINE std::shared_ptr<T> load(
-      std::memory_order order = std::memory_order_seq_cst) const noexcept {
-    return atomic_load_explicit(&rep_, order);
+      std::memory_order = std::memory_order_seq_cst) const noexcept {
+    auto current = fromRep(lock());
+    auto result = current;
+    unlock(toRep(std::move(current)));
+    return result;
   }
 
   FOLLY_ALWAYS_INLINE void store(
       std::shared_ptr<T> desired,
       std::memory_order order = std::memory_order_seq_cst) noexcept {
-    atomic_store_explicit(&rep_, std::move(desired), order);
+    exchange(std::move(desired), order);
   }
 
   FOLLY_ALWAYS_INLINE std::shared_ptr<T> exchange(
       std::shared_ptr<T> desired,
-      std::memory_order order = std::memory_order_seq_cst) noexcept {
-    return atomic_exchange_explicit(&rep_, std::move(desired), order);
+      std::memory_order = std::memory_order_seq_cst) noexcept {
+    const auto previous = lock();
+    unlock(toRep(std::move(desired)));
+    return fromRep(previous);
   }
 
   FOLLY_ALWAYS_INLINE bool compare_exchange_weak(
@@ -535,35 +623,44 @@ class atomic_shared_ptr {
       std::shared_ptr<T> desired,
       std::memory_order success,
       std::memory_order failure) noexcept {
-    return atomic_compare_exchange_weak_explicit(
-        &rep_, &expected, std::move(desired), success, failure);
+    return compare_exchange_strong(
+        expected, std::move(desired), success, failure);
   }
 
   FOLLY_ALWAYS_INLINE bool compare_exchange_weak(
       std::shared_ptr<T>& expected,
       std::shared_ptr<T> desired,
       std::memory_order order = std::memory_order_seq_cst) noexcept {
-    return atomic_compare_exchange_weak_explicit(
-        &rep_, &expected, std::move(desired), order, memory_order_load(order));
+    return compare_exchange_strong(expected, std::move(desired), order);
   }
 
   FOLLY_ALWAYS_INLINE bool compare_exchange_strong(
       std::shared_ptr<T>& expected,
       std::shared_ptr<T> desired,
-      std::memory_order success,
-      std::memory_order failure) noexcept {
-    return atomic_compare_exchange_strong_explicit(
-        &rep_, &expected, std::move(desired), success, failure);
+      std::memory_order,
+      std::memory_order) noexcept {
+    auto current = fromRep(lock());
+    if (current.get() == expected.get() && !current.owner_before(expected) &&
+        !expected.owner_before(current)) {
+      unlock(toRep(std::move(desired)));
+      return true;
+    }
+    auto copy = current;
+    unlock(toRep(std::move(current)));
+    expected.swap(copy);
+    return false;
   }
 
   FOLLY_ALWAYS_INLINE bool compare_exchange_strong(
       std::shared_ptr<T>& expected,
       std::shared_ptr<T> desired,
       std::memory_order order = std::memory_order_seq_cst) noexcept {
-    return atomic_compare_exchange_strong_explicit(
-        &rep_, &expected, std::move(desired), order, memory_order_load(order));
+    return compare_exchange_strong(
+        expected, std::move(desired), order, memory_order_load(order));
   }
 };
+
+static_assert(sizeof(atomic_shared_ptr<int>) == sizeof(std::shared_ptr<int>));
 
 #endif // FOLLY_HAS_ATOMIC_SHARED_PTR_HOOKED
 
