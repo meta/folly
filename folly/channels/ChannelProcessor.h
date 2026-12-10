@@ -108,10 +108,12 @@ class ChannelProcessor {
    * must return a folly::coro::Task<Receiver<InputValueType>>. The onUpdate
    * callback accepts a Try<InputValueType>, and returns a void task. The
    * onUpdate callback can throw a ReinitializeException<InitializeArg> at any
-   * time, which will trigger the initialize function to be run again. In
-   * addition, if either callback throws an exception of type OperationCancelled
-   * or OnClosedException, the channel will be removed. Any other exception
-   * thrown by either callback will terminate the process.
+   * time, which will trigger the initialize function to be run again. Ending
+   * the task with co_yield folly::coro::co_error(ReinitializeException(...))
+   * has the same effect without throwing. In addition, if either callback
+   * throws an exception of type OperationCancelled or OnClosedException, the
+   * channel will be removed. Any other exception thrown by either callback will
+   * terminate the process.
    *
    * If there is an existing channel with the same key, it will be removed
    * before the new channel is added. The old channel's callbacks can check the

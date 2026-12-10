@@ -48,6 +48,7 @@ folly_add_library(
     folly_channels_merge_channel
     folly_channels_rate_limiter
     folly_channels_transform
+    folly_coro_nothrow
     folly_executor
     folly_executors_serial_executor
 )

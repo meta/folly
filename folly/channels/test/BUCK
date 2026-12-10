@@ -29,6 +29,20 @@ fb_dirsync_cpp_unittest(
 )
 
 fb_dirsync_cpp_unittest(
+    name = "channel_processor_no_throw_test",
+    srcs = ["ChannelProcessorNoThrowTest.cpp"],
+    target_compatible_with = ["ovr_config//runtime:fbcode"],
+    deps = [
+        "//folly:scope_guard",
+        "//folly/channels:channel_processor",
+        "//folly/coro:error",
+        "//folly/debugging/exception_tracer:exception_tracer_callbacks",
+        "//folly/executors:manual_executor",
+        "//folly/portability:gmock",
+    ],
+)
+
+fb_dirsync_cpp_unittest(
     name = "channel_test",
     srcs = ["ChannelTest.cpp"],
     labels = ["slow"],

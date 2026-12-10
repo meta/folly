@@ -43,6 +43,7 @@ fb_dirsync_cpp_library(
         ":transform",
         "//folly:executor",
         "//folly/channels/detail:intrusive_ptr",
+        "//folly/coro:nothrow",
         "//folly/executors:serial_executor",
     ],
 )

@@ -22,6 +22,7 @@
 #include <folly/channels/MergeChannel.h>
 #include <folly/channels/Transform.h>
 #include <folly/channels/detail/IntrusivePtr.h>
+#include <folly/coro/Nothrow.h>
 #include <folly/executors/SerialExecutor.h>
 
 namespace folly {
@@ -248,27 +249,27 @@ class ChannelProcessorImpl {
     folly::coro::Task<Receiver<InputValueType>> initialize(
         InitializeArg initializeArg) {
       if constexpr (std::is_same_v<ChannelState, NoChannelState>) {
-        co_return co_await catchNonCoroException([&] {
+        co_return co_await folly::coro::co_nothrow(catchNonCoroException([&] {
           return std::get<InitializeFunc>(*this)(std::move(initializeArg));
-        });
+        }));
       } else {
-        co_return co_await catchNonCoroException([&] {
+        co_return co_await folly::coro::co_nothrow(catchNonCoroException([&] {
           return std::get<InitializeFunc>(*this)(
               std::move(initializeArg), std::get<ChannelState>(*this));
-        });
+        }));
       }
     }
 
     folly::coro::Task<void> onUpdate(Try<InputValueType> value) {
       if constexpr (std::is_same_v<ChannelState, NoChannelState>) {
-        co_await catchNonCoroException([&] {
+        co_await folly::coro::co_nothrow(catchNonCoroException([&] {
           return std::get<OnUpdateFunc>(*this)(std::move(value));
-        });
+        }));
       } else {
-        co_await catchNonCoroException([&] {
+        co_await folly::coro::co_nothrow(catchNonCoroException([&] {
           return std::get<OnUpdateFunc>(*this)(
               std::move(value), std::get<ChannelState>(*this));
-        });
+        }));
       }
     }
 
