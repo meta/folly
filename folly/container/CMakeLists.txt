@@ -293,6 +293,7 @@ if (FOLLY_HAVE_OPENSSL)
         folly_function
         folly_hash_unique_hash_key
         folly_lang_bits
+        folly_memory_sanitize_leak
     )
     set_property(
       GLOBAL

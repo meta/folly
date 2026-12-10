@@ -35,6 +35,7 @@
 #include <folly/container/Reserve.h>
 #include <folly/hash/UniqueHashKey.h>
 #include <folly/lang/Bits.h>
+#include <folly/memory/SanitizeLeak.h>
 
 namespace folly {
 
@@ -206,6 +207,8 @@ class RegexMatchCacheDynamicBitset {
     std::memset(newdata + buf2size / wordbits, 0, (newsize - buf2size) / 8);
     if (!(to_signed(data_) < 0)) {
       auto const data = new bit_span<uintptr_t>{newdata, newsize};
+      // data_ holds this pointer tagged, which LSAN cannot recognize.
+      annotate_object_leaked(data);
       assert(!(reinterpret_cast<uintptr_t>(data) & 1));
       data_ = (reinterpret_cast<uintptr_t>(data) >> 1) | ~(~uintptr_t(0) >> 1);
       return *data;
@@ -222,6 +225,7 @@ class RegexMatchCacheDynamicBitset {
       data_ = 0;
     } else {
       auto const data = reinterpret_cast<bit_span<uintptr_t>*>(data_ << 1);
+      annotate_object_collected(data);
       delete[] data->data;
       delete data;
       data_ = 0;

@@ -338,6 +338,7 @@ fb_dirsync_cpp_library(
         "//folly:function",
         "//folly/hash:unique_hash_key",
         "//folly/lang:bits",
+        "//folly/memory:sanitize_leak",
     ],
 )
 
