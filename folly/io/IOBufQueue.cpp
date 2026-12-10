@@ -245,6 +245,19 @@ void IOBufQueue::append(IOBufQueue& other, bool pack, bool allowTailReuse) {
 }
 
 void IOBufQueue::append(const void* buf, size_t len) {
+  if (len != 0 && head_ != nullptr) [[likely]] {
+    flushCache();
+    IOBuf* last = head_->prev();
+    if (len <= last->tailroom() && !last->isSharedOne()) [[likely]] {
+      memcpy(last->writableTail(), buf, len);
+      last->append(len);
+      chainLength_ += len;
+      tailStart_ = last->writableTail();
+      cachePtr_->cachedRange = std::pair<uint8_t*, uint8_t*>(
+          tailStart_, tailStart_ + last->tailroom());
+      return;
+    }
+  }
   auto guard = updateGuard();
   auto src = static_cast<const uint8_t*>(buf);
   while (len != 0) {

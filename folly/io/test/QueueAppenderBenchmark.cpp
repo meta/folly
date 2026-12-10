@@ -95,6 +95,37 @@ BENCHMARK(append, iters) {
   }
 }
 
+void appendBytesBench(int64_t iters, size_t size) {
+  constexpr size_t kNumAppendPerIter = 1024;
+  std::string data;
+  BENCHMARK_SUSPEND {
+    data = std::string(size, 'f');
+  }
+  while (iters--) {
+    folly::IOBufQueue queue;
+    for (size_t i = 0; i < kNumAppendPerIter; ++i) {
+      queue.append(data.data(), data.size());
+    }
+    folly::doNotOptimizeAway(queue.move());
+  }
+}
+
+BENCHMARK(append_bytes_16b, iters) {
+  appendBytesBench(iters, 16);
+}
+
+BENCHMARK(append_bytes_64b, iters) {
+  appendBytesBench(iters, 64);
+}
+
+BENCHMARK(append_bytes_256b, iters) {
+  appendBytesBench(iters, 256);
+}
+
+BENCHMARK(append_bytes_1024b, iters) {
+  appendBytesBench(iters, 1024);
+}
+
 void preallocate_postallocate_bench(int64_t iters, size_t size) {
   std::string data;
   BENCHMARK_SUSPEND {
