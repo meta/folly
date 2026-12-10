@@ -36,7 +36,7 @@ cdef extern from "folly/python/AsyncioExecutor.h" namespace "folly::python":
         int fileno()
         cStats stats()
         @staticmethod
-        unique_ptr[cNotificationQueueAsyncioExecutor, cDeleter] create()
+        unique_ptr[cNotificationQueueAsyncioExecutor, cDeleter] create() except +
 
 cdef extern from "folly/python/ProactorExecutor.h" namespace "folly::python":
     cdef cppclass cProactorExecutorDeleter "folly::python::ProactorExecutor::Deleter":

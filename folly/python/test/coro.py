@@ -18,6 +18,7 @@
 import asyncio
 import concurrent.futures
 import sys
+import threading
 import unittest
 
 from folly.python.test import simplebridgecoro
@@ -33,6 +34,28 @@ class FuturesTest(unittest.IsolatedAsyncioTestCase):
         fut: concurrent.futures.Future[int] = concurrent.futures.Future()
         with self.assertRaises(RuntimeError):
             await asyncio.to_thread(simplebridgecoro.get_value_x5_coro_into, fut, 1337)
+        self.assertFalse(fut.done())
+
+    async def test_bridge_coro_refuses_a_cached_closed_loop(self) -> None:
+        # The loop's executor is cached while it runs, then the loop is closed
+        # while still set.
+        errors: list[type[BaseException]] = []
+        fut: concurrent.futures.Future[int] = concurrent.futures.Future()
+
+        def bridge_on_cached_closed_loop() -> None:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            loop.run_until_complete(simplebridgecoro.get_value_x5_coro(1))
+            loop.close()
+            try:
+                simplebridgecoro.get_value_x5_coro_into(fut, 1337)
+            except RuntimeError as ex:
+                errors.append(type(ex))
+
+        thread = threading.Thread(target=bridge_on_cached_closed_loop)
+        thread.start()
+        thread.join()
+        self.assertEqual(errors, [RuntimeError])
         self.assertFalse(fut.done())
 
     async def test_bridge_coro_with_null_executor(self) -> None:

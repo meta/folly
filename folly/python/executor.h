@@ -47,6 +47,8 @@ void FOLLY_PYTHON_EXECUTOR_API
 assign_funcs(AsyncioExecutor* (*)(int), int (*)(PyObject*, AsyncioExecutor*));
 } // namespace executor_detail
 
+// getExecutor() and setExecutorForLoop() throw if `folly.executor` cannot be
+// imported.
 FOLLY_PYTHON_EXECUTOR_API folly::Executor* getExecutor();
 
 namespace detail {

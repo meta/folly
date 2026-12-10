@@ -17,6 +17,7 @@ import sys
 
 from folly.executor_detail cimport assign_funcs
 from libcpp.memory cimport make_unique, unique_ptr
+from libcpp.utility cimport move
 from cython.operator cimport dereference as deref
 from weakref import WeakKeyDictionary
 from cpython.ref cimport PyObject
@@ -36,7 +37,7 @@ cdef class NotificationQueueAsyncioExecutor(AsyncioExecutor):
     cdef bool driveBeforeDealloc
 
     def __cinit__(self, driveBeforeDealloc = False):
-        self.cQ = cNotificationQueueAsyncioExecutor.create()
+        self.cQ = move(cNotificationQueueAsyncioExecutor.create())
         self._executor = self.cQ.get()
         self.driveBeforeDealloc = driveBeforeDealloc
 
@@ -118,6 +119,12 @@ cdef cAsyncioExecutor* get_running_executor_drive(
         else:
             loop = asyncio.get_event_loop()
     except RuntimeError:
+        return NULL
+    # A closed loop never drives its executor again, so work queued on it would
+    # never run. An executor that cannot be created (no file descriptor for
+    # its eventfd, or its pipe where eventfd is unavailable) raises in
+    # __cinit__ and also ends in NULL here, with the error reported.
+    if loop.is_closed():
         return NULL
     try:
         executor = <AsyncioExecutor>(loop_to_q[loop])

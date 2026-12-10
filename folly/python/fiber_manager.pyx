@@ -76,6 +76,8 @@ cdef cFiberManager* get_fiber_manager_impl(const cFiberManagerOptions& opts) noe
         loop = asyncio.get_event_loop()
     except RuntimeError:
         return NULL
+    if loop.is_closed():
+        return NULL
     cdef FiberManager manager = None
 
     if last_loop is not None and loop is last_loop():
@@ -86,7 +88,7 @@ cdef cFiberManager* get_fiber_manager_impl(const cFiberManagerOptions& opts) noe
         except KeyError:
             manager = FiberManager()
             manager.init(opts)
-            # A closed loop that is still set yields no executor.
+            # The loop's executor could not be created.
             if manager.cExecutor == NULL:
                 return NULL
             loop_to_controller[loop] = manager

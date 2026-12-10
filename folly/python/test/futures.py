@@ -17,10 +17,18 @@
 
 import asyncio
 import concurrent.futures
+import os
 import sys
 import threading
 import unittest
 from sys import platform
+
+if not platform.startswith("win"):
+    import resource
+
+    import folly.fiber_manager
+
+import folly.executor
 
 # pyre-fixme[21]: Could not find name `simplebridge` in `folly.python.test`.
 from folly.python.test import simplebridge
@@ -100,8 +108,9 @@ class Futures(unittest.IsolatedAsyncioTestCase):
             await simplebridge.get_value_x5(0)
 
     # Folly fibers are not supported on Windows, so this test only exists
-    # on other platforms instead of skipping there.
-    if not platform.startswith("win"):
+    # on other platforms instead of skipping there. The block holds every
+    # non-Windows test, hence its complexity.
+    if not platform.startswith("win"):  # noqa: C901
 
         async def test_bridge_fibers(self):
             val = 1337
@@ -133,3 +142,81 @@ class Futures(unittest.IsolatedAsyncioTestCase):
                 [RuntimeError],
             )
             self.assertFalse(fut.done())
+
+        async def test_bridges_refuse_a_cached_closed_loop(self):
+            # The loop's executor and fiber manager are cached while it runs,
+            # then the loop is closed while still set.
+            def bridge_on_cached_closed_loop(prime, bridge, fut):
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                loop.run_until_complete(prime(1))
+                loop.close()
+                bridge(fut, 1337)
+
+            for prime, bridge in (
+                (simplebridge.get_value_x5, simplebridge.get_value_x5_into),
+                (
+                    simplebridge.get_value_x5_fibers,
+                    simplebridge.get_value_x5_fibers_into,
+                ),
+            ):
+                with self.subTest(bridge=bridge.__name__):
+                    fut = concurrent.futures.Future()
+                    self.assertEqual(
+                        _errors_without_event_loop(
+                            bridge_on_cached_closed_loop, prime, bridge, fut
+                        ),
+                        [RuntimeError],
+                    )
+                    self.assertFalse(fut.done())
+
+        async def test_bridges_when_the_executor_cannot_be_created(self):
+            # With no free file descriptor, creating the loop's executor fails
+            # in eventfd, or in pipe where eventfd is unavailable.
+            def bridge_with_no_free_fd(bridge_into, bridge, fut, results):
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                unraisable = []
+                previous_hook = sys.unraisablehook
+                sys.unraisablehook = unraisable.append
+                soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+                lowest_free = os.open(os.devnull, os.O_RDONLY)
+                os.close(lowest_free)
+                resource.setrlimit(resource.RLIMIT_NOFILE, (lowest_free, hard))
+                try:
+                    bridge_into(fut, 1337)
+                except RuntimeError as ex:
+                    results["error"] = ex
+                finally:
+                    resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+                    sys.unraisablehook = previous_hook
+                results["reported"] = [str(u.exc_value) for u in unraisable]
+                results["cached"] = (
+                    loop in folly.executor.loop_to_q
+                    or loop in folly.fiber_manager.loop_to_controller
+                )
+                results["after"] = loop.run_until_complete(bridge(2))
+                loop.close()
+
+            for bridge_into, bridge in (
+                (simplebridge.get_value_x5_into, simplebridge.get_value_x5),
+                (
+                    simplebridge.get_value_x5_fibers_into,
+                    simplebridge.get_value_x5_fibers,
+                ),
+            ):
+                with self.subTest(bridge=bridge_into.__name__):
+                    fut = concurrent.futures.Future()
+                    results = {}
+                    thread = threading.Thread(
+                        target=bridge_with_no_free_fd,
+                        args=(bridge_into, bridge, fut, results),
+                    )
+                    thread.start()
+                    thread.join()
+                    self.assertIsInstance(results.get("error"), RuntimeError)
+                    self.assertEqual(len(results["reported"]), 1)
+                    self.assertIn("NotificationQueue", results["reported"][0])
+                    self.assertFalse(results["cached"])
+                    self.assertEqual(results["after"], 10)
+                    self.assertFalse(fut.done())

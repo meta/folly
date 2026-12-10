@@ -144,7 +144,7 @@ class DroppableAsyncioExecutor : public AsyncioExecutor {
   using PtrType = std::unique_ptr<Derived, Deleter>;
 
   template <typename... Args>
-  static PtrType create(Args&&... args) noexcept {
+  static PtrType create(Args&&... args) {
     return PtrType(new Derived(std::forward<Args>(args)...), Deleter());
   }
 };
@@ -156,11 +156,14 @@ class NotificationQueueAsyncioExecutor
   using Func = folly::Func;
   using Clock = folly::chrono::coarse_steady_clock;
 
-  NotificationQueueAsyncioExecutor() noexcept
-      : driveTimeSlice_(getDefaultTimeSlice()) {}
+  NotificationQueueAsyncioExecutor() : driveTimeSlice_(getDefaultTimeSlice()) {
+    releaseIfConstructionFails_.constructed = true;
+  }
   explicit NotificationQueueAsyncioExecutor(
-      std::chrono::milliseconds driveTimeSlice) noexcept
-      : driveTimeSlice_(driveTimeSlice) {}
+      std::chrono::milliseconds driveTimeSlice)
+      : driveTimeSlice_(driveTimeSlice) {
+    releaseIfConstructionFails_.constructed = true;
+  }
 
   // Ordered before `queue_` is destroyed, which a base destructor would not be.
   ~NotificationQueueAsyncioExecutor() override { invalidateWeakHandle(); }
@@ -218,6 +221,27 @@ class NotificationQueueAsyncioExecutor
   const Stats& stats() const { return stats_; }
 
  private:
+  // queue_ throws if it cannot create its eventfd (or its pipe where eventfd is
+  // unavailable). drop() never runs then, so release the creator's keep-alive
+  // here for ~AsyncioExecutor's check.
+  struct ReleaseIfConstructionFails {
+    explicit ReleaseIfConstructionFails(NotificationQueueAsyncioExecutor& owner)
+        : executor(owner) {}
+    ReleaseIfConstructionFails(const ReleaseIfConstructionFails&) = delete;
+    ReleaseIfConstructionFails(ReleaseIfConstructionFails&&) = delete;
+    ReleaseIfConstructionFails& operator=(const ReleaseIfConstructionFails&) =
+        delete;
+    ReleaseIfConstructionFails& operator=(ReleaseIfConstructionFails&&) =
+        delete;
+    ~ReleaseIfConstructionFails() {
+      if (!constructed) {
+        executor.keepAliveRelease();
+      }
+    }
+    NotificationQueueAsyncioExecutor& executor;
+    bool constructed = false;
+  };
+  ReleaseIfConstructionFails releaseIfConstructionFails_{*this};
   folly::NotificationQueue<Func> queue_;
   folly::NotificationQueue<Func>::SimpleConsumer consumer_{queue_};
 
