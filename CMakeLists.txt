@@ -1646,6 +1646,10 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     InlineFunctionRefTest.cpp
     DIRECTORY
     system/os/linux/glibc/test/
+    BENCHMARK
+    system_os_linux_glibc_rseq_bench
+    SOURCES
+    RseqBench.cpp
     TEST
     system_os_linux_glibc_rseq_test
     SOURCES

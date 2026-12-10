@@ -1,7 +1,20 @@
+load("@fbsource//tools/build_defs/dirsync:fb_dirsync_cpp_benchmark.bzl", "fb_dirsync_cpp_benchmark")
 load("@fbsource//tools/build_defs/dirsync:fb_dirsync_cpp_unittest.bzl", "fb_dirsync_cpp_unittest")
 load("@fbsource//xplat/pfh/triage_InfrastructureSupermoduleOptou:DEFS.bzl", "triage_InfrastructureSupermoduleOptou")
 
 oncall("fbcode_entropy_wardens_folly")
+
+fb_dirsync_cpp_benchmark(
+    name = "rseq_bench",
+    srcs = ["RseqBench.cpp"],
+    deps = [
+        "//folly:benchmark",
+        "//folly:c_portability",
+        "//folly/init:init",
+        "//folly/lang:keep",
+        "//folly/system/os/linux/glibc:rseq",
+    ],
+)
 
 fb_dirsync_cpp_unittest(
     name = "rseq_test",
