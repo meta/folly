@@ -98,3 +98,32 @@ BENCHMARK_PARAM(BENCHFUN(pushBack), 1024)
 BENCHMARK_PARAM(BENCHFUN(pushBack), 10240)
 BENCHMARK_PARAM(BENCHFUN(pushBack), 102400)
 BENCHMARK_PARAM(BENCHFUN(pushBack), 1024000)
+
+void BENCHFUN(copyCtor)(int iters, int size) {
+  BenchmarkSuspender braces;
+  VECTOR const src(size_t(size), randomObject<VECTOR::value_type>());
+  braces.dismissing([&]() {
+    for (int i = 0; i < iters; ++i) {
+      VECTOR v(src);
+      doNotOptimizeAway(&v);
+    }
+  });
+}
+BENCHMARK_PARAM(BENCHFUN(copyCtor), 16)
+BENCHMARK_PARAM(BENCHFUN(copyCtor), 128)
+BENCHMARK_PARAM(BENCHFUN(copyCtor), 1024)
+
+void BENCHFUN(listRangeCtor)(int iters, int size) {
+  BenchmarkSuspender braces;
+  std::list<VECTOR::value_type> const src(
+      size_t(size), randomObject<VECTOR::value_type>());
+  braces.dismissing([&]() {
+    for (int i = 0; i < iters; ++i) {
+      VECTOR v(src.begin(), src.end());
+      doNotOptimizeAway(&v);
+    }
+  });
+}
+BENCHMARK_PARAM(BENCHFUN(listRangeCtor), 16)
+BENCHMARK_PARAM(BENCHFUN(listRangeCtor), 128)
+BENCHMARK_PARAM(BENCHFUN(listRangeCtor), 1024)
