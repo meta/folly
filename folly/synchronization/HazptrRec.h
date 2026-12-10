@@ -17,11 +17,30 @@
 #pragma once
 
 #include <atomic>
+#include <type_traits>
 
 #include <folly/concurrency/CacheLocality.h>
 #include <folly/synchronization/Hazptr-fwd.h>
 
 namespace folly {
+
+#if FOLLY_HAZPTR_USE_POP_SIGNALS
+namespace detail {
+
+/// Private slot copied into pub by the handler.
+/// next is owner-only; a same-thread signal does not run beside the owner.
+struct HazptrPopActive {
+  std::atomic<const void*> priv{nullptr};
+  std::atomic<HazptrPopActive*> next{nullptr};
+  std::atomic<const void*>* pub{nullptr};
+  bool linked{false};
+};
+
+void hazptr_pop_activate(HazptrPopActive* node);
+void hazptr_pop_deactivate(HazptrPopActive* node) noexcept;
+
+} // namespace detail
+#endif
 
 /**
  *  hazptr_rec:
@@ -30,13 +49,18 @@ namespace folly {
  */
 template <template <typename> class Atom>
 class alignas(hardware_destructive_interference_size) hazptr_rec {
-  Atom<const void*> hazptr_{nullptr}; // the hazard pointer
+  Atom<const void*> hazptr_{nullptr}; // published hazard pointer
   hazptr_domain<Atom>* domain_;
   //  Cached from the domain so that releasing a hazard pointer does not have
   //  to load the domain, which is on a different cache line, just to find out
   //  whether the thread cache applies.
   const bool domainIsDefaultDomain_;
   hazptr_rec* nextAvail_{nullptr}; // Next available hazard pointer.
+
+#if FOLLY_HAZPTR_USE_POP_SIGNALS
+  // Own cache line so a reader store does not bounce hazptr_.
+  alignas(hardware_destructive_interference_size) detail::HazptrPopActive pop_{};
+#endif
 
   friend class hazptr_domain<Atom>;
   friend class hazptr_holder<Atom>;
@@ -48,7 +72,15 @@ class alignas(hardware_destructive_interference_size) hazptr_rec {
   friend hazptr_array<M, A> make_hazard_pointer_array();
 
   hazptr_rec(hazptr_domain<Atom>* domain, bool domainIsDefaultDomain) noexcept
-      : domain_{domain}, domainIsDefaultDomain_{domainIsDefaultDomain} {}
+      : domain_{domain}, domainIsDefaultDomain_{domainIsDefaultDomain} {
+#if FOLLY_HAZPTR_USE_POP_SIGNALS
+    if constexpr (std::is_same<
+                      Atom<const void*>,
+                      std::atomic<const void*>>::value) {
+      pop_.pub = &hazptr_;
+    }
+#endif
+  }
 
   const void* hazptr(std::memory_order order) const noexcept {
     return hazptr_.load(order);
@@ -79,6 +111,18 @@ class alignas(hardware_destructive_interference_size) hazptr_rec {
     //  removed from the list of retired pointers. From this synchronization,
     //  all modifications to that object during the critical section in the
     //  reader thread happen-before reclamation in the reclaimer thread.
+#if FOLLY_HAZPTR_USE_POP_SIGNALS
+    // std::atomic only. DeterministicAtomic cannot run in the handler.
+    if constexpr (std::is_same<
+                      Atom<const void*>,
+                      std::atomic<const void*>>::value) {
+      // Signal fence so earlier writes cannot sink past a null store.
+      std::atomic_signal_fence(std::memory_order_seq_cst);
+      pop_.priv.store(p, std::memory_order_relaxed);
+      std::atomic_signal_fence(std::memory_order_seq_cst);
+      return;
+    }
+#endif
     if constexpr (detail::hazptr_prefer_fence_light) {
       asymmetric_thread_fence_traits<Atom>::light(std::memory_order_release);
       hazptr_.store(p, std::memory_order_relaxed);
@@ -86,6 +130,24 @@ class alignas(hardware_destructive_interference_size) hazptr_rec {
       hazptr_.store(p, std::memory_order_release);
     }
   }
+
+#if FOLLY_HAZPTR_USE_POP_SIGNALS
+  void pop_activate() {
+    if constexpr (std::is_same<
+                      Atom<const void*>,
+                      std::atomic<const void*>>::value) {
+      detail::hazptr_pop_activate(&pop_);
+    }
+  }
+
+  void pop_deactivate() noexcept {
+    if constexpr (std::is_same<
+                      Atom<const void*>,
+                      std::atomic<const void*>>::value) {
+      detail::hazptr_pop_deactivate(&pop_);
+    }
+  }
+#endif
 
   hazptr_rec<Atom>* next_avail() { return nextAvail_; }
 

@@ -99,8 +99,20 @@ class alignas(hardware_constructive_interference_size) hazptr_tc {
   std::vector<Entry> vec_;
 
  public:
-  hazptr_tc() : vec_(kCapacity) {}
-  ~hazptr_tc() { evict(); }
+  hazptr_tc() : vec_(kCapacity) {
+#if FOLLY_HAZPTR_USE_POP_SIGNALS
+    // Construct ping_rec first so it outlives every hazptr_tc.
+    // Both Atoms register; the thread is linked only once.
+    detail::hazptr_ping_register_thread();
+#endif
+  }
+  ~hazptr_tc() {
+    // Drop cached hazard pointers while this thread is still registered.
+    evict();
+#if FOLLY_HAZPTR_USE_POP_SIGNALS
+    detail::hazptr_ping_deregister_thread();
+#endif
+  }
 
   hazptr_tc(const hazptr_tc&) = delete;
   hazptr_tc(hazptr_tc&&) = delete;

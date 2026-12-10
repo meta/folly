@@ -202,6 +202,15 @@ endif ()
 # Defined before folly-deps, which requires gflags only for these.
 option(BUILD_TESTS "If enabled, compile the tests." OFF)
 option(BUILD_BENCHMARKS "If enabled, compile the benchmarks." OFF)
+option(
+  FOLLY_HAZPTR_USE_POP_SIGNALS
+  "If enabled, hazptr reclamation pings readers with SIGUSR1. Linux only."
+  OFF
+)
+# Before add_subdirectory(folly) so the library and tests share this flag.
+if (FOLLY_HAZPTR_USE_POP_SIGNALS)
+  add_compile_definitions(FOLLY_HAZPTR_USE_POP_SIGNALS=1)
+endif ()
 
 include(folly-deps) # Find the required packages
 

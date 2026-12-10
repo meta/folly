@@ -328,6 +328,12 @@ class hazptr_domain {
       head = rec;
     }
     DCHECK(head);
+#if FOLLY_HAZPTR_USE_POP_SIGNALS
+    // Link before the caller writes a private slot.
+    for (Rec* rec = head; rec != nullptr; rec = rec->next_avail()) {
+      rec->pop_activate();
+    }
+#endif
     return head;
   }
 
@@ -335,6 +341,9 @@ class hazptr_domain {
   void release_hprec(Rec* hprec) noexcept {
     DCHECK(hprec);
     DCHECK(hprec->next_avail() == nullptr);
+#if FOLLY_HAZPTR_USE_POP_SIGNALS
+    hprec->pop_deactivate();
+#endif
     push_available_hprecs(hprec, hprec);
   }
 
@@ -343,6 +352,11 @@ class hazptr_domain {
     DCHECK(head);
     DCHECK(tail);
     DCHECK(tail->next_avail() == nullptr);
+#if FOLLY_HAZPTR_USE_POP_SIGNALS
+    for (Rec* rec = head; rec != nullptr; rec = rec->next_avail()) {
+      rec->pop_deactivate();
+    }
+#endif
     push_available_hprecs(head, tail);
   }
 
@@ -409,7 +423,11 @@ class hazptr_domain {
     }
     int rcount = exchange_count(0);
     if (rcount < 0) {
+#if FOLLY_HAZPTR_USE_POP_SIGNALS
+      // Do not put a deficit back; it would stall later reclamation.
+#else
       add_count(rcount);
+#endif
       return 0;
     }
     return rcount;
@@ -601,16 +619,43 @@ class hazptr_domain {
       Obj* untagged[kNumShards];
       Obj* tagged[kNumShards];
       bool done = true;
-      if (extract_retired_objects(untagged, tagged)) {
+      bool extracted = extract_retired_objects(untagged, tagged);
+      if (extracted) {
+#if FOLLY_HAZPTR_USE_POP_SIGNALS
+        // The caller is not signaled.
+        detail::hazptr_ping_all_threads();
+#else
         /*** Full fence ***/ asymmetric_thread_fence_heavy(
             std::memory_order_seq_cst);
+#endif
         Set hs = load_hazptr_vals();
         rcount -= match_tagged(tagged, hs);
         rcount -= match_reclaim_untagged(untagged, hs, done);
       }
+#if FOLLY_HAZPTR_USE_POP_SIGNALS
+      // Floor a negative count at 0 so a deficit cannot stall reclamation.
+      // Drop a leftover positive count when both retired lists are empty.
+      if (rcount > 0 && !extracted && untagged_empty() && tagged_empty()) {
+        rcount = 0;
+      } else if (rcount < 0) {
+        int c = load_count();
+        while (true) {
+          long long next = static_cast<long long>(c) + rcount;
+          if (next < 0) {
+            next = 0;
+          }
+          if (cas_count(c, static_cast<int>(next))) {
+            break;
+          }
+        }
+      } else if (rcount > 0) {
+        add_count(rcount);
+      }
+#else
       if (rcount) {
         add_count(rcount);
       }
+#endif
       rcount = check_count_threshold();
       if (rcount == 0 && done) {
         break;

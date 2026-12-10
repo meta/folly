@@ -35,6 +35,15 @@
 #define FOLLY_HAZPTR_THR_LOCAL true
 #endif
 
+/// When 1, reclamation pings registered threads with SIGUSR1. Linux only.
+#ifndef FOLLY_HAZPTR_USE_POP_SIGNALS
+#define FOLLY_HAZPTR_USE_POP_SIGNALS 0
+#endif
+#if FOLLY_HAZPTR_USE_POP_SIGNALS && !defined(__linux__)
+#undef FOLLY_HAZPTR_USE_POP_SIGNALS
+#define FOLLY_HAZPTR_USE_POP_SIGNALS 0
+#endif
+
 namespace folly {
 
 namespace detail {
@@ -50,6 +59,13 @@ namespace detail {
 /// stores (TSO), asymmetric fences elsewhere.
 constexpr inline bool hazptr_prefer_fence_light =
     !atomic_arch_mm_is_tso_v && kIsLinux && !kIsSanitizeThread;
+
+#if FOLLY_HAZPTR_USE_POP_SIGNALS
+void hazptr_ping_register_thread();
+void hazptr_ping_deregister_thread();
+/// Replaces asymmetric_thread_fence_heavy. Does not signal the caller.
+void hazptr_ping_all_threads();
+#endif
 
 } // namespace detail
 
