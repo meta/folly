@@ -49,6 +49,7 @@ class EventBaseThread {
   EventBaseThread& operator=(EventBaseThread&&) noexcept;
 
   EventBase* getEventBase() const;
+  std::optional<std::thread::native_handle_type> getNativeHandle() const;
 
   bool running() const;
   void start(folly::StringPiece threadName = folly::StringPiece());

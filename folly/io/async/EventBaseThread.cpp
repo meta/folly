@@ -50,6 +50,14 @@ EventBase* EventBaseThread::getEventBase() const {
   return th_ ? th_->getEventBase() : nullptr;
 }
 
+std::optional<std::thread::native_handle_type>
+EventBaseThread::getNativeHandle() const {
+  if (!th_) {
+    return std::nullopt;
+  }
+  return th_->getNativeHandle();
+}
+
 bool EventBaseThread::running() const {
   return !!th_;
 }
