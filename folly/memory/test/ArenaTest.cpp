@@ -452,6 +452,29 @@ TEST(Arena, MergeIntoUntouchedArena) {
   EXPECT_EQ('x', *live);
 }
 
+TEST(Arena, SizeLimitDoesNotUnderflowAfterMergeOrRounding) {
+  // Merging an arena whose allocated bytes exceed the destination sizeLimit
+  // must not cause sizeLimit_ - totalAllocatedSize_ to wrap on the next
+  // allocation and defeat the limit.
+  constexpr size_t blockSize = 1024;
+  constexpr size_t limit = 2048;
+  SysArena dst(blockSize, limit);
+  SysArena src(blockSize);
+  alloc(src, 4096);
+  dst.merge(std::move(src));
+  EXPECT_GT(dst.totalSize() - sizeof(SysArena), limit);
+  EXPECT_THROW(alloc(dst, 1024 * 1024), std::bad_alloc);
+
+  // A normal block whose goodMallocSize() rounds above sizeLimit must not
+  // sneak past the limit and wrap subsequent budget checks either.
+  constexpr size_t rawNeeded = 1000 + SysArena::kBlockOverhead;
+  const size_t rounded = goodMallocSize(rawNeeded);
+  if (rounded > rawNeeded) {
+    SysArena tight(1000, rawNeeded);
+    EXPECT_THROW(alloc(tight, 1), std::bad_alloc);
+  }
+}
+
 int main(int argc, char* argv[]) {
   testing::InitGoogleTest(&argc, argv);
   folly::gflags::ParseCommandLineFlags(&argc, &argv, true);

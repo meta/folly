@@ -30,14 +30,16 @@ void* Arena<Alloc>::allocateSlow(size_t size) {
 
   const bool large = size > minBlockSize();
   size_t allocSize;
-  if (!checked_add(
-          &allocSize,
-          std::max(size, minBlockSize()),
-          large ? headerSize<LargeBlock>() : headerSize<Block>())) {
-    throw_exception<std::bad_alloc>();
+  if (large) {
+    if (!checked_add(&allocSize, size, headerSize<LargeBlock>())) {
+      throw_exception<std::bad_alloc>();
+    }
+  } else {
+    allocSize = blockGoodAllocSize();
   }
   if (sizeLimit_ != kNoSizeLimit &&
-      allocSize > sizeLimit_ - totalAllocatedSize_) {
+      (totalAllocatedSize_ >= sizeLimit_ ||
+       allocSize > sizeLimit_ - totalAllocatedSize_)) {
     throw_exception<std::bad_alloc>();
   }
 
@@ -53,7 +55,6 @@ void* Arena<Alloc>::allocateSlow(size_t size) {
     // Will allocate more than size bytes if convenient
     // (via ArenaAllocatorTraits::goodSize()) as we'll try to pack small
     // allocations in this block.
-    allocSize = blockGoodAllocSize();
     void* mem = AllocTraits::allocate(alloc(), allocSize);
     auto blk = new (mem) Block();
     start = align(blk->start());
