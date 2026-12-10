@@ -21,7 +21,6 @@
 #include <utility>
 
 #ifdef Py_GIL_DISABLED
-#include <chrono>
 #include <latch>
 #include <thread>
 #include <vector>
@@ -80,9 +79,22 @@ class MockCythonImport {
 class ImportCacheTest : public testing::Test {
  public:
   void SetUp() override {
-    Py_Initialize();
     mainThreadState_ = PyEval_SaveThread();
     MockCythonImport::getInstance().reset();
+#ifdef Py_GIL_DISABLED
+    // With the GIL enabled at run time (for example PYTHON_GIL=1) the racing
+    // tests hang rather than fail, so stop here with the reason instead.
+    PythonThreadState gil;
+    PyObject* const isGilEnabled = PySys_GetObject("_is_gil_enabled");
+    ASSERT_NE(nullptr, isGilEnabled);
+    PyObject* const enabled = PyObject_CallNoArgs(isGilEnabled);
+    ASSERT_NE(nullptr, enabled);
+    int const gilEnabled = PyObject_IsTrue(enabled);
+    Py_DECREF(enabled);
+    ASSERT_EQ(0, gilEnabled) << "the GIL is enabled at run time";
+    ASSERT_TRUE(PyGC_IsEnabled())
+        << "the racing tests wait on a collection stopping the world";
+#endif
   }
 
   void TearDown() override { PyEval_RestoreThread(mainThreadState_); }
@@ -120,21 +132,15 @@ TEST_F(ImportCacheTest, allowsRecursiveImportFromSameThread) {
 }
 
 #ifdef Py_GIL_DISABLED
-// Only meaningful without the GIL: with it, the second caller cannot enter the
-// import while the first is still inside it.
-TEST_F(ImportCacheTest, initializesOnceWhenThreadsRace) {
-  auto& mock = MockCythonImport::getInstance();
-  import_cache_nocapture cache{MockCythonImport::import};
+constexpr size_t kRacingCallers = 4;
 
-  // Stay inside the import long enough for the other callers to pile up.
-  mock.onImport([] {
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    return 0;
-  });
-
-  constexpr size_t kRacingCallers = 4;
+// Calls the cache from several attached threads at once and returns how many
+// of the calls succeeded.
+size_t callFromRacingThreads(import_cache_nocapture const& cache) {
   std::latch allReady{kRacingCallers};
+  std::atomic<size_t> succeeded{0};
   std::vector<std::thread> callers;
+  callers.reserve(kRacingCallers);
   for (size_t i = 0; i < kRacingCallers; ++i) {
     callers.emplace_back([&] {
       // Attached, like a real cython import, so waiters exercise the detach in
@@ -142,16 +148,101 @@ TEST_F(ImportCacheTest, initializesOnceWhenThreadsRace) {
       PythonThreadState gil;
       // Nobody calls cache() until every caller is attached and ready.
       allReady.arrive_and_wait();
-      EXPECT_TRUE(cache());
+      if (cache()) {
+        ++succeeded;
+      }
     });
   }
   for (auto& caller : callers) {
     caller.join();
   }
+  return succeeded.load();
+}
 
+// Called from inside the import. A collection stops the world, which waits for
+// every other attached thread to detach, and while the import runs the other
+// callers can detach only by parking in the guard: so on return they all wait.
+// It returns without stopping the world if collection is disabled (SetUp
+// checks) or another collection is already running, which nothing else here
+// starts.
+void waitForTheOtherCallersToPark() {
+  PyGC_Collect();
+}
+
+// Only meaningful without the GIL: with it, the second caller cannot enter the
+// import while the first is still inside it.
+TEST_F(ImportCacheTest, initializesOnceWhenThreadsRace) {
+  auto& mock = MockCythonImport::getInstance();
+  import_cache_nocapture cache{MockCythonImport::import};
+
+  mock.onImport([] {
+    waitForTheOtherCallersToPark();
+    return 0;
+  });
+
+  EXPECT_EQ(kRacingCallers, callFromRacingThreads(cache));
   EXPECT_EQ(1, mock.callCount());
+}
+
+// A caller that the importer's release does not wake gives up at the guard's
+// time limit and imports again without it, which raises the count.
+TEST_F(ImportCacheTest, wakesAParkedCallerToRetryAFailedImport) {
+  auto& mock = MockCythonImport::getInstance();
+  import_cache_nocapture cache{MockCythonImport::import};
+
+  mock.onImport([&mock] {
+    if (mock.callCount() == 1) {
+      waitForTheOtherCallersToPark();
+      return -1;
+    }
+    return 0;
+  });
+
+  EXPECT_EQ(kRacingCallers - 1, callFromRacingThreads(cache));
+  EXPECT_EQ(2, mock.callCount());
+}
+
+// A recursive call that parked would wait on its own import until the guard's
+// time limit.
+TEST_F(ImportCacheTest, recursiveImportDoesNotPark) {
+  auto& mock = MockCythonImport::getInstance();
+  import_cache_nocapture cache{MockCythonImport::import};
+
+  std::latch reentering{1};
+  std::atomic<bool> importReturned{false};
+  bool reentered = false;
+  mock.onImport([&] {
+    if (std::exchange(reentered, true)) {
+      return 0;
+    }
+    reentering.count_down();
+    return cache() ? 0 : -1;
+  });
+
+  std::thread importer([&] {
+    PythonThreadState gil;
+    EXPECT_TRUE(cache());
+    importReturned = true;
+  });
+  {
+    PythonThreadState gil;
+    reentering.wait();
+    // The collection waits for the importer to detach, which it does only by
+    // parking or by returning from the call.
+    PyGC_Collect();
+    EXPECT_TRUE(importReturned.load());
+  }
+  importer.join();
 }
 #endif
 
 } // namespace
 } // namespace folly::python::test
+
+// Python expects one initialization per process, however the tests are run;
+// each test case only detaches the main thread.
+int main(int argc, char** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  Py_Initialize();
+  return RUN_ALL_TESTS();
+}

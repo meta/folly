@@ -237,13 +237,11 @@ fb_dirsync_cpp_unittest(
     srcs = [
         "ImportCacheTest.cpp",
     ],
+    modifiers = ["ovr_config//third-party/python/constraints:3.14.free-threading"],
     supports_static_listing = False,
     target_compatible_with = [
         "fbcode//opensource/macros:broken-in-oss",
     ],
-    versions = {
-        "python": "3.14.free-threading",
-    },
     xplat_impl = folly_xplat_cxx_test,
     deps = [
         "fbsource//third-party/python:python",
