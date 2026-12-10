@@ -1769,6 +1769,46 @@ TEST(SortedVectorTypes, BoundsMatchStdAlgorithmsForEverySize) {
   }
 }
 
+TEST(SortedVectorTypes, BranchingFindMatchesStdAlgorithmsForEverySize) {
+  constexpr auto branching = folly::sorted_vector_branching;
+  for (int size = 0; size <= 33; ++size) {
+    std::vector<int> keys;
+    sorted_vector_set<int> set;
+    sorted_vector_map<int, int> map;
+    sorted_vector_set<int, std::less<>> tset;
+    sorted_vector_map<int, int, std::less<>> tmap;
+    for (int i = 0; i < size; ++i) {
+      keys.push_back(2 * i);
+      set.insert(2 * i);
+      map.emplace(2 * i, i);
+      tset.insert(2 * i);
+      tmap.emplace(2 * i, i);
+    }
+    const auto& cset = set;
+    const auto& cmap = map;
+    const auto& ctset = tset;
+    const auto& ctmap = tmap;
+    for (int probe = -1; probe <= 2 * size; ++probe) {
+      auto const lower =
+          std::lower_bound(keys.begin(), keys.end(), probe) - keys.begin();
+      auto const upper =
+          std::upper_bound(keys.begin(), keys.end(), probe) - keys.begin();
+      auto const found = lower != upper ? lower : size;
+      auto const wide = static_cast<long>(probe);
+      SCOPED_TRACE(testing::Message() << "size " << size << " probe " << probe);
+      EXPECT_EQ(set.find(branching, probe) - set.begin(), found);
+      EXPECT_EQ(cset.find(branching, probe) - cset.begin(), found);
+      EXPECT_EQ(map.find(branching, probe) - map.begin(), found);
+      EXPECT_EQ(cmap.find(branching, probe) - cmap.begin(), found);
+      // Heterogeneous lookups.
+      EXPECT_EQ(tset.find(branching, wide) - tset.begin(), found);
+      EXPECT_EQ(ctset.find(branching, wide) - ctset.begin(), found);
+      EXPECT_EQ(tmap.find(branching, wide) - tmap.begin(), found);
+      EXPECT_EQ(ctmap.find(branching, wide) - ctmap.begin(), found);
+    }
+  }
+}
+
 TEST(SortedVectorTypes, BranchFreeSearchOnlyForCheapContiguousComparisons) {
   using folly::detail::sorted_vector_branch_free_search_v;
   using folly::detail::sorted_vector_map_key;

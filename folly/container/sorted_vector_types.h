@@ -301,10 +301,17 @@ std::pair<Iter, Iter> sorted_vector_branch_free_bounds(
   return {lower, upper};
 }
 
-template <typename Iter, typename K, typename Compare, typename Proj>
+template <
+    bool kBranchFree = true,
+    typename Iter,
+    typename K,
+    typename Compare,
+    typename Proj>
 Iter sorted_vector_lower_bound(
     Iter first, Iter last, const K& key, Compare comp, Proj proj) {
-  if constexpr (sorted_vector_branch_free_search_v<Iter, K, Compare, Proj>) {
+  if constexpr (
+      kBranchFree &&
+      sorted_vector_branch_free_search_v<Iter, K, Compare, Proj>) {
     return sorted_vector_branch_free_bounds(first, last, key, comp, proj).first;
   } else {
     return std::lower_bound(
@@ -346,6 +353,12 @@ std::pair<Iter, Iter> sorted_vector_equal_range(
 }
 
 } // namespace detail
+
+// Tag for find(sorted_vector_branching, key): search with std::lower_bound,
+// whose branches the CPU predicts, instead of the branch-free search. The
+// result is the same.
+struct sorted_vector_branching_t {};
+inline constexpr sorted_vector_branching_t sorted_vector_branching{};
 
 //////////////////////////////////////////////////////////////////////
 
@@ -759,6 +772,30 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
     return find_(*this, key);
   }
 
+  iterator find(sorted_vector_branching_t, const key_type& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return find_</*kBranchFree=*/false>(*this, key);
+  }
+
+  const_iterator find(sorted_vector_branching_t, const key_type& key) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return find_</*kBranchFree=*/false>(*this, key);
+  }
+
+  template <typename K>
+    requires is_transparent_v<Compare>
+  iterator find(sorted_vector_branching_t, const K& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return find_</*kBranchFree=*/false>(*this, key);
+  }
+
+  template <typename K>
+    requires is_transparent_v<Compare>
+  const_iterator find(sorted_vector_branching_t, const K& key) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return find_</*kBranchFree=*/false>(*this, key);
+  }
+
   size_type count(const key_type& key) const {
     return find(key) == end() ? 0 : 1;
   }
@@ -975,10 +1012,15 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
   using self_iterator_t = _t<
       std::conditional<std::is_const<Self>::value, const_iterator, iterator>>;
 
-  template <typename Self, typename K>
+  template <bool kBranchFree = true, typename Self, typename K>
   static self_iterator_t<Self> find_(Self& self, K const& key) {
     auto end = self.end();
-    auto it = self.lower_bound(key);
+    auto it = detail::sorted_vector_lower_bound<kBranchFree>(
+        self.begin(),
+        end,
+        key,
+        self.key_comp(),
+        detail::sorted_vector_set_key{});
     if (it == end || !self.key_comp()(key, *it)) {
       return it;
     }
@@ -1558,6 +1600,30 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
     return find_(*this, key);
   }
 
+  iterator find(sorted_vector_branching_t, const key_type& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return find_</*kBranchFree=*/false>(*this, key);
+  }
+
+  const_iterator find(sorted_vector_branching_t, const key_type& key) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return find_</*kBranchFree=*/false>(*this, key);
+  }
+
+  template <typename K>
+    requires is_transparent_v<Compare>
+  iterator find(sorted_vector_branching_t, const K& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return find_</*kBranchFree=*/false>(*this, key);
+  }
+
+  template <typename K>
+    requires is_transparent_v<Compare>
+  const_iterator find(sorted_vector_branching_t, const K& key) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return find_</*kBranchFree=*/false>(*this, key);
+  }
+
   std::pair<iterator, iterator> find(
       const key_type& key1, const key_type& key2) {
     if (key_comp()(key2, key1)) {
@@ -1781,10 +1847,15 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
   using self_iterator_t = _t<
       std::conditional<std::is_const<Self>::value, const_iterator, iterator>>;
 
-  template <typename Self, typename K>
+  template <bool kBranchFree = true, typename Self, typename K>
   static self_iterator_t<Self> find_(Self& self, K const& key) {
     auto end = self.end();
-    auto it = self.lower_bound(key);
+    auto it = detail::sorted_vector_lower_bound<kBranchFree>(
+        self.begin(),
+        end,
+        key,
+        self.key_comp(),
+        detail::sorted_vector_map_key{});
     if (it == end || !self.key_comp()(key, it->first)) {
       return it;
     }
