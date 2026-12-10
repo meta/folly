@@ -959,3 +959,23 @@ class WritableIOBufTests(unittest.TestCase):
             self.fail("Expected exception for negative amount")
         except ValueError as e:
             self.assertEqual(str(e), "Cannot prepend, amount must be positive")
+
+
+class WritableIOBufSafetyTests(unittest.TestCase):
+    def test_read_only_buffer_is_rejected(self) -> None:
+        # Only bytes used to be refused, so every other read-only buffer was
+        # handed back out as writable memory.
+        for buf in (memoryview(b"abc"), memoryview(bytearray(b"abc"))[::2]):
+            with self.assertRaises((BufferError, ValueError, TypeError)):
+                WritableIOBuf(buf)
+
+    def test_clone_does_not_share_the_buffer(self) -> None:
+        original = WritableIOBuf(bytearray(b"abc"))
+        copy = original.clone()
+        memoryview(copy)[0] = ord("z")
+        self.assertEqual(bytes(original), b"abc")
+        self.assertEqual(bytes(copy), b"zbc")
+
+    def test_create_unitialized_rejects_a_negative_size(self) -> None:
+        with self.assertRaises(ValueError):
+            WritableIOBuf.create_unitialized(-1)

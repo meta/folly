@@ -89,6 +89,7 @@ cdef extern from "folly/python/iobuf_ext.h" namespace "folly::python":
 
 cdef extern from "Python.h":
     cdef int PyBUF_C_CONTIGUOUS
+    cdef int PyBUF_WRITABLE
 
 
 cdef class IOBuf:

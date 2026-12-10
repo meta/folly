@@ -470,7 +470,11 @@ cdef class WritableIOBuf(IOBuf):
 
     def clone(self):
         """ Clone the iobuf chain """
-        return writable_from_unique_ptr(_ptr(self).clone())
+        # A clone shares the buffer with this one. Both sides are writable,
+        # so each needs its own copy of the data.
+        cdef unique_ptr[cIOBuf] cloned = _ptr(self).clone()
+        cloned.get().unshare()
+        return writable_from_unique_ptr(move(cloned))
 
     @property
     def next(self):
