@@ -475,6 +475,42 @@ TEST(Arena, SizeLimitDoesNotUnderflowAfterMergeOrRounding) {
   }
 }
 
+namespace {
+// An allocator with state: two instances with different tags are not
+// interchangeable, so memory from one must not be freed through the other.
+template <typename T>
+struct TaggedAlloc {
+  using value_type = T;
+
+  explicit TaggedAlloc(int tag) : tag_(tag) {}
+
+  template <typename U>
+  explicit TaggedAlloc(const TaggedAlloc<U>& other) : tag_(other.tag_) {}
+
+  T* allocate(size_t size) {
+    return static_cast<T*>(::malloc(size * sizeof(T)));
+  }
+  void deallocate(T* ptr, size_t) { ::free(ptr); }
+
+  bool operator==(const TaggedAlloc& other) const { return tag_ == other.tag_; }
+
+  int tag_;
+};
+} // namespace
+
+TEST(ArenaDeathTest, MergeDifferentAllocators) {
+  using TaggedArena = folly::Arena<TaggedAlloc<char>>;
+  TaggedArena arena1{TaggedAlloc<char>{1}};
+  TaggedArena arena2{TaggedAlloc<char>{2}};
+  arena1.allocate(16);
+  arena2.allocate(16);
+
+  // Without the check the blocks of arena2 move to arena1, which later frees
+  // them through its own allocator.
+  EXPECT_DEATH(
+      arena1.merge(std::move(arena2)), "arenas of different allocators");
+}
+
 int main(int argc, char* argv[]) {
   testing::InitGoogleTest(&argc, argv);
   folly::gflags::ParseCommandLineFlags(&argc, &argv, true);

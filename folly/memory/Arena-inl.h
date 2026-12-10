@@ -74,6 +74,11 @@ void Arena<Alloc>::merge(Arena<Alloc>&& other) {
   FOLLY_SAFE_CHECK(
       blockGoodAllocSize() == other.blockGoodAllocSize(),
       "cannot merge arenas of different minBlockSize");
+  // The blocks move to this arena, which later frees them through its own
+  // allocator. That is only the allocator they came from when the two
+  // allocators are equal.
+  FOLLY_SAFE_CHECK(
+      alloc() == other.alloc(), "cannot merge arenas of different allocators");
   // Put the other arena's blocks in front of ours, which keeps them out of
   // reach of canReuseExistingBlock(). Without blocks of our own, they are all
   // in use, so the last one becomes current.
