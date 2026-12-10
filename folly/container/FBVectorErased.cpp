@@ -61,31 +61,6 @@ void fbvector_erased_ops::end_lifetime_(void* vector) const noexcept {
   access_(vector, nullptr, action::Destroy);
 }
 
-void* fbvector_erased_ops::allocate_(std::size_t capacity) const {
-  if (!storage_policy().is_over_aligned()) {
-    return storage_policy().allocate(capacity);
-  }
-  // std::allocator<T>, as fbvector<T> uses for these elements
-  detail::fbvector_erased_buffer buffer{nullptr, capacity};
-  access_(nullptr, &buffer, action::AllocateStorage);
-  return buffer.data;
-}
-
-void fbvector_erased_ops::deallocate_(
-    void* data, std::size_t capacity) const noexcept {
-  if (!storage_policy().is_over_aligned()) {
-    storage_policy().deallocate(data, capacity);
-  } else if (data) {
-    detail::fbvector_erased_buffer buffer{data, capacity};
-    access_(nullptr, &buffer, action::DeallocateStorage);
-  }
-}
-
-void fbvector_erased_ops::deallocate_(state value) const noexcept {
-  deallocate_(
-      value.data, byte_distance(value.data, value.end_cap) / element_size());
-}
-
 void fbvector_erased_ops::construct(void* vector) const noexcept {
   construct_(vector);
 }
@@ -122,7 +97,7 @@ void fbvector_erased_ops::destruct_range(
 void fbvector_erased_ops::destroy(void* vector) const noexcept {
   const auto old = read_(vector);
   destruct_range(old.data, old.end_sz);
-  deallocate_(old);
+  storage_policy().deallocate(old.data, 0);
   end_lifetime_(vector);
 }
 
@@ -230,14 +205,16 @@ void fbvector_erased_ops::relocate(void* dest, state source) const {
 fbvector_erased_ops::state fbvector_erased_ops::reallocate(
     state old, std::size_t capacity) const {
   const auto bytes = byte_distance(old.data, old.end_sz);
-  auto* const buffer = allocate_(capacity);
-  auto rollback = makeGuard([&] { deallocate_(buffer, capacity); });
+  auto* const buffer = storage_policy().allocate(capacity);
+  auto rollback = makeGuard([&] {
+    storage_policy().deallocate(buffer, capacity);
+  });
   relocate(buffer, old);
   rollback.dismiss();
   if (!trivially_relocatable_) {
     destruct_range(old.data, old.end_sz);
   }
-  deallocate_(old);
+  storage_policy().deallocate(old.data, 0);
   return {
       buffer,
       offset(buffer, bytes),
@@ -251,7 +228,7 @@ fbvector_erased_ops::state fbvector_erased_ops::reserve_state(
   const auto capacity = storage_policy().good_capacity(requested);
   const auto bytes =
       storage_policy().allocation_size(storage_policy().bytes_for(requested));
-  if (old.data && usingJEMalloc() && !storage_policy().is_over_aligned() &&
+  if (old.data && usingJEMalloc() &&
       capacity_bytes >= jemallocMinInPlaceExpandable) {
     if (storage_policy().resize_in_place(old.data, bytes, 0) == bytes) {
       old.end_cap = offset(old.data, bytes - bytes % element_size());
@@ -312,7 +289,7 @@ bool fbvector_erased_ops::shrink_to_fit(void* vector) const noexcept {
   }
   auto old = read_(vector);
   if (old.data == old.end_sz) {
-    deallocate_(old);
+    storage_policy().deallocate(old.data, 0);
     write_(vector, {});
     return true;
   }
@@ -323,8 +300,7 @@ bool fbvector_erased_ops::shrink_to_fit(void* vector) const noexcept {
   if (capacity_bytes >= byte_distance(old.data, old.end_cap)) {
     return true;
   }
-  if (usingJEMalloc() && !storage_policy().is_over_aligned() &&
-      bytes >= jemallocMinInPlaceExpandable &&
+  if (usingJEMalloc() && bytes >= jemallocMinInPlaceExpandable &&
       storage_policy().resize_in_place(old.data, bytes, 0) == bytes) {
     old.end_cap = offset(old.data, capacity_bytes);
     write_(vector, old);
@@ -341,8 +317,10 @@ fbvector_erased_ops::state fbvector_erased_ops::copy_storage(
     return {};
   }
   const auto capacity = storage_policy().good_capacity(bytes / element_size());
-  auto* const buffer = allocate_(capacity);
-  auto rollback = makeGuard([&] { deallocate_(buffer, capacity); });
+  auto* const buffer = storage_policy().allocate(capacity);
+  auto rollback = makeGuard([&] {
+    storage_policy().deallocate(buffer, capacity);
+  });
   copy_range(buffer, source.data, bytes);
   rollback.dismiss();
   return {
@@ -383,11 +361,11 @@ bool fbvector_erased_ops::assign_copy(void* dest, const void* source) const {
   const auto size_bytes = byte_distance(old.data, old.end_sz);
   if (bytes > byte_distance(old.data, old.end_cap)) {
     destruct_range(old.data, old.end_sz);
-    deallocate_(old);
+    storage_policy().deallocate(old.data, 0);
     write_(dest, {});
     const auto capacity =
         storage_policy().good_capacity(bytes / element_size());
-    auto* const buffer = allocate_(capacity);
+    auto* const buffer = storage_policy().allocate(capacity);
     auto* const end_cap = offset(buffer, capacity * element_size());
     write_(dest, {buffer, buffer, end_cap});
     copy_range(buffer, src.data, bytes);
@@ -432,7 +410,7 @@ bool fbvector_erased_ops::append(
   const auto requested =
       storage_policy().push_back_capacity(capacity_bytes / element_size());
   const auto capacity = storage_policy().good_capacity(requested);
-  if (old.data && usingJEMalloc() && !storage_policy().is_over_aligned() &&
+  if (old.data && usingJEMalloc() &&
       capacity_bytes >= jemallocMinInPlaceExpandable) {
     const auto lower =
         storage_policy().allocation_size(storage_policy().bytes_for(size + 1));
@@ -446,8 +424,10 @@ bool fbvector_erased_ops::append(
       return append(vector, element, ctor);
     }
   }
-  auto* const buffer = allocate_(capacity);
-  auto rollback_buffer = makeGuard([&] { deallocate_(buffer, capacity); });
+  auto* const buffer = storage_policy().allocate(capacity);
+  auto rollback_buffer = makeGuard([&] {
+    storage_policy().deallocate(buffer, capacity);
+  });
   auto* const tail = offset(buffer, size_bytes);
   construct_element(tail, element, ctor);
   auto rollback_tail = makeGuard([&] {
@@ -458,7 +438,7 @@ bool fbvector_erased_ops::append(
   if (!trivially_relocatable_) {
     destruct_range(old.data, old.end_sz);
   }
-  deallocate_(old);
+  storage_policy().deallocate(old.data, 0);
   write_(
       vector,
       {

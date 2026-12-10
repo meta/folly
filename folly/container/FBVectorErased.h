@@ -41,11 +41,6 @@ struct fbvector_erased_state {
   void* end_cap = nullptr;
 };
 
-struct fbvector_erased_buffer {
-  void* data = nullptr;
-  std::size_t capacity = 0;
-};
-
 template <typename T>
 inline constexpr bool fbvector_erased_trivial_copy_v =
     std::is_trivially_copyable_v<T> &&
@@ -113,8 +108,6 @@ enum class fbvector_erased_action {
   RelocateCopyElement,
   CopyAssignElement,
   DestroyElement,
-  AllocateStorage,
-  DeallocateStorage,
 };
 
 struct fbvector_erased_access {
@@ -140,8 +133,6 @@ struct fbvector_erased_access {
         fbvector_erased_placement_constructible_v<T, T&>;
     constexpr bool nontrivial_copy_assign = std::is_copy_assignable_v<T> &&
         !fbvector_erased_trivial_copy_assign_v<T>;
-    constexpr bool over_aligned =
-        fbvector_storage_policy{sizeof(T), alignof(T)}.is_over_aligned();
     auto* v = static_cast<fbvector<T>*>(object);
     switch (action) {
       case act::Read:
@@ -197,20 +188,6 @@ struct fbvector_erased_access {
       case act::DestroyElement:
         if constexpr (!std::is_trivially_destructible_v<T>) {
           static_cast<T*>(object)->~T();
-        }
-        return;
-      case act::AllocateStorage:
-        if constexpr (over_aligned) {
-          auto& buffer = *static_cast<fbvector_erased_buffer*>(other);
-          buffer.data = std::allocator<T>().allocate(buffer.capacity);
-        }
-        return;
-      case act::DeallocateStorage:
-        if constexpr (over_aligned) {
-          const auto buffer =
-              *static_cast<const fbvector_erased_buffer*>(other);
-          std::allocator<T>().deallocate(
-              static_cast<T*>(buffer.data), buffer.capacity);
         }
         return;
     }
@@ -344,9 +321,6 @@ class fbvector_erased_ops {
   void write_(void* vector, state value) const noexcept;
   void construct_(void* vector) const noexcept;
   void end_lifetime_(void* vector) const noexcept;
-  void* allocate_(std::size_t capacity) const;
-  void deallocate_(void* data, std::size_t capacity) const noexcept;
-  void deallocate_(state value) const noexcept;
   bool bytewise(action ctor) const noexcept;
   void construct_element(void* dest, const void* source, action ctor) const;
   void destruct_range(void* first, void* last) const noexcept;

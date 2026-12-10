@@ -22,6 +22,8 @@
 #include <cstdlib>
 #include <stdexcept>
 
+#include <folly/ConstexprMath.h>
+#include <folly/Memory.h>
 #include <folly/Portability.h>
 #include <folly/lang/CheckedMath.h>
 #include <folly/lang/Exception.h>
@@ -33,8 +35,6 @@ struct fbvector_storage_policy {
   std::size_t element_size;
   std::size_t element_alignment;
 
-  // allocate(), deallocate() and resize_in_place() require this to be false:
-  // malloc does not guarantee extended alignment
   FOLLY_ALWAYS_INLINE constexpr bool is_over_aligned() const noexcept {
     return element_alignment > alignof(std::max_align_t);
   }
@@ -59,9 +59,27 @@ struct fbvector_storage_policy {
     return (capacity * 3 + 1) / 2;
   }
 
+  FOLLY_ALWAYS_INLINE constexpr int mallocx_flags() const noexcept {
+    if (!is_over_aligned()) {
+      return 0;
+    }
+    const auto lg_align = folly::constexpr_log2(element_alignment);
+    return static_cast<int>(MALLOCX_LG_ALIGN(lg_align));
+  }
+
   FOLLY_ALWAYS_INLINE std::size_t allocation_size(
       std::size_t bytes) const noexcept {
-    return folly::goodMallocSize(bytes);
+    // where jemalloc serves malloc, aligned_malloc is its posix_memalign,
+    // except on Windows
+    if (!is_over_aligned() || folly::kIsWindows || !folly::usingJEMalloc()) {
+      return folly::goodMallocSize(bytes);
+    }
+    if (bytes == 0) {
+      return 0;
+    }
+    // like goodMallocSize, keep the request when nallocx cannot size it
+    const auto size = nallocx(bytes, mallocx_flags());
+    return size ? size : bytes;
   }
 
   FOLLY_ALWAYS_INLINE std::size_t good_capacity(std::size_t count) const {
@@ -79,17 +97,36 @@ struct fbvector_storage_policy {
   // requires count * element_size not to overflow
   FOLLY_ALWAYS_INLINE void* allocate(std::size_t count) const {
     assert(count <= std::size_t(-1) / element_size);
-    return folly::checkedMalloc(count * element_size);
+    const auto bytes = count * element_size;
+    if (!is_over_aligned()) {
+      return folly::checkedMalloc(bytes);
+    }
+    if (bytes == 0) {
+      return nullptr;
+    }
+    void* const data = folly::aligned_malloc(bytes, element_alignment);
+    if (!data) {
+      folly::throw_exception<std::bad_alloc>();
+    }
+    return data;
   }
 
   FOLLY_ALWAYS_INLINE void deallocate(
       void* data, std::size_t /*capacity*/) const noexcept {
-    std::free(data);
+    // unsized: after xallocx, capacity need not determine the allocation size
+    if (!is_over_aligned()) {
+      std::free(data);
+    } else {
+      folly::aligned_free(data);
+    }
   }
 
   FOLLY_ALWAYS_INLINE std::size_t resize_in_place(
       void* data, std::size_t size, std::size_t extra) const noexcept {
-    return xallocx(data, size, extra, 0);
+    if (folly::kIsWindows && is_over_aligned()) {
+      return 0;
+    }
+    return xallocx(data, size, extra, mallocx_flags());
   }
 };
 

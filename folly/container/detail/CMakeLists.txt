@@ -93,8 +93,10 @@ folly_add_library(
   NAME fbvector_storage
   HEADERS FBVectorStorage.h
   EXPORTED_DEPS
+    folly_constexpr_math
     folly_lang_checked_math
     folly_lang_exception
+    folly_memory
     folly_memory_malloc
     folly_portability
 )

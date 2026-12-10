@@ -145,7 +145,11 @@ class fbvector {
     }
 
     static size_t good_allocation_size(size_t bytes) noexcept {
-      return storage_policy().allocation_size(bytes);
+      if constexpr (kUsingStdAllocator) {
+        return storage_policy().allocation_size(bytes);
+      } else {
+        return folly::goodMallocSize(bytes);
+      }
     }
 
     static size_t good_allocation_count(size_t count) {
@@ -154,7 +158,7 @@ class fbvector {
     }
 
     T* D_allocate(size_type n) {
-      if constexpr (usingMalloc()) {
+      if constexpr (kUsingStdAllocator) {
         return static_cast<T*>(storage_policy().allocate(n));
       } else {
         return std::allocator_traits<Allocator>::allocate(*this, n);
@@ -162,7 +166,7 @@ class fbvector {
     }
 
     void D_deallocate(T* p, size_type n) noexcept {
-      if constexpr (usingMalloc()) {
+      if constexpr (kUsingStdAllocator) {
         storage_policy().deallocate(p, n);
       } else {
         std::allocator_traits<Allocator>::deallocate(*this, p, n);
@@ -249,15 +253,6 @@ class fbvector {
  private:
   static constexpr bool kUsingStdAllocator =
       std::is_same<Allocator, std::allocator<T>>::value;
-  // extended alignment requires the allocator's aligned allocation path
-  // NB: this must be a function, not a variable: alignof(T) needs T complete,
-  // and a member variable is evaluated at class instantiation time, when T may
-  // still be incomplete; a member function body is evaluated only when called,
-  // from function bodies where T is complete; never call it from member
-  // variable or member type initializers
-  static constexpr bool usingMalloc() {
-    return kUsingStdAllocator && !Impl::storage_policy().is_over_aligned();
-  }
   using moveIsSwap = std::bool_constant<
       kUsingStdAllocator || A::propagate_on_container_move_assignment::value>;
 
@@ -1035,7 +1030,7 @@ class fbvector {
     void* p = impl_.b_;
     // xallocx() will shrink to precisely newCapacityBytes (which was generated
     // by goodMallocSize()) if it successfully shrinks in place.
-    if ((usingJEMalloc() && usingMalloc()) &&
+    if ((usingJEMalloc() && kUsingStdAllocator) &&
         newCapacityBytes >= folly::jemallocMinInPlaceExpandable &&
         Impl::storage_policy().resize_in_place(p, newCapacityBytes, 0) ==
             newCapacityBytes) {
@@ -1063,7 +1058,7 @@ class fbvector {
 
  private:
   bool reserve_in_place(size_type n) {
-    if (!usingMalloc() || !usingJEMalloc()) {
+    if (!kUsingStdAllocator || !usingJEMalloc()) {
       return false;
     }
 
@@ -1213,7 +1208,7 @@ class fbvector {
       pointer b) {
     byte_sz = Impl::good_allocation_size(
         Impl::storage_policy().bytes_for(push_back_capacity));
-    if (usingMalloc() && usingJEMalloc() &&
+    if (kUsingStdAllocator && usingJEMalloc() &&
         ((z - b) * sizeof(T) >= folly::jemallocMinInPlaceExpandable)) {
       // Try to reserve in place.
       // Ask xallocx to allocate in place at least size()+1 and at most sz
