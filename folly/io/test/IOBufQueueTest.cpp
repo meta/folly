@@ -869,3 +869,37 @@ TEST(IOBufQueue, PackWithSharedTail) {
   // buf is shared, packing should not modify it.
   EXPECT_EQ(buf->data()[6], 'X');
 }
+
+TEST(IOBufQueue, AppendBytesAcrossBufferBoundaries) {
+  IOBufQueue queue(IOBufQueue::cacheChainLength());
+  std::string expected;
+  for (size_t i = 0; i < 5000; ++i) {
+    const std::string piece(1 + i % 97, static_cast<char>('a' + i % 26));
+    queue.append(piece.data(), piece.size());
+    expected += piece;
+  }
+  EXPECT_EQ(queue.chainLength(), expected.size());
+  EXPECT_EQ(queue.move()->moveToFbString().toStdString(), expected);
+}
+
+TEST(IOBufQueue, AppendBytesAfterTailCloned) {
+  IOBufQueue queue(IOBufQueue::cacheChainLength());
+  queue.append("hello", 5);
+  auto snapshot = queue.front()->clone();
+  queue.append(" world", 6);
+  EXPECT_EQ(snapshot->moveToFbString().toStdString(), "hello");
+  EXPECT_EQ(queue.chainLength(), 11);
+  EXPECT_EQ(queue.move()->moveToFbString().toStdString(), "hello world");
+}
+
+TEST(IOBufQueue, AppendBytesInterleavedWithPreallocate) {
+  IOBufQueue queue(IOBufQueue::cacheChainLength());
+  queue.append("abc", 3);
+  auto [ptr, len] = queue.preallocate(4, 64);
+  ASSERT_GE(len, 4);
+  memcpy(ptr, "defg", 4);
+  queue.postallocate(4);
+  queue.append("hi", 2);
+  EXPECT_EQ(queue.chainLength(), 9);
+  EXPECT_EQ(queue.move()->moveToFbString().toStdString(), "abcdefghi");
+}
