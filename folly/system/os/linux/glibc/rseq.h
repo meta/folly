@@ -89,6 +89,20 @@ FOLLY_ALWAYS_INLINE bool linux_glibc_rseq_available() noexcept {
   return avail;
 }
 
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+/// linux_glibc_rseq_signature
+///
+/// Architecture-specific signature for the Linux rseq syscall.
+inline constexpr std::uint32_t linux_glibc_rseq_signature =
+#if defined(__x86_64__)
+    0x53053053;
+#elif defined(__AARCH64EB__)
+    0x00bc28d4;
+#else
+    0xd428bc00;
+#endif
+#endif
+
 /// linux_glibc_rseq
 ///
 /// The system rseq type when available, otherwise the original kernel ABI
