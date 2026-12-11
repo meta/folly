@@ -29,6 +29,14 @@ cdef extern from "folly/CancellationToken.h" namespace "folly" nogil:
         cFollyCancellationToken getToken()
         bool requestCancellation()
 
+# Only userData is kept alive here; the task is started, not awaited, so
+# anything it touches by reference must outlive it, including a member
+# coroutine's own object: take arguments by value, and keep the owner in
+# userData. The callback must not throw: a throwing callback is called again
+# with its exception. In a Cython cdef callback this means: don't call a C++
+# function that can throw unless it's declared `except +` (`cFollyTry.value()`
+# is not); Python exceptions there are reported as unraisable. The full
+# contract is in folly/python/coro.h.
 cdef extern from "folly/python/coro.h" namespace "folly::python":
     void bridgeCoroTask[T](
         cFollyCoroTask[T]&& fut,

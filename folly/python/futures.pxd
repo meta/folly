@@ -15,6 +15,10 @@
 from cpython.ref cimport PyObject
 from folly cimport cFollyTry, cFollyFuture, cFollyExecutor, cFollySemiFuture
 
+# Only userData is kept alive here; the future is started, not awaited, so
+# anything it touches by reference must outlive it, including the object a
+# member function runs on: take arguments by value, and keep the owner in
+# userData. The full contract is in folly/python/futures.h.
 cdef extern from "folly/python/futures.h" namespace "folly::python":
     void bridgeFuture[T](
         cFollyFuture[T]&& fut,

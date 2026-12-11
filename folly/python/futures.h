@@ -30,6 +30,32 @@
 namespace folly {
 namespace python {
 
+/*
+ *  Lifetime contract for the bridge helpers below.
+ *
+ *  Only userData is kept alive here: it is Py_IncRef'd until the callback
+ *  runs or the future is destroyed without completing. A null executor is
+ *  rejected first: bridgeFuture and bridgeSemiFuture throw FutureNoExecutor
+ *  (a RuntimeError through the `.pxd`'s `except +`) before taking that
+ *  reference, and the callback never runs. The future is attached to, not
+ *  awaited, so everything else its continuation touches must outlive it on its
+ *  own. That covers arguments bound by reference, captured locals, and the
+ *  object a member function runs on.
+ *
+ *  A parameter declared `&`, `&&` or `const&` binds a reference, so a caller
+ *  that passes a local must instead let the callee take it by value; in Cython
+ *  a `cdef` local lives in the enclosing function's frame (or its coroutine
+ *  closure) and is freed when that function returns or the coroutine is
+ *  cancelled, which can precede the continuation. An object the continuation
+ *  needs, including the one a member function runs on, must be kept alive by
+ *  the caller, for example by putting it in userData.
+ *
+ *  The callback must not throw: it runs in a `.then` continuation whose future
+ *  is discarded, so its exception is swallowed and a Python future it has not
+ *  resolved stays pending. In a Cython `cdef` callback a Python exception is
+ *  reported as unraisable, but a C++ exception from a call not declared
+ *  `except +` still escapes.
+ */
 template <typename T>
 void bridgeFuture(
     folly::Executor* executor,

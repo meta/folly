@@ -34,6 +34,38 @@
 namespace folly {
 namespace python {
 
+/*
+ *  Lifetime contract for the bridge helpers below.
+ *
+ *  Only userData is kept alive here: it is Py_IncRef'd until the callback
+ *  runs or the task is destroyed unrun. A null executor is rejected first:
+ *  bridgeCoroTask throws FutureNoExecutor (a RuntimeError through the
+ *  `.pxd`'s `except +`) before taking that reference, and the callback never
+ *  runs. The task or future is started, not awaited, so everything else it
+ *  touches must outlive it on its own. That covers arguments bound by
+ *  reference, captured locals, and the object a member coroutine runs on.
+ *
+ *  A coroutine parameter declared `&`, `&&` or `const&` stores a reference in
+ *  the coroutine frame, so an argument passed by reference must outlive the
+ *  task. A caller that passes a local needs a coroutine that takes that
+ *  parameter by value; in Cython a `cdef` local lives in the enclosing
+ *  function's frame (or its coroutine closure) and is freed when that function
+ *  returns or the coroutine is cancelled, before the task's first read. An
+ *  object a member coroutine needs, including the one it runs on, must be kept
+ *  alive by the caller, for example by putting it in userData.
+ *
+ *  The callback must not throw. bridgeCoroTask starts the task with
+ *  TaskWithExecutor::start, whose startImpl catches an exception that escapes
+ *  the callback and calls the callback again with that exception, so a
+ *  throwing callback runs twice. A callback that resolves an asyncio Future
+ *  must check future.done() first: the Future may have been cancelled while
+ *  the task ran, and set_result or set_exception on it then raises
+ *  InvalidStateError, which a nanobind or pybind11 callback turns into a C++
+ *  exception. A Python exception raised in a Cython `cdef` callback is
+ *  reported as unraisable and does not reach C++, but a C++ exception from a
+ *  call declared without `except +` (for example `Try.value()` on a failed
+ *  result) still propagates through it.
+ */
 template <typename T>
 void bridgeCoroTask(
     folly::Executor* executor,
