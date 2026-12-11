@@ -31,7 +31,7 @@ from typing import Callable, Sequence, TextIO
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import isolated_agent  # noqa: E402
 
-REVIEW_MODEL = "gpt-6.1-sol"
+REVIEW_MODEL = "gpt-6.2-sol"
 REVIEW_EFFORT = "high"
 
 

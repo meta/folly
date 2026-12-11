@@ -10,8 +10,17 @@ fresh- and cold-review preambles define the reviewer roles. `codex-reviewer.py`
 runs them; `session_current_model_id.py` identifies the ambient model used by
 the authoring delegation rule.
 
-Review uses `gpt-6.1-sol/high`. In a review benchmark, it was better and cheaper
-than `5.6-sol/high`. The default context window usually suffices for review.
+Review uses `REVIEW_MODEL` from `codex-reviewer.py`, keep it up-to-date as
+frontier models evolve.  Here's how to pick one:
+
+- Frontier thinking model (Sol / Opus class).
+- At least 200k tokens of context. 1M not required.
+- Pick a model that is fast and has top-of-field rule-following performance.
+- Choose a near-best effort level by eyeballing the Pareto frontier of the 
+  cost / performance charts for the model. Don't overpay for the last 5%.
+- Other things being equal, pick a cheaper one.
+
+## Package layout
 
 - `run-review.md` owns the normal launch and validation procedure.
 - `review-failures.md` owns external-review launch, output, and trace failures.
