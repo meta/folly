@@ -936,7 +936,8 @@ class SemiFuture : private futures::detail::FutureBase<T> {
   ///
   /// Postconditions:
   ///
-  /// - `valid() == false`
+  /// - Calling code should act as if `valid() == false`,
+  ///   i.e., as if `*this` was moved into RESULT.
   /// - `RESULT.valid() == true`
   SemiFuture<T> delayed(HighResDuration dur, Timekeeper* tk = nullptr) &&;
 
@@ -1335,7 +1336,8 @@ class Future : private futures::detail::FutureBase<T> {
   ///
   /// Postconditions:
   ///
-  /// - `valid() == false`
+  /// - Calling code should act as if `valid() == false`,
+  ///   i.e., as if `*this` was moved into RESULT.
   /// - `RESULT.valid() == true`
   template <typename F>
   Future<typename futures::detail::tryCallableResult<T, F>::value_type> thenTry(
@@ -1388,7 +1390,8 @@ class Future : private futures::detail::FutureBase<T> {
   ///
   /// Postconditions:
   ///
-  /// - `valid() == false`
+  /// - Calling code should act as if `valid() == false`,
+  ///   i.e., as if `*this` was moved into RESULT.
   /// - `RESULT.valid() == true`
   template <typename F>
   Future<typename futures::detail::valueCallableResult<T, F>::value_type>
@@ -1440,7 +1443,8 @@ class Future : private futures::detail::FutureBase<T> {
   ///
   /// Postconditions:
   ///
-  /// - `valid() == false`
+  /// - Calling code should act as if `valid() == false`,
+  ///   i.e., as if `*this` was moved into RESULT.
   /// - `RESULT.valid() == true`
   template <class ExceptionType, class F>
     requires std::is_invocable_v<F, ExceptionType>
@@ -1482,7 +1486,8 @@ class Future : private futures::detail::FutureBase<T> {
   ///
   /// Postconditions:
   ///
-  /// - `valid() == false`
+  /// - Calling code should act as if `valid() == false`,
+  ///   i.e., as if `*this` was moved into RESULT.
   /// - `RESULT.valid() == true`
   template <class F>
     requires std::is_invocable_v<F, exception_wrapper>
@@ -1618,7 +1623,8 @@ class Future : private futures::detail::FutureBase<T> {
   ///
   /// Postconditions:
   ///
-  /// - `valid() == false`
+  /// - Calling code should act as if `valid() == false`,
+  ///   i.e., as if `*this` was moved into RESULT.
   /// - `RESULT.valid() == true`
   Future<T> delayed(HighResDuration, Timekeeper* = nullptr) &&;
 
