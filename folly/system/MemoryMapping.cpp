@@ -353,7 +353,12 @@ bool MemoryMapping::mlock(LockMode mode, LockFlags flags) {
         if (flags.tryCollapseToTHP &&
             len >= static_cast<size_t>(kDefaultMlockChunkSize)) {
           if (madvise(addr, len, MADV_POPULATE_READ) == 0) {
-            madvise(addr, len, MADV_COLLAPSE);
+            constexpr int kMaxCollapseAttempts = 3;
+            for (int attempt = 0; attempt < kMaxCollapseAttempts; ++attempt) {
+              if (madvise(addr, len, MADV_COLLAPSE) == 0 || errno != EAGAIN) {
+                break;
+              }
+            }
           }
         }
         // If no flags are set, mlock2() behaves exactly the same as
