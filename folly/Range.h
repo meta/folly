@@ -1592,27 +1592,19 @@ constexpr Range<wchar_t const*> operator""_sp(
 
 } // namespace folly
 
-// Avoid ambiguity in older fmt versions due to StringPiece's conversions.
-#if FMT_VERSION >= 70000
+// StringPiece's conversions create ambiguity in fmt's formatter lookup,
+// so provide an explicit formatter.
 namespace fmt {
 template <>
 struct formatter<folly::StringPiece> : private formatter<string_view> {
   using formatter<string_view>::parse;
 
-#if FMT_VERSION >= 80000
   template <typename Context>
   typename Context::iterator format(folly::StringPiece s, Context& ctx) const {
     return formatter<string_view>::format({s.data(), s.size()}, ctx);
   }
-#else
-  template <typename Context>
-  typename Context::iterator format(folly::StringPiece s, Context& ctx) {
-    return formatter<string_view>::format({s.data(), s.size()}, ctx);
-  }
-#endif
 };
 } // namespace fmt
-#endif
 
 FOLLY_POP_WARNING
 

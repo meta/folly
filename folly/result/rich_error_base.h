@@ -30,15 +30,6 @@
 #include <folly/lang/Pretty.h>
 #include <folly/result/rich_error_fwd.h>
 
-// Old `fmt` isn't actually supported, but ... it needs to build :(
-#if FMT_VERSION < 80000
-namespace fmt {
-using appender = std::back_insert_iterator<fmt::internal::buffer<char>>;
-template <typename T>
-struct is_formattable;
-} // namespace fmt
-#endif
-
 #if FOLLY_HAS_RESULT
 
 namespace folly {

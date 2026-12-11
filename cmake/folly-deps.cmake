@@ -769,11 +769,7 @@ if (folly_openssl_external_project)
   add_dependencies(folly_deps ${folly_openssl_external_project})
 endif ()
 
-find_package(fmt CONFIG)
-if (NOT DEFINED fmt_CONFIG)
-  # Fallback on a normal search on the current system.
-  find_package(Fmt MODULE)
-endif ()
+find_package(fmt 8 CONFIG)
 if (NOT TARGET fmt::fmt)
   folly_fetch_from_manifest(fmt fmt)
   set_property(GLOBAL APPEND PROPERTY FOLLY_BUILD_LOCAL_TARGETS fmt fmt::fmt)

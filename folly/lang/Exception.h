@@ -162,18 +162,9 @@ terminate_with_fmt_format_(Str str, Args... args) noexcept {
   }
 }
 
-#if FMT_VERSION >= 80000
-
 template <typename... Args>
 using fmt_format_string =
     fmt::format_string<detail::throw_exception_arg_fmt_t<Args&&>...>;
-
-#else
-
-template <typename...>
-using fmt_format_string = fmt::string_view;
-
-#endif
 
 } // namespace detail
 

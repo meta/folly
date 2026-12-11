@@ -71,17 +71,10 @@ struct formatter<test_ref<T>> : private formatter<std::remove_const_t<T>> {
   using base = formatter<std::remove_const_t<T>>;
   using base::parse;
 
-#if FMT_VERSION >= 80000
   template <typename Context>
   auto format(test_ref<T> const ref, Context& ctx) const {
     return base::format(ref.get(), ctx);
   }
-#else
-  template <typename Context>
-  auto format(test_ref<T> const ref, Context& ctx) {
-    return base::format(ref.get(), ctx);
-  }
-#endif
 };
 } // namespace fmt
 

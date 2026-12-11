@@ -2847,7 +2847,6 @@ FOLLY_DEFINE_FIXED_STRING_UDL(128, operator""_fs128)
 // constexpr FixedString</*...*/> to_fixed_string_ull() noexcept;
 } // namespace folly
 
-#if FMT_VERSION >= 80000
 namespace fmt {
 template <typename Char, std::size_t N>
 struct formatter<folly::BasicFixedString<Char, N>, Char>
@@ -2862,4 +2861,3 @@ struct formatter<folly::BasicFixedString<Char, N>, Char>
   }
 };
 } // namespace fmt
-#endif
