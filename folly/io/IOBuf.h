@@ -39,7 +39,6 @@
 #include <folly/Function.h>
 #include <folly/Portability.h>
 #include <folly/Range.h>
-#include <folly/Utility.h>
 #include <folly/detail/Iterators.h>
 #include <folly/lang/CheckedMath.h>
 #include <folly/lang/Ordering.h>
@@ -2315,75 +2314,57 @@ struct IOBufHash {
 /**
  * Ordering for IOBuf objects. Compares data in the entire chain.
  */
-struct IOBufCompare {
-  ordering operator()(const IOBuf& a, const IOBuf& b) const {
-    return &a == &b ? ordering::eq : impl(a, b);
-  }
-  ordering operator()(
-      const std::unique_ptr<IOBuf>& a, const std::unique_ptr<IOBuf>& b) const {
-    return operator()(a.get(), b.get());
-  }
-  ordering operator()(const IOBuf* a, const IOBuf* b) const {
-    // clang-format off
-    return
-        !a && !b ? ordering::eq :
-        !a && b ? ordering::lt :
-        a && !b ? ordering::gt :
-        operator()(*a, *b);
-    // clang-format on
-  }
-
- private:
-  ordering impl(IOBuf const& a, IOBuf const& b) const noexcept;
-};
-
-// Ordering for IOBuf objects, returning the standard ordering type.
-// Compares data in the entire chain.
 struct IOBufCompareStrong {
   std::strong_ordering operator()(const IOBuf& a, const IOBuf& b) const {
-    return to_ordering<std::strong_ordering>(
-        to_underlying(IOBufCompare{}(a, b)));
+    return &a == &b ? std::strong_ordering::equal : impl(a, b);
   }
   std::strong_ordering operator()(
       const std::unique_ptr<IOBuf>& a, const std::unique_ptr<IOBuf>& b) const {
     return operator()(a.get(), b.get());
   }
   std::strong_ordering operator()(const IOBuf* a, const IOBuf* b) const {
-    return a && b
-        ? operator()(*a, *b)
-        : to_ordering<std::strong_ordering>(int(!!a) - int(!!b));
+    // clang-format off
+    return
+        !a && !b ? std::strong_ordering::equal :
+        !a && b ? std::strong_ordering::less :
+        a && !b ? std::strong_ordering::greater :
+        operator()(*a, *b);
+    // clang-format on
   }
+
+ private:
+  std::strong_ordering impl(IOBuf const& a, IOBuf const& b) const noexcept;
 };
 
 /**
  * Equality predicate for IOBuf objects. Compares data in the entire chain.
  */
-struct IOBufEqualTo : compare_equal_to<IOBufCompare> {};
+struct IOBufEqualTo : compare_equal_to<IOBufCompareStrong> {};
 
 /**
  * Inequality predicate for IOBuf objects. Compares data in the entire chain.
  */
-struct IOBufNotEqualTo : compare_not_equal_to<IOBufCompare> {};
+struct IOBufNotEqualTo : compare_not_equal_to<IOBufCompareStrong> {};
 
 /**
  * Less predicate for IOBuf objects. Compares data in the entire chain.
  */
-struct IOBufLess : compare_less<IOBufCompare> {};
+struct IOBufLess : compare_less<IOBufCompareStrong> {};
 
 /**
  * At-most predicate for IOBuf objects. Compares data in the entire chain.
  */
-struct IOBufLessEqual : compare_less_equal<IOBufCompare> {};
+struct IOBufLessEqual : compare_less_equal<IOBufCompareStrong> {};
 
 /**
  * Greater predicate for IOBuf objects. Compares data in the entire chain.
  */
-struct IOBufGreater : compare_greater<IOBufCompare> {};
+struct IOBufGreater : compare_greater<IOBufCompareStrong> {};
 
 /**
  * At-least predicate for IOBuf objects. Compares data in the entire chain.
  */
-struct IOBufGreaterEqual : compare_greater_equal<IOBufCompare> {};
+struct IOBufGreaterEqual : compare_greater_equal<IOBufCompareStrong> {};
 
 template <class UniquePtr>
   requires detail::IsUniquePtrToSL<UniquePtr>::value

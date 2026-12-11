@@ -1497,19 +1497,22 @@ size_t IOBufHash::operator()(const IOBuf& buf) const noexcept {
   return static_cast<std::size_t>(h1);
 }
 
-ordering IOBufCompare::impl(const IOBuf& a, const IOBuf& b) const noexcept {
+std::strong_ordering IOBufCompareStrong::impl(
+    const IOBuf& a, const IOBuf& b) const noexcept {
   io::Cursor ca(&a);
   io::Cursor cb(&b);
   for (;;) {
     auto ba = ca.peekBytes();
     auto bb = cb.peekBytes();
     if (ba.empty() || bb.empty()) {
-      return to_ordering(int(bb.empty()) - int(ba.empty()));
+      return to_ordering<std::strong_ordering>(
+          int(bb.empty()) - int(ba.empty()));
     }
     const size_t n = std::min(ba.size(), bb.size());
     DCHECK_GT(n, 0u);
-    const ordering r = to_ordering(std::memcmp(ba.data(), bb.data(), n));
-    if (r != ordering::eq) {
+    const auto r =
+        to_ordering<std::strong_ordering>(std::memcmp(ba.data(), bb.data(), n));
+    if (std::is_neq(r)) {
       return r;
     }
     // Cursor::skip() may throw if n is too large, but n is not too large here

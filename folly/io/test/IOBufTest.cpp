@@ -30,7 +30,6 @@
 using folly::ByteRange;
 using folly::fbstring;
 using folly::IOBuf;
-using folly::ordering;
 using folly::StringPiece;
 using folly::TypedIOBuf;
 using std::unique_ptr;
@@ -1290,30 +1289,6 @@ TEST(IOBuf, HashAndEqual) {
   EXPECT_TRUE(eq(e.get(), f.get()));
   EXPECT_EQ(hash(e), hash(f));
   EXPECT_EQ(hash(e.get()), hash(f.get()));
-}
-
-TEST(IOBuf, IOBufCompare) {
-  folly::IOBufCompare op;
-  auto n = std::unique_ptr<IOBuf>{};
-  auto e = IOBuf::create(0);
-  auto hello1 = seq({"hello"});
-  auto hello2 = seq({"hel", "lo"});
-  auto hello3 = seq({"he", "ll", "o"});
-  auto hellow = seq({"hellow"});
-  auto hellox = seq({"hellox"});
-
-  EXPECT_EQ(ordering::eq, op(n, n));
-  EXPECT_EQ(ordering::lt, op(n, e));
-  EXPECT_EQ(ordering::gt, op(e, n));
-  EXPECT_EQ(ordering::lt, op(e, hello1));
-  EXPECT_EQ(ordering::gt, op(hello1, e));
-  EXPECT_EQ(ordering::eq, op(hello1, hello1));
-  EXPECT_EQ(ordering::eq, op(hello1, hello2));
-  EXPECT_EQ(ordering::eq, op(hello1, hello3));
-  EXPECT_EQ(ordering::lt, op(hello1, hellow));
-  EXPECT_EQ(ordering::gt, op(hellow, hello1));
-  EXPECT_EQ(ordering::lt, op(hellow, hellox));
-  EXPECT_EQ(ordering::gt, op(hellox, hellow));
 }
 
 TEST(IOBuf, IOBufCompareStrongOrder) {

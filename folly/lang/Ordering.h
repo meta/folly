@@ -18,16 +18,8 @@
 
 #include <compare>
 #include <concepts>
-#include <cstdint>
 
 namespace folly {
-
-enum class ordering : std::int8_t { lt = -1, eq = 0, gt = 1 };
-
-template <typename T>
-constexpr ordering to_ordering(T c) {
-  return ordering(int(c < T(0)) * -1 + int(c > T(0)));
-}
 
 template <typename T>
 concept comparison_category = std::same_as<T, std::strong_ordering> ||
@@ -44,66 +36,66 @@ constexpr Category to_ordering(T c) {
   // clang-format on
 }
 
-namespace detail {
-
-// Maps a three-way comparison result to bool for the predicate selected by
-// the (o, ne) pair. Accepts folly::ordering and the standard ordering types.
-// Note the standard branch spells each predicate directly (is_lteq rather
-// than !is_gt): negation would wrongly succeed on partial_ordering::unordered.
-template <ordering o, bool ne, typename R>
-constexpr bool cmp_to_bool(R r) {
-  if constexpr (std::same_as<std::remove_cvref_t<R>, ordering>) {
-    return ne ^ (r == o);
-  } else if constexpr (o == ordering::eq) {
-    return ne ? std::is_neq(r) : std::is_eq(r);
-  } else if constexpr (o == ordering::lt) {
-    return ne ? std::is_gteq(r) : std::is_lt(r);
-  } else {
-    return ne ? std::is_lteq(r) : std::is_gt(r);
-  }
-}
-
-template <typename C, ordering o, bool ne>
-struct cmp_pred : private C {
+template <typename C>
+struct compare_equal_to : private C {
   using C::C;
 
   template <typename A, typename B>
   constexpr bool operator()(A&& a, B&& b) const {
-    return cmp_to_bool<o, ne>(
+    return std::is_eq(C::operator()(static_cast<A&&>(a), static_cast<B&&>(b)));
+  }
+};
+
+template <typename C>
+struct compare_not_equal_to : private C {
+  using C::C;
+
+  template <typename A, typename B>
+  constexpr bool operator()(A&& a, B&& b) const {
+    return std::is_neq(C::operator()(static_cast<A&&>(a), static_cast<B&&>(b)));
+  }
+};
+
+template <typename C>
+struct compare_less : private C {
+  using C::C;
+
+  template <typename A, typename B>
+  constexpr bool operator()(A&& a, B&& b) const {
+    return std::is_lt(C::operator()(static_cast<A&&>(a), static_cast<B&&>(b)));
+  }
+};
+
+template <typename C>
+struct compare_less_equal : private C {
+  using C::C;
+
+  template <typename A, typename B>
+  constexpr bool operator()(A&& a, B&& b) const {
+    return std::is_lteq(
         C::operator()(static_cast<A&&>(a), static_cast<B&&>(b)));
   }
 };
 
-} // namespace detail
-
 template <typename C>
-struct compare_equal_to : detail::cmp_pred<C, ordering::eq, 0> {
-  using detail::cmp_pred<C, ordering::eq, 0>::cmp_pred;
+struct compare_greater : private C {
+  using C::C;
+
+  template <typename A, typename B>
+  constexpr bool operator()(A&& a, B&& b) const {
+    return std::is_gt(C::operator()(static_cast<A&&>(a), static_cast<B&&>(b)));
+  }
 };
 
 template <typename C>
-struct compare_not_equal_to : detail::cmp_pred<C, ordering::eq, 1> {
-  using detail::cmp_pred<C, ordering::eq, 1>::cmp_pred;
-};
+struct compare_greater_equal : private C {
+  using C::C;
 
-template <typename C>
-struct compare_less : detail::cmp_pred<C, ordering::lt, 0> {
-  using detail::cmp_pred<C, ordering::lt, 0>::cmp_pred;
-};
-
-template <typename C>
-struct compare_less_equal : detail::cmp_pred<C, ordering::gt, 1> {
-  using detail::cmp_pred<C, ordering::gt, 1>::cmp_pred;
-};
-
-template <typename C>
-struct compare_greater : detail::cmp_pred<C, ordering::gt, 0> {
-  using detail::cmp_pred<C, ordering::gt, 0>::cmp_pred;
-};
-
-template <typename C>
-struct compare_greater_equal : detail::cmp_pred<C, ordering::lt, 1> {
-  using detail::cmp_pred<C, ordering::lt, 1>::cmp_pred;
+  template <typename A, typename B>
+  constexpr bool operator()(A&& a, B&& b) const {
+    return std::is_gteq(
+        C::operator()(static_cast<A&&>(a), static_cast<B&&>(b)));
+  }
 };
 
 } // namespace folly
