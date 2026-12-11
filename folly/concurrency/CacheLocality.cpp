@@ -40,6 +40,7 @@
 #include <folly/ScopeGuard.h>
 #include <folly/container/Reserve.h>
 #include <folly/hash/Hash.h>
+#include <folly/lang/Assume.h>
 #include <folly/lang/Exception.h>
 #include <folly/portability/Fcntl.h>
 #include <folly/portability/Unistd.h>
@@ -438,6 +439,8 @@ Getcpu::Func Getcpu::resolveVdsoFunc() {
 }
 
 static int rseqGetcpu(unsigned* cpu, unsigned* /* node */, void* /* unused */) {
+  // The resolver only exposes this callback when rseq is available
+  folly::assume(folly::linux_glibc_rseq_available());
   *cpu = static_cast<unsigned>(folly::linux_glibc_rseq_getcpu());
   return 0;
 }

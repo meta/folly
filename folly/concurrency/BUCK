@@ -105,6 +105,7 @@ fb_dirsync_cpp_library(
         "//folly:scope_guard",
         "//folly/container:reserve",
         "//folly/hash:hash",
+        "//folly/lang:assume",
         "//folly/lang:exception",
         "//folly/portability:fcntl",
         "//folly/portability:unistd",

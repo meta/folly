@@ -37,6 +37,7 @@ folly_add_library(
     folly_container_reserve
     folly_hash_hash
     folly_indestructible
+    folly_lang_assume
     folly_lang_exception
     folly_memory
     folly_portability_fcntl
