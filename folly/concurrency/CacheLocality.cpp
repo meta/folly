@@ -239,13 +239,22 @@ CacheLocality CacheLocality::readFromSysfsTree(
   };
 
   size_t maxindex = 0;
+  bool foundCacheInfo = false;
   for (size_t cpu = 0;; ++cpu) {
     auto cpuroot = fmt::format(FMT_COMPILE("cpu{}/cache"), cpu);
     const int cpufd =
         ::openat(allfd, cpuroot.c_str(), O_DIRECTORY | O_CLOEXEC, O_RDONLY);
     if (cpufd < 0) {
       checkNoEnt(cpuroot);
-      break;
+      // An offline cpu keeps its cpuN directory but has no cache directory,
+      // so only stop once cpuN itself is missing.
+      auto cpudir = fmt::format(FMT_COMPILE("cpu{}"), cpu);
+      if (::faccessat(allfd, cpudir.c_str(), F_OK, 0) != 0) {
+        checkNoEnt(cpudir);
+        break;
+      }
+      equivClassesByCpu.emplace_back();
+      continue;
     }
     SCOPE_EXIT {
       ::close(cpufd);
@@ -279,10 +288,11 @@ CacheLocality CacheLocality::readFromSysfsTree(
       // no levels at all for this cpu, we must be done
       break;
     }
+    foundCacheInfo = true;
     equivClassesByCpu.emplace_back(std::move(levels));
   }
 
-  if (equivClassesByCpu.empty()) {
+  if (!foundCacheInfo) {
     throw std::runtime_error("unable to load cache sharing info");
   }
 
@@ -545,7 +555,8 @@ LLCAccessSpreader::LLCAccessSpreader(PrivateTag) {
   cpu_set_t cpuset;
   PCHECK(sched_getaffinity(0, sizeof(cpuset), &cpuset) == 0);
   for (size_t cpu = 0; cpu < cl.numCpus; ++cpu) {
-    if (!CPU_ISSET(cpu, &cpuset)) {
+    // Cpus that were offline when sysfs was read have no cache information.
+    if (!CPU_ISSET(cpu, &cpuset) || cl.equivClassesByCpu[cpu].empty()) {
       continue;
     }
 
