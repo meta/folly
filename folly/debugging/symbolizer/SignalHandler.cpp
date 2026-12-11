@@ -191,29 +191,27 @@ FatalSignalInfo kFatalSignals[] = {
 
 template <typename...>
 bool try_async_reraise(int signum, siginfo_t* info) {
+#if defined(__linux__) && !FOLLY_MOBILE && \
+    defined(SYS_pidfd_send_signal) && defined(SYS_pidfd_open)
   using folly::detail::linux_syscall;
-#if defined(__linux__) && defined(SYS_pidfd_send_signal) && \
-    defined(SYS_pidfd_open)
+
   constexpr long nr_pidfd_send_signal = SYS_pidfd_send_signal;
   constexpr long nr_pidfd_open = SYS_pidfd_open;
-#else
-  constexpr long nr_pidfd_send_signal = -1;
-  constexpr long nr_pidfd_open = -1;
-#endif
-  if constexpr (kIsLinux && nr_pidfd_send_signal >= 0 && nr_pidfd_open >= 0) {
-    // We could use PIDFD_SELF since linux-6.15 (released 2025-05-25), but that
-    // causes memory leaks on some kernels (see
-    // https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=a2c1f82618b0b65f1ef615aa9cfdac8122537d69).
-    auto const tid = linux_syscall(FOLLY_SYS_gettid);
-    // pidfd_open introduced in linux-5.3 (released 2019-09-15)
-    int const fd = to_narrow(linux_syscall(nr_pidfd_open, tid, 0));
-    if (-1 == fd) {
-      return false;
-    }
-    // pidfd_send_signal introduced in linux-5.1 (released 2019-05-05)
-    // no need to close(fd) after this - the process is about to terminate
-    return 0 == linux_syscall(nr_pidfd_send_signal, fd, signum, info, 0);
+
+  // We could use PIDFD_SELF since linux-6.15 (released 2025-05-25), but that
+  // causes memory leaks on some kernels (see
+  // https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=a2c1f82618b0b65f1ef615aa9cfdac8122537d69).
+  auto const tid = linux_syscall(FOLLY_SYS_gettid);
+  // pidfd_open introduced in linux-5.3 (released 2019-09-15)
+  int const fd = to_narrow(linux_syscall(nr_pidfd_open, tid, 0));
+  if (-1 == fd) {
+    return false;
   }
+  // pidfd_send_signal introduced in linux-5.1 (released 2019-05-05)
+  // no need to close(fd) after this - the process is about to terminate
+  return 0 == linux_syscall(nr_pidfd_send_signal, fd, signum, info, 0);
+#endif
+
   return false;
 }
 
