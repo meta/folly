@@ -8,10 +8,14 @@ fb_dirsync_cpp_benchmark(
     name = "rseq_bench",
     srcs = ["RseqBench.cpp"],
     deps = [
+        "fbsource//third-party/glibc:dl",  # @manual
         "//folly:benchmark",
         "//folly:c_portability",
         "//folly/init:init",
+        "//folly/lang:assume",
         "//folly/lang:keep",
+        "//folly/portability:sched",
+        "//folly/portability:sys_syscall",
         "//folly/system/os/linux/glibc:rseq",
     ],
 )
