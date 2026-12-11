@@ -185,11 +185,6 @@ void setSymbolizedFrame(
   frame.found = true;
   frame.addr = address;
   frame.file = file;
-#ifdef __roar__
-  if (setROARSymbolizedFrame(frame, address, mode, extraInlineFrames)) {
-    return;
-  }
-#endif
   frame.name = file->getSymbolName(file->getDefinitionByAddress(address));
 
   Dwarf(elfCache, file.get())
@@ -204,14 +199,6 @@ void setSymbolizedFrame(
  */
 bool containedInExecutableSegment(
     const ElfFile& elfFile, ElfAddr instructionAddr) {
-#ifdef __roar__
-  // In ROAR, JITed code might be loaded at an address that was not marked as
-  // executable in the original ELF file. In this case, ask ROAR if the address
-  // is code or not.
-  if (__roar_api_address_is_code(reinterpret_cast<void*>(instructionAddr))) {
-    return true;
-  }
-#endif
   return elfFile.iterateProgramHeaders([&](const ElfPhdr& sh) {
     bool executable = sh.p_flags & PF_X;
     bool loadable = sh.p_type == PT_LOAD;
@@ -255,6 +242,30 @@ CachedSymbolizedFrames symbolizeAddress(
   result.push_back(std::move(callerFrame));
   return result;
 }
+
+#ifdef __roar__
+// Symbolize `address` (a runtime address) through ROAR if it is in ROAR's code
+// cache, resolving up to `maxInline` inlined calls. Returns the same layout as
+// symbolizeAddress(), or no frames if ROAR cannot symbolize it.
+CachedSymbolizedFrames symbolizeROARAddress(
+    uintptr_t address, LocationInfoMode mode, size_t maxInline) {
+  CachedSymbolizedFrames result;
+  if (!__roar_api_address_is_code(reinterpret_cast<void*>(address))) {
+    return result;
+  }
+  result.resize(maxInline);
+  SymbolizedFrame callerFrame;
+  callerFrame.found = true;
+  callerFrame.addr = address;
+  if (!setROARSymbolizedFrame(
+          callerFrame, address, mode, folly::range(result))) {
+    return {};
+  }
+  result.resize(countFrames(folly::range(result)));
+  result.push_back(std::move(callerFrame));
+  return result;
+}
+#endif
 
 // Splice `src` into `frames` at `index`, shifting the frames in
 // [index + 1, addrCount) right to make room for its inline frames. Returns the
@@ -353,6 +364,60 @@ size_t Symbolizer::symbolize(
     frames[i].addr = addrs[i];
   }
 
+  // Fills frames[i] from the symbol cache, or else from `compute(addr,
+  // maxInline)`, which returns no frames if it cannot symbolize `addr`. On
+  // success, advances `i` past the inlined frames spliced in after frames[i].
+  auto resolveFrame = [&](size_t& i, auto&& compute) {
+    auto const addr = frames[i].addr;
+    // Room left at the end of `frames` to expand inline calls into.
+    size_t const inlineCapacity = frameCount - addrCount;
+
+    CachedSymbolizedFrames resolved;
+    if (symbolCache_) {
+      symbolCache_->find(addr, resolved);
+    }
+
+    if (!resolved.empty()) {
+      if (resolved.size() - 1 > inlineCapacity) {
+        // Not enough room for all the cached inline frames. Keep the
+        // innermost ones that fit, and the non-inlined call at the end.
+        resolved.erase(resolved.begin() + inlineCapacity, resolved.end() - 1);
+      }
+    } else {
+      size_t const maxInline = mode_ == LocationInfoMode::FULL_WITH_INLINE
+          ? std::min<size_t>(kMaxInlineLocationInfoPerFrame, inlineCapacity)
+          : 0;
+      resolved = compute(addr, maxInline);
+      if (resolved.empty()) {
+        return;
+      }
+      if (symbolCache_) {
+        // Frames may already have been set here. It's fine to overwrite as
+        // the value should be the same.
+        symbolCache_->insert(addr, resolved);
+      }
+    }
+
+    --remaining;
+    size_t const numInlined = spliceFrames(frames, i, addrCount, resolved);
+    addrCount += numInlined;
+    i += numInlined; // Skip over the newly added inlined items.
+  };
+
+#ifdef __roar__
+  // JITed code is not in any object in the link map, so resolve it through
+  // ROAR before walking the link map, and only ask ROAR about addresses in its
+  // code cache.
+  for (size_t i = 0; i < addrCount && remaining != 0; ++i) {
+    if (frames[i].found) {
+      continue;
+    }
+    resolveFrame(i, [&](uintptr_t addr, size_t maxInline) {
+      return symbolizeROARAddress(addr, mode_, maxInline);
+    });
+  }
+#endif
+
   for (auto lmap = dbg->r_map; lmap != nullptr && remaining != 0;
        lmap = lmap->l_next) {
     // The empty string is used in place of the filename for the link_map
@@ -367,52 +432,22 @@ size_t Symbolizer::symbolize(
     }
 
     for (size_t i = 0; i < addrCount && remaining != 0; ++i) {
-      auto& frame = frames[i];
-      if (frame.found) {
+      if (frames[i].found) {
         continue;
       }
-
-      auto const addr = frame.addr;
-      // Room left at the end of `frames` to expand inline calls into.
-      size_t const inlineCapacity = frameCount - addrCount;
-
-      CachedSymbolizedFrames resolved;
-      if (symbolCache_) {
-        symbolCache_->find(addr, resolved);
-      }
-
-      if (!resolved.empty()) {
-        if (resolved.size() - 1 > inlineCapacity) {
-          // Not enough room for all the cached inline frames. Keep the
-          // innermost ones that fit, and the non-inlined call at the end.
-          resolved.erase(resolved.begin() + inlineCapacity, resolved.end() - 1);
-        }
-      } else {
-        // Get the unrelocated, ELF-relative address by normalizing via the
-        // address at which the object is loaded.
-        auto const eaddr = static_cast<ElfAddr>(addr);
-        auto const maddr = lmap->l_addr;
-        auto const adjusted = eaddr < maddr ? ~ElfAddr(0) : eaddr - maddr;
-        if (!containedInExecutableSegment(*elfFile, adjusted)) {
-          continue; // Not in this object, retry against the next one.
-        }
-
-        size_t const maxInline = mode_ == LocationInfoMode::FULL_WITH_INLINE
-            ? std::min<size_t>(kMaxInlineLocationInfoPerFrame, inlineCapacity)
-            : 0;
-        resolved =
-            symbolizeAddress(cache_, elfFile, adjusted, mode_, maxInline);
-        if (symbolCache_) {
-          // Frames may already have been set here. It's fine to overwrite as
-          // the value should be the same.
-          symbolCache_->insert(addr, resolved);
-        }
-      }
-
-      --remaining;
-      size_t const numInlined = spliceFrames(frames, i, addrCount, resolved);
-      addrCount += numInlined;
-      i += numInlined; // Skip over the newly added inlined items.
+      resolveFrame(
+          i, [&](uintptr_t addr, size_t maxInline) -> CachedSymbolizedFrames {
+            // Get the unrelocated, ELF-relative address by normalizing via the
+            // address at which the object is loaded.
+            auto const eaddr = static_cast<ElfAddr>(addr);
+            auto const maddr = lmap->l_addr;
+            auto const adjusted = eaddr < maddr ? ~ElfAddr(0) : eaddr - maddr;
+            if (!containedInExecutableSegment(*elfFile, adjusted)) {
+              return {}; // Not in this object, retry against the next one.
+            }
+            return symbolizeAddress(
+                cache_, elfFile, adjusted, mode_, maxInline);
+          });
     }
   }
 
