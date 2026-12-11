@@ -92,11 +92,12 @@ FOLLY_ALWAYS_INLINE bool linux_glibc_rseq_available() noexcept {
 /// linux_glibc_rseq
 ///
 /// The system rseq type when available, otherwise the original kernel ABI
-/// prefix. Fields beyond the prefix require runtime support.
+/// prefix padded and aligned for registration. Fields beyond the prefix
+/// require runtime support.
 #if FOLLY_DETAIL_LINUX_GLIBC_RSEQ_HAS_HEADER
 using linux_glibc_rseq = ::rseq;
 #else
-struct [[FOLLY_ATTR_GNU_MAY_ALIAS]] linux_glibc_rseq {
+struct alignas(32) [[FOLLY_ATTR_GNU_MAY_ALIAS]] linux_glibc_rseq {
   std::uint32_t cpu_id_start;
   std::uint32_t cpu_id;
   std::uint64_t rseq_cs;
