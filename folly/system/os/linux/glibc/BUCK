@@ -17,6 +17,5 @@ fb_dirsync_cpp_library(
     exported_deps = [
         "//folly:c_portability",
         "//folly:cpp_attributes",
-        "//folly/synchronization:relaxed_atomic",
     ],
 )

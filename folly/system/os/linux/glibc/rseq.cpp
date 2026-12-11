@@ -16,38 +16,32 @@
 
 #include <folly/system/os/linux/glibc/rseq.h>
 
-#if FOLLY_DETAIL_LINUX_GLIBC_RSEQ && !FOLLY_DETAIL_LINUX_GLIBC_RSEQ_DIRECT
+#if FOLLY_DETAIL_LINUX_GLIBC_RSEQ
 #include <dlfcn.h>
 #endif
 
 namespace folly {
 namespace detail {
 
-#if FOLLY_DETAIL_LINUX_GLIBC_RSEQ && !FOLLY_DETAIL_LINUX_GLIBC_RSEQ_DIRECT
-constinit relaxed_atomic<std::ptrdiff_t> linux_glibc_rseq_abi_offset{
-    linux_glibc_rseq_unprobed};
+#if FOLLY_DETAIL_LINUX_GLIBC_RSEQ
+constinit std::ptrdiff_t linux_glibc_rseq_abi_offset =
+    linux_glibc_rseq_unavailable;
 
-std::ptrdiff_t linux_glibc_rseq_find_abi_offset_slow() noexcept {
-  auto result = linux_glibc_rseq_unavailable;
+/// linux_glibc_rseq_init
+///
+/// Cache the rseq offset before ordinary constructors in this link unit.
+/// Use dlsym to avoid requiring rseq symbols at link time. Fully static glibc
+/// builds report rseq unavailable because dlsym cannot find those symbols.
+[[gnu::constructor(101)]] static void linux_glibc_rseq_init() noexcept {
   const auto* const size =
       static_cast<const unsigned int*>(dlsym(RTLD_DEFAULT, "__rseq_size"));
   if (size != nullptr && *size != 0) {
     const auto* const offset = static_cast<const std::ptrdiff_t*>(
         dlsym(RTLD_DEFAULT, "__rseq_offset"));
     if (offset != nullptr && (*offset & 1) == 0) {
-      result = *offset;
+      linux_glibc_rseq_abi_offset = *offset;
     }
   }
-  // Concurrent probes may repeat the lookup; the offset publishes no data.
-  linux_glibc_rseq_abi_offset.store(result);
-  return result;
-}
-
-int linux_glibc_rseq_getcpu_slow() noexcept {
-  const auto offset = linux_glibc_rseq_offset();
-  return offset == linux_glibc_rseq_unavailable
-      ? -1
-      : linux_glibc_rseq_read_cpu_id(offset);
 }
 #endif
 

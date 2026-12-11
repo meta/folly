@@ -21,5 +21,4 @@ folly_add_library(
   EXPORTED_DEPS
     folly_c_portability
     folly_cpp_attributes
-    folly_synchronization_relaxed_atomic
 )
