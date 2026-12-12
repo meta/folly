@@ -18,13 +18,13 @@
 
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
 
-#include <folly/Optional.h>
 #include <folly/Range.h>
 #include <folly/debugging/symbolizer/Elf.h>
 #include <folly/hash/Hash.h>
@@ -143,7 +143,7 @@ class SignalSafeElfCache : public ElfCacheBase {
     // Must follow alloc, which it is constructed from.
     std::set<Entry, EntryLess, reentrant_allocator<Entry>> entries{alloc};
   };
-  Optional<State> state_;
+  std::optional<State> state_;
 };
 
 /**

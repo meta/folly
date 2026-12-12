@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <optional>
 #include <variant>
 
 #include <folly/Function.h>
@@ -67,7 +68,7 @@ class DwarfImpl {
       const CompilationUnit& cu,
       const Die& die,
       uint64_t address,
-      folly::Optional<uint64_t> baseAddrCU,
+      std::optional<uint64_t> baseAddrCU,
       Die& subprogram) const;
 
   /**
@@ -79,7 +80,7 @@ class DwarfImpl {
       const Die& die,
       const DwarfLineNumberVM& lineVM,
       uint64_t address,
-      folly::Optional<uint64_t> baseAddrCU,
+      std::optional<uint64_t> baseAddrCU,
       folly::Range<CallLocation*> locations,
       size_t& numFound) const;
 

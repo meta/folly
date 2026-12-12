@@ -17,6 +17,7 @@
 #include <folly/debugging/symbolizer/DwarfSection.h>
 
 #include <limits>
+#include <optional>
 
 #include <folly/debugging/symbolizer/detail/DwarfConstants.h>
 
@@ -28,10 +29,9 @@ namespace symbolizer {
 DwarfSection::DwarfSection(std::span<const uint8_t> data)
     : is64Bit_(false), data_(data) {}
 
-DwarfParseResult<folly::Optional<std::span<const uint8_t>>>
-DwarfSection::next() {
+DwarfParseResult<std::optional<std::span<const uint8_t>>> DwarfSection::next() {
   if (data_.empty()) {
-    return folly::Optional<std::span<const uint8_t>>{};
+    return std::optional<std::span<const uint8_t>>{};
   }
 
   DwarfCursor cursor(data_, offset_);
@@ -66,7 +66,7 @@ DwarfSection::next() {
   data_ = data_.subspan(consumedSize);
   offset_ += consumedSize;
   is64Bit_ = is64Bit;
-  return folly::Optional<std::span<const uint8_t>>{chunk};
+  return std::optional<std::span<const uint8_t>>{chunk};
 }
 
 } // namespace symbolizer

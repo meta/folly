@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <optional>
 #include <variant>
 
 #include <folly/Function.h>
@@ -83,30 +84,30 @@ struct CompilationUnit {
   uint32_t size = 0;
   // Offset in .debug_info for the first DIE in this compilation unit.
   uint64_t firstDie = 0;
-  folly::Optional<uint64_t> abbrevOffset;
+  std::optional<uint64_t> abbrevOffset;
 
   // Compilation directory.
   folly::StringPiece compDir = ".";
   // The beginning of the CU's contribution to .debug_addr
   // DW_AT_addr_base (DWARF 5, DebugFission)
-  folly::Optional<uint64_t> addrBase;
+  std::optional<uint64_t> addrBase;
   // The beginning of the CU's contribution to .debug_ranges
   // DW_AT_ranges_base (DebugFission)
-  folly::Optional<uint64_t> rangesBase;
+  std::optional<uint64_t> rangesBase;
   // The beginning of the offsets table (immediately following the
   // header) of the CU's contribution to .debug_loclists
-  folly::Optional<uint64_t> loclistsBase; // DW_AT_loclists_base (DWARF 5)
+  std::optional<uint64_t> loclistsBase; // DW_AT_loclists_base (DWARF 5)
   // The beginning of the offsets table (immediately following the
   // header) of the CU's contribution to .debug_rnglists
-  folly::Optional<uint64_t> rnglistsBase; // DW_AT_rnglists_base (DWARF 5)
+  std::optional<uint64_t> rnglistsBase; // DW_AT_rnglists_base (DWARF 5)
   // Points to the first string offset of the compilation unit’s
   // contribution to the .debug_str_offsets (or .debug_str_offsets.dwo) section.
-  folly::Optional<uint64_t> strOffsetsBase; // DW_AT_str_offsets_base (DWARF 5)
+  std::optional<uint64_t> strOffsetsBase; // DW_AT_str_offsets_base (DWARF 5)
 
   // The actual dwo file and id contains the debug sections for this
   // compilation unit.
-  folly::Optional<folly::StringPiece> dwoName;
-  folly::Optional<uint64_t> dwoId;
+  std::optional<folly::StringPiece> dwoName;
+  std::optional<uint64_t> dwoId;
 
   // Only the CompilationUnit that contains the caller functions needs this.
   // Indexed by (abbr.code - 1) if (abbr.code - 1) < abbrCache.size();
@@ -121,17 +122,17 @@ struct CompilationUnitHeader {
   uint8_t addrSize = 0;
   uint64_t firstDie = 0;
   uint64_t abbrevOffset = 0;
-  folly::Optional<uint64_t> dwoId;
+  std::optional<uint64_t> dwoId;
 };
 
 // Contains the main compilation unit in the binary file and an optional
 // compilation unit in dwo/dwp file if the main one is a skeleton.
 struct CompilationUnits {
   CompilationUnit mainCompilationUnit;
-  folly::Optional<CompilationUnit> splitCU;
+  std::optional<CompilationUnit> splitCU;
 
   CompilationUnit& defaultCompilationUnit() {
-    if (splitCU.hasValue()) {
+    if (splitCU.has_value()) {
       return *splitCU;
     }
     return mainCompilationUnit;
@@ -172,12 +173,12 @@ struct Attribute {
 // Get an ELF section by name.
 std::span<const uint8_t> getElfSection(const ElfFile* elf, const char* name);
 
-DwarfParseResult<folly::Optional<AttributeSpec>> readAttributeSpec(
+DwarfParseResult<std::optional<AttributeSpec>> readAttributeSpec(
     DwarfCursor& cursor);
 
 // Read an abbreviation. An empty optional marks the end of an abbreviation
 // table.
-DwarfParseResult<folly::Optional<DIEAbbreviation>> readAbbreviation(
+DwarfParseResult<std::optional<DIEAbbreviation>> readAbbreviation(
     DwarfCursor& cursor);
 
 DwarfParseResult<CompilationUnitHeader> parseCompilationUnitHeader(
@@ -227,7 +228,7 @@ DwarfParseResult<Attribute> readAttribute(
  * Iterate over all attributes of the given DIE, calling the given callable
  * for each. Iteration is stopped early if any of the calls return false.
  */
-DwarfParseResult<folly::Optional<size_t>> forEachAttribute(
+DwarfParseResult<std::optional<size_t>> forEachAttribute(
     const CompilationUnit& cu,
     const Die& die,
     folly::FunctionRef<bool(const Attribute&)> f);
@@ -235,13 +236,13 @@ DwarfParseResult<folly::Optional<size_t>> forEachAttribute(
 DwarfParseResult<bool> isAddressInRangeList(
     const CompilationUnit& cu,
     uint64_t address,
-    folly::Optional<uint64_t> baseAddress,
+    std::optional<uint64_t> baseAddress,
     uint64_t offset);
 
 template <class T>
-DwarfParseResult<folly::Optional<T>> getAttribute(
+DwarfParseResult<std::optional<T>> getAttribute(
     const CompilationUnit& cu, const Die& die, uint64_t attrName) {
-  folly::Optional<T> result;
+  std::optional<T> result;
   bool typeMismatch = false;
   auto iteration = forEachAttribute(cu, die, [&](const Attribute& attr) {
     if (attr.spec.name == attrName) {

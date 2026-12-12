@@ -19,10 +19,10 @@
 #include <array>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <type_traits>
 #include <utility>
 
-#include <folly/Optional.h>
 #include <folly/Range.h>
 #include <folly/Utility.h>
 #include <folly/debugging/symbolizer/Elf.h>
@@ -54,7 +54,7 @@ std::span<const uint8_t> getElfSection(const ElfFile* elf, const char* name) {
   return elf->getSectionBody(*elfSection);
 }
 
-DwarfParseResult<folly::Optional<AttributeSpec>> readAttributeSpec(
+DwarfParseResult<std::optional<AttributeSpec>> readAttributeSpec(
     DwarfCursor& cursor) {
   const auto specOffset = cursor.offset();
   auto name = cursor.readULEB();
@@ -66,7 +66,7 @@ DwarfParseResult<folly::Optional<AttributeSpec>> readAttributeSpec(
     return makeUnexpected(form.error());
   }
   if (*name == 0 && *form == 0) {
-    return folly::Optional<AttributeSpec>{};
+    return std::optional<AttributeSpec>{};
   }
   if (*name == 0 || *form == 0) {
     return makeUnexpected(
@@ -81,17 +81,17 @@ DwarfParseResult<folly::Optional<AttributeSpec>> readAttributeSpec(
     }
     spec.implicitConst = *implicitConst;
   }
-  return folly::Optional<AttributeSpec>{spec};
+  return std::optional<AttributeSpec>{spec};
 }
 
-DwarfParseResult<folly::Optional<DIEAbbreviation>> readAbbreviation(
+DwarfParseResult<std::optional<DIEAbbreviation>> readAbbreviation(
     DwarfCursor& cursor) {
   auto code = cursor.readULEB();
   if (code.hasError()) {
     return makeUnexpected(code.error());
   }
   if (*code == 0) {
-    return folly::Optional<DIEAbbreviation>{};
+    return std::optional<DIEAbbreviation>{};
   }
 
   const auto tagOffset = cursor.offset();
@@ -125,14 +125,14 @@ DwarfParseResult<folly::Optional<DIEAbbreviation>> readAbbreviation(
     if (spec.hasError()) {
       return makeUnexpected(spec.error());
     }
-    if (!spec->hasValue()) {
+    if (!spec->has_value()) {
       break;
     }
   }
   abbr.attributes = {
       attributeBegin,
       static_cast<size_t>(cursor.remaining().data() - attributeBegin)};
-  return folly::Optional<DIEAbbreviation>{abbr};
+  return std::optional<DIEAbbreviation>{abbr};
 }
 
 namespace {
@@ -142,7 +142,7 @@ enum class AttributeReadMode {
   defer_indexed_values,
 };
 
-DwarfParseResult<folly::Optional<size_t>> forEachMetadataAttr(
+DwarfParseResult<std::optional<size_t>> forEachMetadataAttr(
     const CompilationUnit& cu,
     const Die& die,
     folly::FunctionRef<bool(const Attribute&)> f);
@@ -173,7 +173,7 @@ DwarfParseResult<DIEAbbreviation> getAbbreviation(
     if (abbr.hasError()) {
       return makeUnexpected(abbr.error());
     }
-    if (!abbr->hasValue()) {
+    if (!abbr->has_value()) {
       break;
     }
     if ((**abbr).code == code) {
@@ -427,11 +427,11 @@ DwarfParseResult<bool> findDwpCompilationUnit(
     return parseError<bool>(DwarfParseErrorCode::invalid_value, indexesOffset);
   }
 
-  folly::Optional<size_t> infoSectionIndex;
-  folly::Optional<size_t> abbrevSectionIndex;
-  folly::Optional<size_t> strOffsetsSectionIndex;
-  folly::Optional<size_t> rnglistsSectionIndex;
-  folly::Optional<size_t> loclistsSectionIndex;
+  std::optional<size_t> infoSectionIndex;
+  std::optional<size_t> abbrevSectionIndex;
+  std::optional<size_t> strOffsetsSectionIndex;
+  std::optional<size_t> rnglistsSectionIndex;
+  std::optional<size_t> loclistsSectionIndex;
   DwarfCursor columnsCursor(*columns, columnsOffset);
   for (uint32_t i = 0; i < *numColumns; ++i) {
     auto section = columnsCursor.read<uint32_t>();
@@ -470,8 +470,8 @@ DwarfParseResult<bool> findDwpCompilationUnit(
   uint32_t infoOffset = 0;
   uint32_t abbrevOffset = 0;
   uint32_t strOffsetsBase = 0;
-  folly::Optional<uint32_t> rnglistsBase;
-  folly::Optional<uint32_t> loclistsBase;
+  std::optional<uint32_t> rnglistsBase;
+  std::optional<uint32_t> loclistsBase;
   for (uint32_t i = 0; i < *numColumns; ++i) {
     auto value = rowCursor.read<uint32_t>();
     if (value.hasError()) {
@@ -654,7 +654,7 @@ DwarfParseResult<bool> parseCompilationUnitMetadata(
     return true;
   };
   auto assignOptional =
-      [&]<typename T>(folly::Optional<T>& target, const Attribute& attr) {
+      [&]<typename T>(std::optional<T>& target, const Attribute& attr) {
         const auto* value = std::get_if<T>(&attr.attrValue);
         if (value == nullptr) {
           typeMismatch = true;
@@ -790,8 +790,8 @@ CompilationUnits getCompilationUnits(
   }
 
   if (!requireSplitDwarf || elfCache == nullptr ||
-      !cu.mainCompilationUnit.dwoId.hasValue() ||
-      !cu.mainCompilationUnit.dwoName.hasValue() ||
+      !cu.mainCompilationUnit.dwoId.has_value() ||
+      !cu.mainCompilationUnit.dwoName.has_value() ||
       cu.mainCompilationUnit.dwoName->empty()) {
     cu.mainCompilationUnit.rangesBase.reset();
     return cu;
@@ -923,7 +923,7 @@ CompilationUnits getCompilationUnits(
     }
   }
 
-  cu.splitCU.emplace(std::move(splitCU));
+  cu.splitCU.emplace(splitCU);
   return cu;
 }
 
@@ -1059,7 +1059,7 @@ DwarfParseResult<bool> addressInRange(
 DwarfParseResult<bool> isAddressInRangeList(
     const CompilationUnit& cu,
     uint64_t address,
-    folly::Optional<uint64_t> baseAddress,
+    std::optional<uint64_t> baseAddress,
     uint64_t offset) {
   const auto readSection =
       [&](std::span<const uint8_t> section) -> DwarfParseResult<DwarfCursor> {
@@ -1670,7 +1670,7 @@ DwarfParseResult<Attribute> readAttributeImpl(
  * callable for each. Iteration is stopped early if any of the calls
  * return false.
  */
-DwarfParseResult<folly::Optional<size_t>> forEachAttributeImpl(
+DwarfParseResult<std::optional<size_t>> forEachAttributeImpl(
     const CompilationUnit& cu,
     const Die& die,
     folly::FunctionRef<bool(const Attribute&)> f,
@@ -1680,7 +1680,7 @@ DwarfParseResult<folly::Optional<size_t>> forEachAttributeImpl(
     return makeUnexpected(valuesBytes.error());
   }
   if (die.attrOffset > valuesBytes->size()) {
-    return parseError<folly::Optional<size_t>>(
+    return parseError<std::optional<size_t>>(
         DwarfParseErrorCode::invalid_offset, die.offset);
   }
 
@@ -1692,7 +1692,7 @@ DwarfParseResult<folly::Optional<size_t>> forEachAttributeImpl(
     if (spec.hasError()) {
       return makeUnexpected(spec.error());
     }
-    if (!spec->hasValue()) {
+    if (!spec->has_value()) {
       break;
     }
     auto attr = readAttributeImpl(cu, die, **spec, values, mode);
@@ -1700,13 +1700,13 @@ DwarfParseResult<folly::Optional<size_t>> forEachAttributeImpl(
       return makeUnexpected(attr.error());
     }
     if (!f(*attr)) {
-      return folly::Optional<size_t>{};
+      return std::optional<size_t>{};
     }
   }
-  return folly::Optional<size_t>{values.offset()};
+  return std::optional<size_t>{values.offset()};
 }
 
-DwarfParseResult<folly::Optional<size_t>> forEachMetadataAttr(
+DwarfParseResult<std::optional<size_t>> forEachMetadataAttr(
     const CompilationUnit& cu,
     const Die& die,
     folly::FunctionRef<bool(const Attribute&)> f) {
@@ -1724,7 +1724,7 @@ DwarfParseResult<Attribute> readAttribute(
   return readAttributeImpl(cu, die, spec, info, AttributeReadMode::resolve);
 }
 
-DwarfParseResult<folly::Optional<size_t>> forEachAttribute(
+DwarfParseResult<std::optional<size_t>> forEachAttribute(
     const CompilationUnit& cu,
     const Die& die,
     folly::FunctionRef<bool(const Attribute&)> f) {

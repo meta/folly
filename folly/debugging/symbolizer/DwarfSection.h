@@ -17,9 +17,9 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <span>
 
-#include <folly/Optional.h>
 #include <folly/debugging/symbolizer/DwarfCursor.h>
 #include <folly/portability/Config.h>
 
@@ -44,7 +44,7 @@ class DwarfSection {
    * Return next chunk, if any; the 4- or 12-byte length was already
    * parsed and isn't part of the chunk.
    */
-  DwarfParseResult<folly::Optional<std::span<const uint8_t>>> next();
+  DwarfParseResult<std::optional<std::span<const uint8_t>>> next();
 
   /** Is the current chunk 64 bit? */
   bool is64Bit() const { return is64Bit_; }

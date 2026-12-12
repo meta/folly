@@ -76,7 +76,7 @@ bool findDebugInfoOffset(
     if (chunk.hasError()) {
       return false;
     }
-    if (!chunk->hasValue()) {
+    if (!chunk->has_value()) {
       break;
     }
     DwarfCursor cursor(**chunk);

@@ -61,14 +61,14 @@ TEST(DwarfSection, ParsesDwarf32Chunk) {
   auto result = section.next();
 
   ASSERT_TRUE(result.hasValue());
-  ASSERT_TRUE(result->hasValue());
+  ASSERT_TRUE(result->has_value());
   EXPECT_FALSE(section.is64Bit());
   const std::vector<uint8_t> expected{0xaa, 0xbb};
   EXPECT_EQ(
       expected, std::vector<uint8_t>((**result).begin(), (**result).end()));
   auto end = section.next();
   ASSERT_TRUE(end.hasValue());
-  EXPECT_FALSE(end->hasValue());
+  EXPECT_FALSE(end->has_value());
 }
 
 TEST(DwarfSection, ParsesDwarf64Chunk) {
@@ -92,14 +92,14 @@ TEST(DwarfSection, ParsesDwarf64Chunk) {
   auto result = section.next();
 
   ASSERT_TRUE(result.hasValue());
-  ASSERT_TRUE(result->hasValue());
+  ASSERT_TRUE(result->has_value());
   EXPECT_TRUE(section.is64Bit());
   const std::vector<uint8_t> expected{0xcc};
   EXPECT_EQ(
       expected, std::vector<uint8_t>((**result).begin(), (**result).end()));
   auto end = section.next();
   ASSERT_TRUE(end.hasValue());
-  EXPECT_FALSE(end->hasValue());
+  EXPECT_FALSE(end->has_value());
 }
 
 #endif

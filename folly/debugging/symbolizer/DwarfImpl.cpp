@@ -22,7 +22,6 @@
 #include <optional>
 #include <type_traits>
 
-#include <folly/Optional.h>
 #include <folly/ScopeGuard.h>
 #include <folly/debugging/symbolizer/DwarfUtil.h>
 #include <folly/debugging/symbolizer/detail/DwarfConstants.h>
@@ -86,7 +85,7 @@ DwarfParseResult<size_t> endOfDieAttributes(
   if (offset.hasError()) {
     return makeUnexpected(offset.error());
   }
-  if (!offset->hasValue()) {
+  if (!offset->has_value()) {
     return makeUnexpected(
         DwarfParseError{DwarfParseErrorCode::invalid_value, die.offset});
   }
@@ -324,12 +323,12 @@ bool DwarfImpl::findLocation(
   }
 
   // Offset in .debug_line for the line number VM program for this CU
-  folly::Optional<uint64_t> lineOffset;
+  std::optional<uint64_t> lineOffset;
   folly::StringPiece compilationDirectory;
-  folly::Optional<folly::StringPiece> mainFileName;
-  folly::Optional<uint64_t> baseAddrCU;
-  folly::Optional<uint64_t> rangesOffset;
-  folly::Optional<uint64_t> pendingHighPcOffset;
+  std::optional<folly::StringPiece> mainFileName;
+  std::optional<uint64_t> baseAddrCU;
+  std::optional<uint64_t> rangesOffset;
+  std::optional<uint64_t> pendingHighPcOffset;
   bool seenLowPC = false;
   bool seenHighPC = false;
   enum : unsigned {
@@ -346,7 +345,7 @@ bool DwarfImpl::findLocation(
   }
 
   bool typeMismatch = false;
-  folly::Optional<DwarfParseError> rangeParseError;
+  std::optional<DwarfParseError> rangeParseError;
   auto getUnsigned = [&](const Attribute& attr) {
     const auto* value = std::get_if<uint64_t>(&attr.attrValue);
     typeMismatch |= value == nullptr;
@@ -492,7 +491,7 @@ bool DwarfImpl::findLocation(
   // any base address itself.
   if (!foundAddress && rangesOffset && !seenLowPC) {
     auto rangeMatch =
-        isAddressInRangeList(mainCu, address, folly::none, *rangesOffset);
+        isAddressInRangeList(mainCu, address, std::nullopt, *rangesOffset);
     if (rangeMatch.hasError() || !*rangeMatch) {
       return false;
     }
@@ -531,7 +530,7 @@ bool DwarfImpl::findLocation(
   }
 
   auto& cu = cu_.defaultCompilationUnit();
-  if (cu_.splitCU.hasValue()) {
+  if (cu_.splitCU.has_value()) {
     auto splitDie = getDieAtOffset(*cu_.splitCU, cu_.splitCU->firstDie);
     if (splitDie.hasError()) {
       return true;
@@ -554,7 +553,7 @@ bool DwarfImpl::findLocation(
     if (abbr.hasError()) {
       return true;
     }
-    if (!abbr->hasValue()) {
+    if (!abbr->has_value()) {
       break;
     }
     // Abbreviation code 0 is reserved for null debugging information entries.
@@ -606,7 +605,7 @@ bool DwarfImpl::findLocation(
           parameterError = true;
           return false;
         }
-        if (name->hasValue()) {
+        if (name->has_value()) {
           eachParameterName(**name);
         }
       }
@@ -774,7 +773,7 @@ DwarfParseResult<bool> DwarfImpl::findSubProgramDieForAddress(
     const CompilationUnit& cu,
     const Die& die,
     uint64_t address,
-    folly::Optional<uint64_t> baseAddrCU,
+    std::optional<uint64_t> baseAddrCU,
     Die& subprogram) const {
   // Depth first search over the DIEs below @die, walked iteratively like
   // skipDie above: nesting depth is controlled by the file being parsed.
@@ -849,7 +848,7 @@ DwarfParseResult<bool> DwarfImpl::findInlinedSubroutineDieForAddress(
     const Die& die,
     const DwarfLineNumberVM& lineVM,
     uint64_t address,
-    folly::Optional<uint64_t> baseAddrCU,
+    std::optional<uint64_t> baseAddrCU,
     folly::Range<CallLocation*> locations,
     size_t& numFound) const {
   if (numFound >= locations.size()) {

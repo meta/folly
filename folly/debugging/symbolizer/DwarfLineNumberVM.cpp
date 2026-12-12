@@ -17,8 +17,8 @@
 #include <folly/debugging/symbolizer/DwarfLineNumberVM.h>
 
 #include <limits>
+#include <optional>
 
-#include <folly/Optional.h>
 #include <folly/debugging/symbolizer/DwarfSection.h>
 #include <folly/debugging/symbolizer/detail/DwarfConstants.h>
 #include <folly/lang/CheckedMath.h>
@@ -36,7 +36,7 @@ DwarfLineNumberVM::DwarfLineNumberVM(
       debugSections_(debugSections) {
   DwarfSection section(data);
   auto chunk = section.next();
-  if (chunk.hasError() || !chunk->hasValue()) {
+  if (chunk.hasError() || !chunk->has_value()) {
     reset();
     return;
   }
@@ -385,7 +385,7 @@ DwarfParseResult<bool> DwarfLineNumberVM::init() {
       if (fileName.hasError()) {
         return makeUnexpected(fileName.error());
       }
-      if (!fileName->hasValue()) {
+      if (!fileName->has_value()) {
         break;
       }
       ++v4_.fileNameCount;
@@ -516,13 +516,13 @@ DwarfParseResult<DwarfLineNumberVM::FileName> DwarfLineNumberVM::getFileName(
     }
     if (index <= v4_.fileNameCount) {
       DwarfCursor fileNames(v4_.fileNames);
-      folly::Optional<FileName> fileName;
+      std::optional<FileName> fileName;
       for (; index; --index) {
         auto nextFileName = readFileName(fileNames);
         if (nextFileName.hasError()) {
           return makeUnexpected(nextFileName.error());
         }
-        if (!nextFileName->hasValue()) {
+        if (!nextFileName->has_value()) {
           return parseError<FileName>(
               DwarfParseErrorCode::invalid_value, fileNames.offset());
         }
@@ -534,13 +534,13 @@ DwarfParseResult<DwarfLineNumberVM::FileName> DwarfLineNumberVM::getFileName(
     index -= v4_.fileNameCount;
 
     DwarfCursor program(data_);
-    folly::Optional<FileName> fileName;
+    std::optional<FileName> fileName;
     for (; index; --index) {
       auto nextFileName = nextDefineFile(program);
       if (nextFileName.hasError()) {
         return makeUnexpected(nextFileName.error());
       }
-      if (!nextFileName->hasValue()) {
+      if (!nextFileName->has_value()) {
         return parseError<FileName>(
             DwarfParseErrorCode::invalid_value, program.offset());
       }
@@ -670,14 +670,14 @@ DwarfParseResult<folly::StringPiece> DwarfLineNumberVM::getIncludeDirectory(
   }
 }
 
-DwarfParseResult<folly::Optional<DwarfLineNumberVM::FileName>>
+DwarfParseResult<std::optional<DwarfLineNumberVM::FileName>>
 DwarfLineNumberVM::readFileName(DwarfCursor& program) {
   auto relativeName = program.readCString();
   if (relativeName.hasError()) {
     return makeUnexpected(relativeName.error());
   }
   if (relativeName->empty()) {
-    return folly::Optional<FileName>{};
+    return std::optional<FileName>{};
   }
   auto directoryIndex = program.readULEB();
   auto modifiedTime = program.readULEB();
@@ -691,14 +691,14 @@ DwarfLineNumberVM::readFileName(DwarfCursor& program) {
   if (fileSize.hasError()) {
     return makeUnexpected(fileSize.error());
   }
-  return folly::Optional<FileName>{FileName{
+  return std::optional<FileName>{FileName{
       .relativeName =
           folly::StringPiece(relativeName->data(), relativeName->size()),
       .directoryIndex = *directoryIndex,
   }};
 }
 
-DwarfParseResult<folly::Optional<DwarfLineNumberVM::FileName>>
+DwarfParseResult<std::optional<DwarfLineNumberVM::FileName>>
 DwarfLineNumberVM::nextDefineFile(DwarfCursor& program) const {
   while (!program.empty()) {
     auto opcode = program.read<uint8_t>();
@@ -738,7 +738,7 @@ DwarfLineNumberVM::nextDefineFile(DwarfCursor& program) const {
     }
     // the opcode itself should be included in the length, so length >= 1
     if (*length == 0) {
-      return parseError<folly::Optional<FileName>>(
+      return parseError<std::optional<FileName>>(
           DwarfParseErrorCode::invalid_value, program.offset());
     }
     auto payloadSize = toSize(*length, program.offset());
@@ -757,22 +757,22 @@ DwarfLineNumberVM::nextDefineFile(DwarfCursor& program) const {
 
     if (*extendedOpcode == DW_LNE_define_file) {
       if (version_ == 5) {
-        return parseError<folly::Optional<FileName>>(
+        return parseError<std::optional<FileName>>(
             DwarfParseErrorCode::invalid_value, program.offset());
       }
       auto fileName = readFileName(payload);
       if (fileName.hasError()) {
         return makeUnexpected(fileName.error());
       }
-      if (!fileName->hasValue() || !payload.empty()) {
-        return parseError<folly::Optional<FileName>>(
+      if (!fileName->has_value() || !payload.empty()) {
+        return parseError<std::optional<FileName>>(
             DwarfParseErrorCode::invalid_value, program.offset());
       }
       return *fileName;
     }
   }
 
-  return folly::Optional<FileName>{};
+  return std::optional<FileName>{};
 }
 
 DwarfParseResult<DwarfLineNumberVM::StepResult> DwarfLineNumberVM::step(

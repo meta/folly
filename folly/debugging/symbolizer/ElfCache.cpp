@@ -126,7 +126,9 @@ std::shared_ptr<ElfFile> SignalSafeElfCache::getFile(StringPiece p) {
   };
 
   if (!state_) {
-    state_.emplace();
+    // emplace() with no arguments fails against libstdc++ 11.3:
+    // is_constructible_v<State> is false there.
+    state_.emplace(State{});
   }
 
   auto it = findOrAdd(state_->entries, p, state_->alloc);

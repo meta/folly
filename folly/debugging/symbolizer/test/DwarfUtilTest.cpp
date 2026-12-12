@@ -26,6 +26,7 @@
 #include <initializer_list>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -433,7 +434,7 @@ TEST(DwarfUtil, SplitDwarfWithoutCacheKeepsMainUnit) {
 
   EXPECT_EQ(unit.info.size(), result.mainCompilationUnit.size);
   EXPECT_EQ(uint64_t{0x1234}, result.mainCompilationUnit.dwoId);
-  EXPECT_FALSE(result.splitCU.hasValue());
+  EXPECT_FALSE(result.splitCU.has_value());
 }
 
 TEST(DwarfUtil, ResolvesLoclistxInSplitUnit) {
@@ -467,7 +468,7 @@ TEST(DwarfUtil, ResolvesLoclistxInSplitUnit) {
 
   const auto result = getCompilationUnits(&cache, unit.sections(), 0, true);
 
-  ASSERT_TRUE(result.splitCU.hasValue());
+  ASSERT_TRUE(result.splitCU.has_value());
   const std::vector<uint8_t> index{0};
   DwarfCursor cursor(index);
   auto location = readAttribute(
@@ -487,7 +488,7 @@ TEST(DwarfUtil, SplitDwarfWithoutMainElfSkipsDwpFallback) {
   const std::vector<std::string> expected{"/build/unit.dwo"};
   EXPECT_EQ(expected, cache.paths);
   EXPECT_EQ(unit.info.size(), result.mainCompilationUnit.size);
-  EXPECT_FALSE(result.splitCU.hasValue());
+  EXPECT_FALSE(result.splitCU.has_value());
 }
 
 TEST(DwarfUtil, SplitDwarfEmptyNameSkipsFileLookup) {
@@ -498,7 +499,7 @@ TEST(DwarfUtil, SplitDwarfEmptyNameSkipsFileLookup) {
 
   EXPECT_TRUE(cache.paths.empty());
   EXPECT_EQ(unit.info.size(), result.mainCompilationUnit.size);
-  EXPECT_FALSE(result.splitCU.hasValue());
+  EXPECT_FALSE(result.splitCU.has_value());
 }
 
 TEST(DwarfUtil, SplitDwarfMissingStringBaseSkipsFileLookup) {
@@ -510,7 +511,7 @@ TEST(DwarfUtil, SplitDwarfMissingStringBaseSkipsFileLookup) {
 
   EXPECT_TRUE(cache.paths.empty());
   EXPECT_EQ(unit.info.size(), result.mainCompilationUnit.size);
-  EXPECT_FALSE(result.splitCU.hasValue());
+  EXPECT_FALSE(result.splitCU.has_value());
 }
 
 TEST(DwarfUtil, SplitDwarfResolvesPathsBeforeStringBase) {
@@ -528,9 +529,9 @@ TEST(DwarfUtil, SplitDwarfResolvesPathsBeforeStringBase) {
   };
   EXPECT_EQ(expected, cache.paths);
   EXPECT_EQ("/build", result.mainCompilationUnit.compDir);
-  ASSERT_TRUE(result.mainCompilationUnit.dwoName.hasValue());
+  ASSERT_TRUE(result.mainCompilationUnit.dwoName.has_value());
   EXPECT_EQ("unit.dwo", *result.mainCompilationUnit.dwoName);
-  EXPECT_FALSE(result.splitCU.hasValue());
+  EXPECT_FALSE(result.splitCU.has_value());
 }
 
 TEST(DwarfUtil, SplitDwarfEmptyDirectoryIsSafe) {
@@ -543,7 +544,7 @@ TEST(DwarfUtil, SplitDwarfEmptyDirectoryIsSafe) {
 
   const std::vector<std::string> expected{"/unit.dwo"};
   EXPECT_EQ(expected, cache.paths);
-  EXPECT_FALSE(result.splitCU.hasValue());
+  EXPECT_FALSE(result.splitCU.has_value());
 }
 
 TEST(DwarfUtil, SplitDwarfUnresolvedIndexedDirectorySkipsFileLookup) {
@@ -552,7 +553,7 @@ TEST(DwarfUtil, SplitDwarfUnresolvedIndexedDirectorySkipsFileLookup) {
   const auto result = getCompilationUnits(&cache, unit.sections(), 0, true);
 
   EXPECT_TRUE(cache.paths.empty());
-  EXPECT_FALSE(result.splitCU.hasValue());
+  EXPECT_FALSE(result.splitCU.has_value());
 }
 
 TEST(DwarfUtil, SplitDwarfPathSizeBoundary) {
@@ -582,7 +583,7 @@ TEST(DwarfUtil, SplitDwarfPathSizeBoundary) {
     }
     EXPECT_EQ(expected, cache.paths);
     EXPECT_EQ(unit.info.size(), result.mainCompilationUnit.size);
-    EXPECT_FALSE(result.splitCU.hasValue());
+    EXPECT_FALSE(result.splitCU.has_value());
   }
 }
 
@@ -593,7 +594,7 @@ TEST(DwarfUtil, SplitDwarfRejectsOversizedPath) {
 
   EXPECT_TRUE(cache.paths.empty());
   EXPECT_EQ(unit.info.size(), result.mainCompilationUnit.size);
-  EXPECT_FALSE(result.splitCU.hasValue());
+  EXPECT_FALSE(result.splitCU.has_value());
 }
 
 TEST(DwarfUtil, SplitDwarfAllowsDotDotName) {
@@ -606,7 +607,7 @@ TEST(DwarfUtil, SplitDwarfAllowsDotDotName) {
   const std::vector<std::string> expected{"/build/../escape.dwo"};
   EXPECT_EQ(expected, cache.paths);
   EXPECT_EQ(unit.info.size(), result.mainCompilationUnit.size);
-  EXPECT_FALSE(result.splitCU.hasValue());
+  EXPECT_FALSE(result.splitCU.has_value());
 }
 
 TEST(DwarfUtil, SplitDwarfAllowsDotDotDirectory) {
@@ -617,7 +618,7 @@ TEST(DwarfUtil, SplitDwarfAllowsDotDotDirectory) {
   const std::vector<std::string> expected{"/build/../escape/unit.dwo"};
   EXPECT_EQ(expected, cache.paths);
   EXPECT_EQ(unit.info.size(), result.mainCompilationUnit.size);
-  EXPECT_FALSE(result.splitCU.hasValue());
+  EXPECT_FALSE(result.splitCU.has_value());
 }
 
 TEST(DwarfUtil, SplitDwarfAllowsDotDotIndexedName) {
@@ -635,7 +636,7 @@ TEST(DwarfUtil, SplitDwarfAllowsDotDotIndexedName) {
   };
   EXPECT_EQ(expected, cache.paths);
   EXPECT_EQ(unit.info.size(), result.mainCompilationUnit.size);
-  EXPECT_FALSE(result.splitCU.hasValue());
+  EXPECT_FALSE(result.splitCU.has_value());
 }
 
 std::vector<uint8_t> unitAbbreviations(uint64_t cuHighPcForm = DW_FORM_addr) {
@@ -1402,7 +1403,7 @@ TEST(DwarfUtil, ParsesDwarf4CompilationUnitHeader) {
   EXPECT_EQ(sizeof(uintptr_t), result->addrSize);
   EXPECT_EQ(uint64_t{0x1234}, result->abbrevOffset);
   EXPECT_EQ(bytes.size(), result->firstDie);
-  EXPECT_FALSE(result->dwoId.hasValue());
+  EXPECT_FALSE(result->dwoId.has_value());
 }
 
 TEST(DwarfUtil, ParsesDwarf5ExtendedLengthSkeletonHeader) {
@@ -1416,7 +1417,7 @@ TEST(DwarfUtil, ParsesDwarf5ExtendedLengthSkeletonHeader) {
   EXPECT_EQ(5, result->version);
   EXPECT_EQ(DW_UT_skeleton, result->unitType);
   EXPECT_EQ(0x123456789abcdef0, result->abbrevOffset);
-  ASSERT_TRUE(result->dwoId.hasValue());
+  ASSERT_TRUE(result->dwoId.has_value());
   EXPECT_EQ(0xfedcba9876543210, *result->dwoId);
 }
 
@@ -1430,7 +1431,7 @@ TEST(DwarfUtil, ParsesUnsupportedDwarf5UnitTypeHeader) {
   ASSERT_TRUE(result.hasValue());
   EXPECT_EQ(DW_UT_type, result->unitType);
   EXPECT_EQ(15, result->firstDie);
-  EXPECT_FALSE(result->dwoId.hasValue());
+  EXPECT_FALSE(result->dwoId.has_value());
 }
 
 TEST(DwarfUtil, ReportsAbsoluteHeaderOffsets) {
@@ -1472,7 +1473,7 @@ TEST(DwarfUtil, GetCompilationUnitsRejectsTruncatedHeader) {
   auto result = getCompilationUnits(nullptr, sections, 0);
 
   EXPECT_EQ(uint32_t{0}, result.mainCompilationUnit.size);
-  EXPECT_FALSE(result.splitCU.hasValue());
+  EXPECT_FALSE(result.splitCU.has_value());
 }
 
 TEST(DwarfUtil, RejectsReservedInitialLength) {
@@ -1519,11 +1520,11 @@ TEST(DwarfUtil, ParsesDwpCompilationUnitContribution) {
   ASSERT_TRUE(result.hasValue());
   EXPECT_TRUE(*result);
   EXPECT_EQ(uint32_t{0x10}, cu.offset);
-  ASSERT_TRUE(cu.abbrevOffset.hasValue());
+  ASSERT_TRUE(cu.abbrevOffset.has_value());
   EXPECT_EQ(uint64_t{0x20}, *cu.abbrevOffset);
-  ASSERT_TRUE(cu.strOffsetsBase.hasValue());
+  ASSERT_TRUE(cu.strOffsetsBase.has_value());
   EXPECT_EQ(uint64_t{0x30}, *cu.strOffsetsBase);
-  ASSERT_TRUE(cu.rnglistsBase.hasValue());
+  ASSERT_TRUE(cu.rnglistsBase.has_value());
   EXPECT_EQ(uint64_t{0x40}, *cu.rnglistsBase);
 }
 
@@ -1536,9 +1537,9 @@ TEST(DwarfUtil, ParsesDwpLoclistsContributionOnlyFromVersion5Index) {
   ASSERT_TRUE(*findDwpCompilationUnit(dwpIndex(kDwoId, 1, 5), kDwoId, v5));
   ASSERT_TRUE(*findDwpCompilationUnit(dwpIndex(kDwoId, 1, 2), kDwoId, v2));
 
-  ASSERT_TRUE(v5.loclistsBase.hasValue());
+  ASSERT_TRUE(v5.loclistsBase.has_value());
   EXPECT_EQ(uint64_t{0x50}, *v5.loclistsBase);
-  EXPECT_FALSE(v2.loclistsBase.hasValue());
+  EXPECT_FALSE(v2.loclistsBase.has_value());
 }
 
 TEST(DwarfUtil, MissingDwpCompilationUnitDoesNotModifyOutput) {
@@ -1617,7 +1618,7 @@ TEST(DwarfUtil, FindsDwpUnitPastTruncatedInfoOffset) {
     EXPECT_TRUE(parseDwpCompilationUnit(cu, kDwoId));
 
     EXPECT_EQ(kOffset, cu.offset);
-    ASSERT_TRUE(cu.dwoId.hasValue());
+    ASSERT_TRUE(cu.dwoId.has_value());
     EXPECT_EQ(kDwoId, *cu.dwoId);
   }
 }
@@ -1667,7 +1668,7 @@ TEST(DwarfUtil, ParsesDwpUnitNamedThroughStrx) {
 
     ASSERT_TRUE(parseDwpCompilationUnit(cu, kDwoId));
 
-    ASSERT_TRUE(cu.strOffsetsBase.hasValue());
+    ASSERT_TRUE(cu.strOffsetsBase.has_value());
     EXPECT_EQ(uint64_t{is64Bit ? 16U : 8U}, *cu.strOffsetsBase);
   }
 }
@@ -1682,7 +1683,7 @@ TEST(DwarfUtil, RejectsDwpUnitWithMismatchedDwoIdWithoutModifyingOutput) {
   EXPECT_FALSE(parseDwpCompilationUnit(cu, 0x4321));
 
   EXPECT_EQ(uint32_t{0}, cu.size);
-  EXPECT_FALSE(cu.dwoId.hasValue());
+  EXPECT_FALSE(cu.dwoId.has_value());
 }
 
 TEST(DwarfUtil, ResolvesStrxThroughDwarf64DwpContributionOfDwarf32Unit) {
@@ -1725,7 +1726,7 @@ TEST(DwarfUtil, DwpStrOffsetsBaseSaturatesInsteadOfWrapping) {
 
     setDwpStrOffsetsBase(cu);
 
-    ASSERT_TRUE(cu.strOffsetsBase.hasValue());
+    ASSERT_TRUE(cu.strOffsetsBase.has_value());
     EXPECT_EQ(std::numeric_limits<uint64_t>::max(), *cu.strOffsetsBase);
   }
 
@@ -1735,7 +1736,7 @@ TEST(DwarfUtil, DwpStrOffsetsBaseSaturatesInsteadOfWrapping) {
 
   setDwpStrOffsetsBase(cu);
 
-  ASSERT_TRUE(cu.strOffsetsBase.hasValue());
+  ASSERT_TRUE(cu.strOffsetsBase.has_value());
   EXPECT_EQ(uint64_t{8}, *cu.strOffsetsBase);
 }
 
@@ -1749,7 +1750,7 @@ TEST(DwarfUtil, DwpRnglistsBaseSaturatesInsteadOfWrapping) {
 
     setDwpRnglistsBase(cu);
 
-    ASSERT_TRUE(cu.rnglistsBase.hasValue());
+    ASSERT_TRUE(cu.rnglistsBase.has_value());
     EXPECT_EQ(std::numeric_limits<uint64_t>::max(), *cu.rnglistsBase);
   }
 
@@ -1758,14 +1759,14 @@ TEST(DwarfUtil, DwpRnglistsBaseSaturatesInsteadOfWrapping) {
 
   setDwpRnglistsBase(cu);
 
-  ASSERT_TRUE(cu.rnglistsBase.hasValue());
+  ASSERT_TRUE(cu.rnglistsBase.has_value());
   EXPECT_EQ(uint64_t{12}, *cu.rnglistsBase);
 
   cu.rnglistsBase = 0x40;
 
   setDwpRnglistsBase(cu);
 
-  ASSERT_TRUE(cu.rnglistsBase.hasValue());
+  ASSERT_TRUE(cu.rnglistsBase.has_value());
   EXPECT_EQ(uint64_t{0x4c}, *cu.rnglistsBase);
 }
 
@@ -1778,7 +1779,7 @@ TEST(DwarfUtil, DwpLoclistsBaseSkipsListTableHeader) {
 
     setDwpLoclistsBase(cu);
 
-    ASSERT_TRUE(cu.loclistsBase.hasValue());
+    ASSERT_TRUE(cu.loclistsBase.has_value());
     EXPECT_EQ(uint64_t{is64Bit ? 0x54U : 0x4cU}, *cu.loclistsBase);
 
     cu.loclistsBase = std::numeric_limits<uint64_t>::max() - 1;
@@ -1796,7 +1797,7 @@ TEST(DwarfUtil, ParsesAbbreviationDeclaration) {
   auto result = readAbbreviation(cursor);
 
   ASSERT_TRUE(result.hasValue());
-  ASSERT_TRUE(result->hasValue());
+  ASSERT_TRUE(result->has_value());
   const auto& abbr = **result;
   EXPECT_EQ(uint64_t{1}, abbr.code);
   EXPECT_EQ(uint64_t{DW_TAG_compile_unit}, abbr.tag);
@@ -1813,7 +1814,7 @@ TEST(DwarfUtil, ReadsAbbreviationTableTerminator) {
   auto result = readAbbreviation(cursor);
 
   ASSERT_TRUE(result.hasValue());
-  EXPECT_FALSE(result->hasValue());
+  EXPECT_FALSE(result->has_value());
   EXPECT_TRUE(cursor.empty());
 }
 
@@ -1870,7 +1871,7 @@ TEST(DwarfUtil, ParsesImplicitConstantAttributeSpec) {
   auto result = readAttributeSpec(cursor);
 
   ASSERT_TRUE(result.hasValue());
-  ASSERT_TRUE(result->hasValue());
+  ASSERT_TRUE(result->has_value());
   EXPECT_EQ(uint64_t{DW_AT_decl_line}, (**result).name);
   EXPECT_EQ(uint64_t{DW_FORM_implicit_const}, (**result).form);
   EXPECT_EQ(int64_t{-1}, (**result).implicitConst);
@@ -1959,7 +1960,7 @@ TEST(DwarfUtil, GetCompilationUnitsRejectsMalformedAbbreviation) {
   auto result = getCompilationUnits(nullptr, sections, 0);
 
   EXPECT_EQ(info.size(), result.mainCompilationUnit.size);
-  EXPECT_FALSE(result.splitCU.hasValue());
+  EXPECT_FALSE(result.splitCU.has_value());
 }
 
 TEST(DwarfUtil, FindDefinitionDiePropagatesInvalidReference) {
@@ -2217,7 +2218,7 @@ TEST(DwarfUtil, ForEachAttributeReturnsNextDieOffset) {
   });
 
   ASSERT_TRUE(result.hasValue());
-  ASSERT_TRUE(result->hasValue());
+  ASSERT_TRUE(result->has_value());
   EXPECT_EQ(info.size(), **result);
   EXPECT_EQ("foo", name);
 }
@@ -2240,7 +2241,7 @@ TEST(DwarfUtil, ForEachAttributeReportsEarlyStop) {
   });
 
   ASSERT_TRUE(result.hasValue());
-  EXPECT_FALSE(result->hasValue());
+  EXPECT_FALSE(result->has_value());
 }
 
 TEST(DwarfUtil, GetAttributeRejectsTypeMismatch) {
@@ -2369,14 +2370,14 @@ TEST(DwarfUtil, CollectsAddressBaseAfterIndexedLowPc) {
     const auto units = getCompilationUnits(nullptr, sections, 0);
     const auto& cu = units.mainCompilationUnit;
 
-    ASSERT_TRUE(cu.addrBase.hasValue());
+    ASSERT_TRUE(cu.addrBase.has_value());
     EXPECT_EQ(kAddressBase, *cu.addrBase);
     EXPECT_EQ(kDirectory, cu.compDir);
     auto die = getDieAtOffset(cu, cu.firstDie);
     ASSERT_TRUE(die.hasValue());
     auto lowPc = getAttribute<uint64_t>(cu, *die, DW_AT_low_pc);
     ASSERT_TRUE(lowPc.hasValue());
-    ASSERT_TRUE(lowPc->hasValue());
+    ASSERT_TRUE(lowPc->has_value());
     EXPECT_EQ(kLowPc, **lowPc);
 
     overwrite<uint8_t>(info, die->offset + die->attrOffset, 2);
@@ -2447,8 +2448,8 @@ TEST(DwarfUtil, FindsAddressInLegacyRangeList) {
   append<uint64_t>(ranges, 0);
   const auto cu = rangeUnit(4, ranges, {});
 
-  auto match = isAddressInRangeList(cu, 0x1015, folly::none, 0);
-  auto miss = isAddressInRangeList(cu, 0x1020, folly::none, 0);
+  auto match = isAddressInRangeList(cu, 0x1015, std::nullopt, 0);
+  auto miss = isAddressInRangeList(cu, 0x1020, std::nullopt, 0);
 
   ASSERT_TRUE(match.hasValue());
   EXPECT_TRUE(*match);
@@ -2464,7 +2465,7 @@ TEST(DwarfUtil, LegacyRangeDefaultsToZeroBase) {
   append<uint64_t>(ranges, 0);
   const auto cu = rangeUnit(4, ranges, {});
 
-  auto result = isAddressInRangeList(cu, 0x15, folly::none, 0);
+  auto result = isAddressInRangeList(cu, 0x15, std::nullopt, 0);
 
   ASSERT_TRUE(result.hasValue());
   EXPECT_TRUE(*result);
@@ -2482,7 +2483,7 @@ TEST(DwarfUtil, RecoversWhenLegacyRangePrecedesBaseSelection) {
   append<uint64_t>(ranges, 0);
   const auto cu = rangeUnit(4, ranges, {});
 
-  auto result = isAddressInRangeList(cu, 0x1015, folly::none, 0);
+  auto result = isAddressInRangeList(cu, 0x1015, std::nullopt, 0);
 
   ASSERT_TRUE(result.hasValue());
   EXPECT_TRUE(*result);
@@ -2525,7 +2526,7 @@ TEST(DwarfUtil, FindsAddressInDirectDwarf5RangeEntries) {
     append<uint64_t>(ranges, 0x1020);
     ranges.push_back(DW_RLE_end_of_list);
     const auto cu = rangeUnit(5, {}, ranges);
-    auto result = isAddressInRangeList(cu, 0x1010, folly::none, 0);
+    auto result = isAddressInRangeList(cu, 0x1010, std::nullopt, 0);
     ASSERT_TRUE(result.hasValue());
     EXPECT_TRUE(*result);
   }
@@ -2535,7 +2536,7 @@ TEST(DwarfUtil, FindsAddressInDirectDwarf5RangeEntries) {
     appendULEB(ranges, 0x20);
     ranges.push_back(DW_RLE_end_of_list);
     const auto cu = rangeUnit(5, {}, ranges);
-    auto result = isAddressInRangeList(cu, 0x1010, folly::none, 0);
+    auto result = isAddressInRangeList(cu, 0x1010, std::nullopt, 0);
     ASSERT_TRUE(result.hasValue());
     EXPECT_TRUE(*result);
   }
@@ -2547,7 +2548,7 @@ TEST(DwarfUtil, FindsAddressInDirectDwarf5RangeEntries) {
     appendULEB(ranges, 0x20);
     ranges.push_back(DW_RLE_end_of_list);
     const auto cu = rangeUnit(5, {}, ranges);
-    auto result = isAddressInRangeList(cu, 0x1015, folly::none, 0);
+    auto result = isAddressInRangeList(cu, 0x1015, std::nullopt, 0);
     ASSERT_TRUE(result.hasValue());
     EXPECT_TRUE(*result);
   }
@@ -2558,7 +2559,7 @@ TEST(DwarfUtil, FindsAddressInDirectDwarf5RangeEntries) {
     ranges.push_back(DW_RLE_end_of_list);
     auto cu = rangeUnit(5, {}, ranges);
     cu.addrSize = sizeof(uint32_t);
-    auto result = isAddressInRangeList(cu, 0x1010, folly::none, 0);
+    auto result = isAddressInRangeList(cu, 0x1010, std::nullopt, 0);
     ASSERT_TRUE(result.hasValue());
     EXPECT_TRUE(*result);
   }
@@ -2575,7 +2576,7 @@ TEST(DwarfUtil, FindsAddressInIndexedDwarf5RangeEntries) {
     ranges.push_back(DW_RLE_end_of_list);
     auto cu = rangeUnit(5, {}, ranges, addresses);
     cu.addrBase = 0;
-    auto result = isAddressInRangeList(cu, 0x1010, folly::none, 0);
+    auto result = isAddressInRangeList(cu, 0x1010, std::nullopt, 0);
     ASSERT_TRUE(result.hasValue());
     EXPECT_TRUE(*result);
   }
@@ -2586,7 +2587,7 @@ TEST(DwarfUtil, FindsAddressInIndexedDwarf5RangeEntries) {
     ranges.push_back(DW_RLE_end_of_list);
     auto cu = rangeUnit(5, {}, ranges, addresses);
     cu.addrBase = 0;
-    auto result = isAddressInRangeList(cu, 0x1010, folly::none, 0);
+    auto result = isAddressInRangeList(cu, 0x1010, std::nullopt, 0);
     ASSERT_TRUE(result.hasValue());
     EXPECT_TRUE(*result);
   }
@@ -2599,7 +2600,7 @@ TEST(DwarfUtil, FindsAddressInIndexedDwarf5RangeEntries) {
     ranges.push_back(DW_RLE_end_of_list);
     auto cu = rangeUnit(5, {}, ranges, addresses);
     cu.addrBase = 0;
-    auto result = isAddressInRangeList(cu, 0x1015, folly::none, 0);
+    auto result = isAddressInRangeList(cu, 0x1015, std::nullopt, 0);
     ASSERT_TRUE(result.hasValue());
     EXPECT_TRUE(*result);
   }
@@ -2634,7 +2635,7 @@ TEST(DwarfUtil, RejectsEveryTruncatedDwarf5RangeListPrefix) {
     SCOPED_TRACE(size);
     auto cu = rangeUnit(5, {}, std::span{ranges}.first(size), addresses);
     cu.addrBase = 0;
-    auto result = isAddressInRangeList(cu, 0x5000, folly::none, 0);
+    auto result = isAddressInRangeList(cu, 0x5000, std::nullopt, 0);
     ASSERT_TRUE(result.hasError());
     EXPECT_EQ(DwarfParseErrorCode::truncated, result.error().code);
   }
@@ -2650,7 +2651,7 @@ TEST(DwarfUtil, RejectsInvalidDwarf5AddressIndex) {
   auto cu = rangeUnit(5, {}, ranges, addresses);
   cu.addrBase = 0;
 
-  auto result = isAddressInRangeList(cu, 0x1000, folly::none, 0);
+  auto result = isAddressInRangeList(cu, 0x1000, std::nullopt, 0);
 
   ASSERT_TRUE(result.hasError());
   EXPECT_EQ(DwarfParseErrorCode::invalid_offset, result.error().code);
@@ -2663,7 +2664,7 @@ TEST(DwarfUtil, RejectsDwarf5OffsetPairWithoutBaseAddress) {
   ranges.push_back(DW_RLE_end_of_list);
   const auto cu = rangeUnit(5, {}, ranges);
 
-  auto result = isAddressInRangeList(cu, 0x1015, folly::none, 0);
+  auto result = isAddressInRangeList(cu, 0x1015, std::nullopt, 0);
 
   ASSERT_TRUE(result.hasError());
   EXPECT_EQ(DwarfParseErrorCode::invalid_value, result.error().code);
@@ -2676,7 +2677,7 @@ TEST(DwarfUtil, RejectsDwarf5RangeEndpointOverflow) {
   ranges.push_back(DW_RLE_end_of_list);
   const auto cu = rangeUnit(5, {}, ranges);
 
-  auto result = isAddressInRangeList(cu, 0, folly::none, 0);
+  auto result = isAddressInRangeList(cu, 0, std::nullopt, 0);
 
   ASSERT_TRUE(result.hasError());
   EXPECT_EQ(DwarfParseErrorCode::integer_overflow, result.error().code);
@@ -2692,7 +2693,7 @@ TEST(DwarfUtil, RejectsIndexedDwarf5RangeEndpointOverflow) {
   auto cu = rangeUnit(5, {}, ranges, addresses);
   cu.addrBase = 0;
 
-  auto result = isAddressInRangeList(cu, 0, folly::none, 0);
+  auto result = isAddressInRangeList(cu, 0, std::nullopt, 0);
 
   ASSERT_TRUE(result.hasError());
   EXPECT_EQ(DwarfParseErrorCode::integer_overflow, result.error().code);
@@ -2707,7 +2708,7 @@ TEST(DwarfUtil, RejectsDwarf5OffsetPairBaseOverflow) {
   ranges.push_back(DW_RLE_end_of_list);
   const auto cu = rangeUnit(5, {}, ranges);
 
-  auto result = isAddressInRangeList(cu, 0, folly::none, 0);
+  auto result = isAddressInRangeList(cu, 0, std::nullopt, 0);
 
   ASSERT_TRUE(result.hasError());
   EXPECT_EQ(DwarfParseErrorCode::integer_overflow, result.error().code);
@@ -2717,7 +2718,7 @@ TEST(DwarfUtil, RejectsUnknownDwarf5RangeEntry) {
   const std::vector<uint8_t> ranges{0xff};
   const auto cu = rangeUnit(5, {}, ranges);
 
-  auto result = isAddressInRangeList(cu, 0, folly::none, 0);
+  auto result = isAddressInRangeList(cu, 0, std::nullopt, 0);
 
   ASSERT_TRUE(result.hasError());
   EXPECT_EQ(DwarfParseErrorCode::invalid_value, result.error().code);
@@ -2737,7 +2738,7 @@ TEST(DwarfSection, Reads32And64BitChunks) {
 
   auto dwarf32 = section.next();
   ASSERT_TRUE(dwarf32.hasValue());
-  ASSERT_TRUE(dwarf32->hasValue());
+  ASSERT_TRUE(dwarf32->has_value());
   EXPECT_FALSE(section.is64Bit());
   EXPECT_EQ(size_t{2}, (**dwarf32).size());
   EXPECT_EQ(uint8_t{0x11}, (**dwarf32)[0]);
@@ -2745,7 +2746,7 @@ TEST(DwarfSection, Reads32And64BitChunks) {
 
   auto dwarf64 = section.next();
   ASSERT_TRUE(dwarf64.hasValue());
-  ASSERT_TRUE(dwarf64->hasValue());
+  ASSERT_TRUE(dwarf64->has_value());
   EXPECT_TRUE(section.is64Bit());
   EXPECT_EQ(size_t{3}, (**dwarf64).size());
   EXPECT_EQ(uint8_t{0x33}, (**dwarf64)[0]);
@@ -2753,7 +2754,7 @@ TEST(DwarfSection, Reads32And64BitChunks) {
 
   auto end = section.next();
   ASSERT_TRUE(end.hasValue());
-  EXPECT_FALSE(end->hasValue());
+  EXPECT_FALSE(end->has_value());
 }
 
 TEST(DwarfSection, ReadsEmptySectionAsEnd) {
@@ -2763,7 +2764,7 @@ TEST(DwarfSection, ReadsEmptySectionAsEnd) {
   auto end = section.next();
 
   ASSERT_TRUE(end.hasValue());
-  EXPECT_FALSE(end->hasValue());
+  EXPECT_FALSE(end->has_value());
 }
 
 TEST(DwarfSection, RejectsTruncatedLengthHeader) {

@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include <optional>
+
 #include <folly/Range.h>
 #include <folly/debugging/symbolizer/DwarfUtil.h>
 #include <folly/debugging/symbolizer/SymbolizedFrame.h>
@@ -59,7 +61,7 @@ class DwarfLineNumberVM {
   };
 
   /** Read one FileName object, advance sp */
-  static DwarfParseResult<folly::Optional<FileName>> readFileName(
+  static DwarfParseResult<std::optional<FileName>> readFileName(
       DwarfCursor& program);
 
   /**
@@ -77,7 +79,7 @@ class DwarfLineNumberVM {
    * Execute opcodes until finding a DW_LNE_define_file and return true;
    * return file at the end.
    */
-  DwarfParseResult<folly::Optional<FileName>> nextDefineFile(
+  DwarfParseResult<std::optional<FileName>> nextDefineFile(
       DwarfCursor& program) const;
 
   // Initialization
