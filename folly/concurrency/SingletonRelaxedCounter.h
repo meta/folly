@@ -52,6 +52,9 @@ class SingletonRelaxedCounterBase {
   struct CounterAndCache {
     Counter counter; // valid during LocalLifetime object lifetime
     Counter* cache; // points to counter when counter is valid
+    //  Set when the owning thread's LocalLifetime is destroyed. No default
+    //  member initializer: this struct must stay trivial.
+    bool lifetimeDestroyed;
   };
   static_assert(std::is_trivial_v<CounterAndCache>);
 
@@ -110,6 +113,7 @@ class SingletonRelaxedCounterBase {
       atomic_ref(global.fallback).fetch_add(current, std::memory_order_relaxed);
       entry_counter.store(Signed(0), std::memory_order_relaxed);
       entry->cache = nullptr;
+      entry->lifetimeDestroyed = true;
       tracking->lifetimes.erase(this);
     }
 
@@ -162,7 +166,14 @@ class SingletonRelaxedCounterBase {
       return global.fallback;
     }
     auto& state = arg.local();
-    arg.lifetime().track(global, state); // idempotent
+    //  thread_is_dying is set from a pthread-key destructor, which runs
+    //  after the C++ thread_local destructors. A counter use from a
+    //  thread_local destroyed after this lifetime must not re-register it.
+    if (state.lifetimeDestroyed) {
+      return global.fallback;
+    }
+    auto& lifetime = arg.lifetime();
+    lifetime.track(global, state); // idempotent
     auto const cache = state.cache;
     return FOLLY_LIKELY(!!cache) ? *cache : global.fallback;
   }

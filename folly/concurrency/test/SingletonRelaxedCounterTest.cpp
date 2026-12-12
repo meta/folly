@@ -71,6 +71,75 @@ TEST_F(SingletonRelaxedCounterTest, CompatibilityWithThreadLocalMany) {
   EXPECT_EQ(0, Counter::count());
 }
 
+TEST_F(SingletonRelaxedCounterTest, NoReRegisterAfterLifetimeDestruction) {
+  struct ReRegisterTag {};
+  using LocalCounter = SingletonRelaxedCounter<size_t, ReRegisterTag>;
+  //  Destroyed after the counter's own thread-local lifetime (constructed
+  //  before first counter use), so its destructor runs while the lifetime
+  //  is already gone and thread_is_dying is not yet set.
+  struct CounterUseInDtor {
+    ~CounterUseInDtor() {
+      LocalCounter::add(1);
+      LocalCounter::sub(1);
+    }
+  };
+  std::atomic<bool> stop{false};
+  std::thread scraper([&] {
+    while (!stop.load(std::memory_order_relaxed)) {
+      std::ignore = LocalCounter::count();
+    }
+  });
+  static constexpr size_t const kRounds = 100;
+  static constexpr size_t const kNumThreads = 32;
+  for (size_t round = 0; round < kRounds; ++round) {
+    std::vector<std::thread> threads(kNumThreads);
+    for (auto& thread : threads) {
+      thread = std::thread([] {
+        thread_local CounterUseInDtor first;
+        std::ignore = first;
+        LocalCounter::add(1);
+        LocalCounter::sub(1);
+      });
+    }
+    for (auto& thread : threads) {
+      thread.join();
+    }
+  }
+  stop.store(true, std::memory_order_relaxed);
+  scraper.join();
+  //  All per-thread counts drain to the fallback at thread exit; the dtor
+  //  pairs net to zero there as well. A re-registered dead lifetime leaves
+  //  a stale entry behind for the scraper to fault on.
+  EXPECT_EQ(0, LocalCounter::count());
+}
+
+TEST_F(SingletonRelaxedCounterTest, PostDestroyMutationsReachFallback) {
+  struct FallbackTag {};
+  using LocalCounter = SingletonRelaxedCounter<size_t, FallbackTag>;
+  //  Unbalanced: catches a fix that silently drops post-destroy mutations
+  //  instead of routing them to the fallback (balanced ops would mask that).
+  struct CounterAddInDtor {
+    ~CounterAddInDtor() { LocalCounter::add(1); }
+  };
+  static constexpr size_t const kRounds = 50;
+  static constexpr size_t const kNumThreads = 16;
+  for (size_t round = 0; round < kRounds; ++round) {
+    std::vector<std::thread> threads(kNumThreads);
+    for (auto& thread : threads) {
+      thread = std::thread([] {
+        thread_local CounterAddInDtor first;
+        std::ignore = first;
+        LocalCounter::add(1);
+        LocalCounter::sub(1);
+      });
+    }
+    for (auto& thread : threads) {
+      thread.join();
+    }
+  }
+  EXPECT_EQ(kRounds * kNumThreads, LocalCounter::count());
+}
+
 TEST_F(SingletonRelaxedCounterTest, MultithreadCorrectness) {
   static constexpr size_t const kPerThreadIncrements = 1000000;
   static constexpr size_t const kNumThreads = 24;
