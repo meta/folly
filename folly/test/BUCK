@@ -404,29 +404,12 @@ fb_dirsync_cpp_unittest(
 
 fb_dirsync_cpp_library(
     name = "deterministic_schedule",
-    srcs = [
-        "BufferedAtomic.cpp",
-        "DeterministicSchedule.cpp",
-    ],
     headers = [
         "BufferedAtomic.h",
         "DeterministicSchedule.h",
     ],
-    deps = [
-        "//folly:random",
-        "//folly:singleton_thread_local",
-    ],
     exported_deps = [
-        "fbsource//third-party/glog:glog",
-        "//folly:scope_guard",
-        "//folly/concurrency:cache_locality",
-        "//folly/detail:futex",
-        "//folly/lang:customization_point",
-        "//folly/synchronization:asymmetric_thread_fence",
-        "//folly/synchronization:atomic_notification",
-        "//folly/synchronization:atomic_util",
-        "//folly/synchronization/detail:atomic_utils",
-        "//folly/synchronization/test:semaphore",
+        "//folly/synchronization/testing:deterministic_schedule",  # @shim
     ],
 )
 

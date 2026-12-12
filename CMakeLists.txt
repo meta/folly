@@ -286,6 +286,7 @@ list(
   ${FOLLY_DIR}/logging/testing/TestLogHandler.h
   ${FOLLY_DIR}/synchronization/test/Barrier.h
   ${FOLLY_DIR}/synchronization/test/Semaphore.h
+  ${FOLLY_DIR}/test/BufferedAtomic.h
   ${FOLLY_DIR}/test/DeterministicSchedule.h
   ${FOLLY_DIR}/test/TestUtils.h
 )
@@ -374,7 +375,8 @@ set(FOLLY_INSTALL_TARGETS folly folly_deps)
 # Test utilities exported for use by downstream projects
 add_library(
   folly_test_util
-  ${FOLLY_DIR}/test/DeterministicSchedule.cpp
+  ${FOLLY_DIR}/synchronization/testing/BufferedAtomic.cpp
+  ${FOLLY_DIR}/synchronization/testing/DeterministicSchedule.cpp
   ${FOLLY_DIR}/json/JsonTestUtil.cpp
   ${FOLLY_DIR}/io/async/test/TimeUtil.cpp
   ${FOLLY_DIR}/logging/testing/TestLogHandler.cpp
@@ -518,8 +520,6 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     folly_test_support
     ${FOLLY_DIR}/test/common/TestMain.cpp
     ${FOLLY_DIR}/test/FBVectorTestUtil.cpp
-    ${FOLLY_DIR}/test/DeterministicSchedule.cpp
-    ${FOLLY_DIR}/test/DeterministicSchedule.h
     ${FOLLY_DIR}/test/SingletonTestStructs.cpp
     ${FOLLY_DIR}/testing/SocketAddressTestHelper.cpp
     ${FOLLY_DIR}/testing/SocketAddressTestHelper.h
@@ -548,6 +548,10 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     ${FOLLY_DIR}/logging/test/ConfigHelpers.h
     ${FOLLY_DIR}/logging/testing/TestLogHandler.cpp
     ${FOLLY_DIR}/logging/testing/TestLogHandler.h
+    ${FOLLY_DIR}/synchronization/testing/BufferedAtomic.cpp
+    ${FOLLY_DIR}/synchronization/testing/BufferedAtomic.h
+    ${FOLLY_DIR}/synchronization/testing/DeterministicSchedule.cpp
+    ${FOLLY_DIR}/synchronization/testing/DeterministicSchedule.h
   )
   target_compile_definitions(folly_test_support PUBLIC ${LIBGMOCK_DEFINES})
   target_include_directories(
