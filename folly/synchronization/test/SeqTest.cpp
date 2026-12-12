@@ -34,7 +34,7 @@
 #include <folly/portability/GTest.h>
 #include <folly/portability/PThread.h>
 #include <folly/synchronization/WaitOptions.h>
-#include <folly/test/DeterministicSchedule.h>
+#include <folly/synchronization/testing/DeterministicSchedule.h>
 
 using folly::seq_count;
 using folly::seq_count_stamp;

@@ -21,7 +21,7 @@
 #include <folly/Benchmark.h>
 #include <folly/synchronization/NativeSemaphore.h>
 #include <folly/synchronization/test/BatonTestHelpers.h>
-#include <folly/test/DeterministicSchedule.h>
+#include <folly/synchronization/testing/DeterministicSchedule.h>
 
 using namespace folly::test;
 using folly::detail::EmulatedFutexAtomic;

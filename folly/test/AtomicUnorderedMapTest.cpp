@@ -23,7 +23,7 @@
 #include <folly/Benchmark.h>
 #include <folly/portability/GFlags.h>
 #include <folly/portability/GTest.h>
-#include <folly/test/DeterministicSchedule.h>
+#include <folly/synchronization/testing/DeterministicSchedule.h>
 
 using namespace folly;
 

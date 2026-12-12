@@ -28,8 +28,8 @@
 #include <folly/lang/Keep.h>
 #include <folly/portability/GTest.h>
 #include <folly/synchronization/Baton.h>
+#include <folly/synchronization/testing/DeterministicSchedule.h>
 #include <folly/system/HardwareConcurrency.h>
-#include <folly/test/DeterministicSchedule.h>
 #include <folly/test/TestUtils.h>
 
 using namespace std::literals;

@@ -36,7 +36,7 @@
 #include <folly/synchronization/example/HazptrSWMRSet.h>
 #include <folly/synchronization/example/HazptrWideCAS.h>
 #include <folly/synchronization/test/Barrier.h>
-#include <folly/test/DeterministicSchedule.h>
+#include <folly/synchronization/testing/DeterministicSchedule.h>
 
 DEFINE_bool(bench, false, "run benchmark");
 DEFINE_int64(num_reps, 10, "Number of test reps");

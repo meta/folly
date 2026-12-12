@@ -9,7 +9,7 @@ fb_dirsync_cpp_unittest(
         "//folly/concurrency/container:atomic_grow_array",
         "//folly/lang:keep",
         "//folly/portability:gtest",
-        "//folly/test:deterministic_schedule",
+        "//folly/synchronization/testing:deterministic_schedule",
     ],
 )
 
@@ -26,7 +26,7 @@ fb_dirsync_cpp_unittest(
         "//folly/portability:gflags",
         "//folly/portability:gtest",
         "//folly/synchronization:atomic_notification",
-        "//folly/test:deterministic_schedule",
+        "//folly/synchronization/testing:deterministic_schedule",
     ],
 )
 
@@ -37,7 +37,7 @@ fb_dirsync_cpp_unittest(
     deps = [
         "//folly/concurrency/container:lock_free_ring_buffer",
         "//folly/portability:gtest",
-        "//folly/test:deterministic_schedule",
+        "//folly/synchronization/testing:deterministic_schedule",
     ],
 )
 

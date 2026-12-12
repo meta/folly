@@ -18,7 +18,7 @@
 
 #include <folly/portability/GTest.h>
 #include <folly/synchronization/Baton.h>
-#include <folly/test/DeterministicSchedule.h>
+#include <folly/synchronization/testing/DeterministicSchedule.h>
 
 namespace folly {
 namespace test {

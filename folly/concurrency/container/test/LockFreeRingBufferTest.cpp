@@ -19,7 +19,7 @@
 
 #include <folly/concurrency/container/LockFreeRingBuffer.h>
 #include <folly/portability/GTest.h>
-#include <folly/test/DeterministicSchedule.h>
+#include <folly/synchronization/testing/DeterministicSchedule.h>
 
 namespace folly {
 

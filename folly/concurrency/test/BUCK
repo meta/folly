@@ -80,7 +80,7 @@ fb_dirsync_cpp_unittest(
         "//folly/portability:config",
         "//folly/portability:gflags",
         "//folly/portability:gtest",
-        "//folly/test:deterministic_schedule",
+        "//folly/synchronization/testing:deterministic_schedule",
         "//xplat/folly/synchronization/detail:atomic_utils",
     ],
 )
@@ -102,7 +102,7 @@ fb_dirsync_cpp_unittest(
         "//folly/portability:config",
         "//folly/portability:gflags",
         "//folly/portability:gtest",
-        "//folly/test:deterministic_schedule",
+        "//folly/synchronization/testing:deterministic_schedule",
         "//xplat/folly/synchronization/detail:atomic_utils",
     ],
 )
@@ -188,7 +188,7 @@ fb_dirsync_cpp_unittest(
         "//folly/portability:gflags",
         "//folly/portability:gtest",
         "//folly/synchronization:latch",
-        "//folly/test:deterministic_schedule",
+        "//folly/synchronization/testing:deterministic_schedule",
     ],
 )
 
@@ -229,7 +229,7 @@ fb_dirsync_cpp_unittest(
         "//folly/portability:gflags",
         "//folly/portability:gtest",
         "//folly/synchronization:latch",
-        "//folly/test:deterministic_schedule",
+        "//folly/synchronization/testing:deterministic_schedule",
     ],
 )
 
@@ -243,7 +243,7 @@ fb_dirsync_cpp_unittest(
         "//folly/concurrency:dynamic_bounded_queue",
         "//folly/portability:gflags",
         "//folly/portability:gtest",
-        "//folly/test:deterministic_schedule",
+        "//folly/synchronization/testing:deterministic_schedule",
     ],
 )
 

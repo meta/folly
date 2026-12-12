@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include <folly/test/DeterministicSchedule.h>
+#include <folly/synchronization/testing/DeterministicSchedule.h>
 
 #include <algorithm>
 

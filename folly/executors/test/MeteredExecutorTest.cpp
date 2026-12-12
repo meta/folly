@@ -29,8 +29,8 @@
 #include <folly/synchronization/Baton.h>
 #include <folly/synchronization/Latch.h>
 #include <folly/synchronization/LifoSem.h>
+#include <folly/synchronization/testing/DeterministicSchedule.h>
 #include <folly/system/HardwareConcurrency.h>
-#include <folly/test/DeterministicSchedule.h>
 
 using namespace folly;
 

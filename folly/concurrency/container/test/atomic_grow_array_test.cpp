@@ -25,7 +25,7 @@
 
 #include <folly/lang/Keep.h>
 #include <folly/portability/GTest.h>
-#include <folly/test/DeterministicSchedule.h>
+#include <folly/synchronization/testing/DeterministicSchedule.h>
 
 extern "C" FOLLY_KEEP int check_folly_atomic_grow_array_index(
     folly::atomic_grow_array<int>& array, size_t const index) {

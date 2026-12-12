@@ -91,10 +91,10 @@ fb_dirsync_cpp_unittest(
     name = "buffered_atomic_test",
     srcs = ["BufferedAtomicTest.cpp"],
     deps = [
-        ":deterministic_schedule",
         "//folly:singleton_thread_local",
         "//folly/portability:gflags",
         "//folly/portability:gtest",
+        "//folly/synchronization/testing:deterministic_schedule",
     ],
 )
 
@@ -145,11 +145,11 @@ fb_dirsync_cpp_unittest(
     name = "atomic_unordered_map_test",
     srcs = ["AtomicUnorderedMapTest.cpp"],
     deps = [
-        ":deterministic_schedule",
         "//folly:atomic_unordered_map",
         "//folly:benchmark",
         "//folly/portability:gflags",
         "//folly/portability:gtest",
+        "//folly/synchronization/testing:deterministic_schedule",
     ],
 )
 
@@ -417,9 +417,9 @@ fb_dirsync_cpp_unittest(
     name = "deterministic_schedule_test",
     srcs = ["DeterministicScheduleTest.cpp"],
     deps = [
-        ":deterministic_schedule",
         "//folly/portability:gflags",
         "//folly/portability:gtest",
+        "//folly/synchronization/testing:deterministic_schedule",
     ],
 )
 
@@ -752,11 +752,11 @@ fb_dirsync_cpp_unittest(
     srcs = ["FutexTest.cpp"],
     deps = [
         "fbsource//third-party/glog:glog",
-        ":deterministic_schedule",
         "//folly:chrono",
         "//folly/detail:futex",
         "//folly/portability:gtest",
         "//folly/portability:time",
+        "//folly/synchronization/testing:deterministic_schedule",
     ],
 )
 
@@ -816,11 +816,11 @@ fb_dirsync_cpp_unittest(
     name = "indexed_mem_pool_test",
     srcs = ["IndexedMemPoolTest.cpp"],
     deps = [
-        ":deterministic_schedule",
         "//folly:indexed_mem_pool",
         "//folly/portability:gmock",
         "//folly/portability:gtest",
         "//folly/portability:unistd",
+        "//folly/synchronization/testing:deterministic_schedule",
     ],
 )
 
@@ -1070,7 +1070,6 @@ fb_dirsync_cpp_unittest(
     labels = [tpx_labels.heavyweight],
     deps = [
         "fbsource//third-party/fmt:fmt",
-        ":deterministic_schedule",
         "//folly:conv",
         "//folly:mpmc_queue",
         "//folly:stop_watch",
@@ -1079,6 +1078,7 @@ fb_dirsync_cpp_unittest(
         "//folly/portability:sys_time",
         "//folly/portability:unistd",
         "//folly/synchronization/test:barrier",
+        "//folly/synchronization/testing:deterministic_schedule",
     ],
 )
 
@@ -1314,7 +1314,6 @@ fb_dirsync_cpp_unittest(
     }),
     labels = [tpx_labels.heavyweight],
     deps = [
-        ":deterministic_schedule",
         ":test_utils",
         "//folly:benchmark",
         "//folly:mpmc_queue",
@@ -1325,6 +1324,7 @@ fb_dirsync_cpp_unittest(
         "//folly/portability:gtest",
         "//folly/portability:sys_resource",
         "//folly/synchronization:rw_spin_lock",
+        "//folly/synchronization/testing:deterministic_schedule",
         "//folly/system:hardware_concurrency",
     ],
 )

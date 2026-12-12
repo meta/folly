@@ -87,7 +87,7 @@ fb_dirsync_cpp_benchmark(
         "//folly:benchmark",
         "//folly/synchronization:baton",
         "//folly/synchronization:native_semaphore",
-        "//folly/test:deterministic_schedule",
+        "//folly/synchronization/testing:deterministic_schedule",
     ],
 )
 
@@ -98,7 +98,7 @@ fb_dirsync_cpp_unittest(
         ":baton_test_helpers",
         "//folly/portability:gtest",
         "//folly/synchronization:baton",
-        "//folly/test:deterministic_schedule",
+        "//folly/synchronization/testing:deterministic_schedule",
     ],
 )
 
@@ -108,7 +108,7 @@ fb_dirsync_cpp_library(
     exported_deps = [
         "//folly/portability:gtest",
         "//folly/synchronization:baton",
-        "//folly/test:deterministic_schedule",
+        "//folly/synchronization/testing:deterministic_schedule",
     ],
 )
 
@@ -163,8 +163,8 @@ fb_dirsync_cpp_unittest(
         "//folly/portability:gtest",
         "//folly/synchronization:baton",
         "//folly/synchronization:distributed_mutex",
+        "//folly/synchronization/testing:deterministic_schedule",
         "//folly/system:hardware_concurrency",
-        "//folly/test:deterministic_schedule",
         "//folly/test:test_utils",
     ],
 )
@@ -195,7 +195,7 @@ fb_dirsync_cpp_unittest(
         "//folly/synchronization/example:hazptr_lock_free_lifo",
         "//folly/synchronization/example:hazptr_swmr_set",
         "//folly/synchronization/example:hazptr_wide_cas",
-        "//folly/test:deterministic_schedule",
+        "//folly/synchronization/testing:deterministic_schedule",
         "//xplat/folly:portability",
     ],
 )
@@ -263,7 +263,7 @@ fb_dirsync_cpp_unittest(
         "//folly/portability:gtest",
         "//folly/synchronization:lifo_sem",
         "//folly/synchronization:native_semaphore",
-        "//folly/test:deterministic_schedule",
+        "//folly/synchronization/testing:deterministic_schedule",
     ],
 )
 
@@ -372,7 +372,7 @@ fb_dirsync_cpp_unittest(
     deps = [
         "//folly/portability:gtest",
         "//folly/synchronization:saturating_semaphore",
-        "//folly/test:deterministic_schedule",
+        "//folly/synchronization/testing:deterministic_schedule",
     ],
 )
 
@@ -422,7 +422,7 @@ fb_dirsync_cpp_unittest(
         "//folly/portability:pthread",
         "//folly/synchronization:seq",
         "//folly/synchronization:wait_options",
-        "//folly/test:deterministic_schedule",
+        "//folly/synchronization/testing:deterministic_schedule",
     ],
 )
 

@@ -31,7 +31,7 @@
 #include <folly/portability/SysTime.h>
 #include <folly/portability/Unistd.h>
 #include <folly/stop_watch.h>
-#include <folly/test/DeterministicSchedule.h>
+#include <folly/synchronization/testing/DeterministicSchedule.h>
 
 using namespace folly;
 using namespace detail;
