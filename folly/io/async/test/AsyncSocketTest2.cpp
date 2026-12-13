@@ -10754,12 +10754,20 @@ class TestAsyncDetachFdCallback : public AsyncDetachFdCallback {
  public:
   explicit TestAsyncDetachFdCallback(EventBase* evb = nullptr) : evb_(evb) {}
 
+  ~TestAsyncDetachFdCallback() override {
+    if (fd != NetworkSocket()) {
+      netops::close(fd);
+    }
+  }
+
   void fdDetached(
       NetworkSocket socket,
       std::unique_ptr<IOBuf> pendingData) noexcept override {
     fd = socket;
     unread = std::move(pendingData);
     called = true;
+    ++calls;
+    completion.setValue();
     if (evb_) {
       evb_->terminateLoopSoon();
     }
@@ -10768,12 +10776,16 @@ class TestAsyncDetachFdCallback : public AsyncDetachFdCallback {
   void fdDetachFail(const AsyncSocketException& ex) noexcept override {
     error = std::make_unique<AsyncSocketException>(ex);
     called = true;
+    ++calls;
+    completion.setException(ex);
     if (evb_) {
       evb_->terminateLoopSoon();
     }
   }
 
   bool called{false};
+  size_t calls{0};
+  Promise<Unit> completion;
   NetworkSocket fd;
   std::unique_ptr<IOBuf> unread;
   std::unique_ptr<AsyncSocketException> error;
@@ -10990,6 +11002,196 @@ TEST_P(AsyncSocketIoUringTest, IoUringAsyncDetachFdKeepsInFlightBytes) {
 
   detachedSocket->close();
   acceptedSocket->close();
+}
+
+class DestructionTrackingAsyncSocket : public AsyncSocket {
+ public:
+  DestructionTrackingAsyncSocket(EventBase* evb, bool& destroyed)
+      : AsyncSocket(evb), destroyed_(destroyed) {}
+
+  ~DestructionTrackingAsyncSocket() override { destroyed_ = true; }
+
+ private:
+  bool& destroyed_;
+};
+
+TEST_P(AsyncSocketIoUringTest, IoUringAsyncDetachFdCancelsReceiveBeforeReuse) {
+  TestServer server;
+  EventBase& evb = getEventBase();
+  bool destroyed = false;
+  AsyncSocket::UniquePtr socket(
+      new DestructionTrackingAsyncSocket(&evb, destroyed));
+  socket->connect(nullptr, server.getAddress(), 1000);
+  evb.loop();
+  auto acceptedSocket = server.accept();
+
+  TrackingMovableReadCallback nativeCallback;
+  socket->setReadCB(&nativeCallback);
+  evb.loopOnce(EVLOOP_NONBLOCK);
+  auto* backend = dynamic_cast<IoUringBackend*>(evb.getBackend());
+  ASSERT_NE(backend, nullptr);
+  backend->submitOutstanding();
+
+  TestAsyncDetachFdCallback detachCallback(&evb);
+  auto completion = detachCallback.completion.getSemiFuture();
+  const auto fd = socket->getNetworkSocket();
+  socket->asyncDetachFd(&detachCallback);
+  EXPECT_FALSE(detachCallback.called);
+  EXPECT_FALSE(completion.isReady());
+  EXPECT_EQ(socket->getReadCallback(), nullptr);
+  EXPECT_EQ(socket->getNetworkSocket(), NetworkSocket());
+  socket.reset();
+  EXPECT_TRUE(destroyed);
+  EXPECT_NE(fcntl(fd.toFd(), F_GETFD), -1);
+  EXPECT_EQ(detachCallback.fd, NetworkSocket());
+  std::move(completion).within(std::chrono::seconds(2)).via(&evb).getVia(&evb);
+
+  ASSERT_TRUE(detachCallback.called);
+  ASSERT_FALSE(detachCallback.error);
+  ASSERT_EQ(detachCallback.fd, fd);
+  EXPECT_EQ(detachCallback.calls, 1);
+  EXPECT_EQ(nativeCallback.dataRead(), 0);
+  RecordProperty(
+      "unread_bytes",
+      detachCallback.unread
+          ? detachCallback.unread->computeChainDataLength()
+          : 0);
+
+  auto detachedSocket = AsyncSocket::newSocket(
+      &evb, std::exchange(detachCallback.fd, NetworkSocket()));
+  EXPECT_EQ(detachedSocket->getEventBase()->getBackend(), backend);
+  if (detachCallback.unread) {
+    detachedSocket->setPreReceivedData(std::move(detachCallback.unread));
+  }
+
+  ReadCallback detachedCallback;
+  detachedSocket->setReadCB(&detachedCallback);
+  const auto payload = makePayload(8192);
+  acceptedSocket->write(
+      reinterpret_cast<const uint8_t*>(payload.data()), payload.size());
+  acceptedSocket->close();
+  evb.loop();
+  EXPECT_EQ(detachedCallback.state, STATE_SUCCEEDED);
+  ASSERT_EQ(detachedCallback.dataRead(), payload.size());
+  detachedCallback.verifyData(payload.data(), payload.size());
+
+  detachedSocket->closeNow();
+  detachedSocket.reset();
+  evb.loop();
+  EXPECT_EQ(fcntl(fd.toFd(), F_GETFD), -1);
+  EXPECT_EQ(errno, EBADF);
+  EXPECT_EQ(detachCallback.calls, 1);
+}
+
+TEST_P(
+    AsyncSocketIoUringTest,
+    IoUringAsyncDetachFdFromReadCallbackAllowsSocketDestruction) {
+  TestServer server;
+  auto& evb = getEventBase();
+  bool destroyed = false;
+  AsyncSocket::UniquePtr socket(
+      new DestructionTrackingAsyncSocket(&evb, destroyed));
+  socket->connect(nullptr, server.getAddress(), 1000);
+  evb.loop();
+  auto peer = server.accept();
+  const auto fd = socket->getNetworkSocket();
+  TestAsyncDetachFdCallback callback(&evb);
+  auto completion = callback.completion.getSemiFuture();
+  TrackingMovableReadCallback read;
+  read.dataAvailableCallback = [&] {
+    socket->asyncDetachFd(&callback);
+    EXPECT_FALSE(callback.completion.isFulfilled());
+    EXPECT_EQ(socket->getNetworkSocket(), NetworkSocket());
+    socket.reset();
+    EXPECT_FALSE(destroyed);
+  };
+  socket->setReadCB(&read);
+  const std::string greeting = "hello";
+  peer->write(
+      reinterpret_cast<const uint8_t*>(greeting.data()), greeting.size());
+  std::move(completion).within(std::chrono::seconds(2)).via(&evb).getVia(&evb);
+
+  EXPECT_TRUE(destroyed);
+  EXPECT_EQ(callback.calls, 1);
+  ASSERT_EQ(callback.fd, fd);
+  EXPECT_NE(fcntl(fd.toFd(), F_GETFD), -1);
+  EXPECT_EQ(read.readDataAvailableCalls, 0);
+  EXPECT_EQ(read.readBufferAvailableCalls, 1);
+  read.verifyData(greeting.data(), greeting.size());
+  RecordProperty(
+      "unread_bytes",
+      callback.unread ? callback.unread->computeChainDataLength() : 0);
+  peer->close();
+}
+
+TEST_P(AsyncSocketIoUringTest, IoUringAsyncDetachFdAbandonedHandoffClosesFd) {
+  TestServer server;
+  auto& evb = getEventBase();
+  auto socket = AsyncSocket::newSocket(&evb);
+  socket->connect(nullptr, server.getAddress(), 1000);
+  evb.loop();
+  auto peer = server.accept();
+  TrackingMovableReadCallback read;
+  socket->setReadCB(&read);
+  evb.loopOnce(EVLOOP_NONBLOCK);
+  const auto fd = socket->getNetworkSocket();
+  auto callback = std::make_unique<TestAsyncDetachFdCallback>(&evb);
+  auto completion = callback->completion.getSemiFuture();
+  socket->asyncDetachFd(callback.get());
+  EXPECT_FALSE(completion.isReady());
+  socket.reset();
+  completion = SemiFuture<Unit>();
+  EXPECT_NE(fcntl(fd.toFd(), F_GETFD), -1);
+  evb.loop();
+
+  ASSERT_TRUE(callback->called);
+  ASSERT_FALSE(callback->error);
+  EXPECT_EQ(callback->calls, 1);
+  EXPECT_EQ(callback->fd, fd);
+  EXPECT_EQ(read.dataRead(), 0);
+  RecordProperty(
+      "unread_bytes",
+      callback->unread ? callback->unread->computeChainDataLength() : 0);
+  callback.reset();
+  EXPECT_EQ(fcntl(fd.toFd(), F_GETFD), -1);
+  EXPECT_EQ(errno, EBADF);
+  uint8_t byte;
+  EXPECT_EQ(peer->read(&byte, 1), 0);
+  peer->close();
+}
+
+TEST_P(
+    AsyncSocketIoUringTest,
+    IoUringAsyncDetachFdErrorKeepsConnectingFdOwnedBySocket) {
+  TestServer server;
+  auto& evb = getEventBase();
+  auto socket = AsyncSocket::newSocket(&evb);
+  ConnCallback connect;
+  socket->connect(&connect, server.getAddress(), 1000);
+  ASSERT_EQ(connect.state, STATE_WAITING);
+  const auto fd = socket->getNetworkSocket();
+  ASSERT_NE(fd, NetworkSocket());
+  TestAsyncDetachFdCallback callback;
+  auto completion = callback.completion.getSemiFuture();
+  socket->asyncDetachFd(&callback);
+
+  ASSERT_TRUE(completion.isReady());
+  EXPECT_THROW(std::move(completion).get(), AsyncSocketException);
+  ASSERT_TRUE(callback.error);
+  EXPECT_EQ(callback.error->getType(), AsyncSocketException::INVALID_STATE);
+  EXPECT_EQ(callback.calls, 1);
+  EXPECT_EQ(callback.fd, NetworkSocket());
+  EXPECT_EQ(socket->getNetworkSocket(), fd);
+  EXPECT_NE(fcntl(fd.toFd(), F_GETFD), -1);
+  evb.loop();
+  ASSERT_EQ(connect.state, STATE_SUCCEEDED);
+  auto peer = server.accept();
+  socket->closeNow();
+  socket.reset();
+  evb.loop();
+  EXPECT_EQ(fcntl(fd.toFd(), F_GETFD), -1);
+  EXPECT_EQ(errno, EBADF);
+  peer->close();
 }
 
 TEST_P(
