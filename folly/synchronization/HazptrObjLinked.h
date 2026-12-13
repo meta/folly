@@ -184,7 +184,8 @@ class hazptr_obj_linked : public hazptr_obj<Atom> {
 /**
  *  hazptr_obj_base_linked
  *
- *  Base class template for link counted objects.
+ *  Base class template for link counted objects. Custom deleters must be
+ *  noexcept.
  *
  *  Supports both *explicit* and *implicit* object retirement, depending
  *  on whether object removal is *certain* or *uncertain*.
@@ -266,14 +267,15 @@ class hazptr_obj_base_linked
 
  private:
   void set_reclaim() noexcept {
-    this->reclaim_ = [](hazptr_obj<Atom>* p, hazptr_obj_list<Atom>& l) {
-      auto obj = static_cast<hazptr_obj_base_linked<T, Atom, D>*>(p);
-      if (obj->release_ref()) { // defined in hazptr_obj_linked
-        obj->release_delete_immutable_descendants();
-        obj->release_retire_mutable_children(l);
-        obj->delete_self();
-      }
-    };
+    this->reclaim_ =
+        [](hazptr_obj<Atom>* p, hazptr_obj_list<Atom>& l) noexcept {
+          auto obj = static_cast<hazptr_obj_base_linked<T, Atom, D>*>(p);
+          if (obj->release_ref()) { // defined in hazptr_obj_linked
+            obj->release_delete_immutable_descendants();
+            obj->release_retire_mutable_children(l);
+            obj->delete_self();
+          }
+        };
   }
 
   void downgrade_retire_immutable_descendants() {

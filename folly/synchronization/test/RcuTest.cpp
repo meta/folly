@@ -41,6 +41,36 @@ using rcu_domain = folly::rcu_domain;
 DEFINE_int64(iters, 100000, "Number of iterations");
 DEFINE_uint64(threads, 32, "Number of threads");
 
+namespace {
+
+template <bool Noexcept>
+struct TestDeleter {
+  template <typename T>
+  void operator()(T*) const noexcept(Noexcept) {}
+};
+
+template <typename F>
+concept CanRcuCall = requires(rcu_domain& domain, F cb) { domain.call(cb); };
+
+template <typename D>
+concept CanRcuRetire = requires(int* p, D d) { rcu_retire(p, d); };
+
+template <typename D>
+struct RetiredObj : rcu_obj_base<RetiredObj<D>, D> {};
+
+template <typename D>
+concept CanRcuObjRetire = requires(RetiredObj<D>& obj, D d) { obj.retire(d); };
+
+// callback and deleter validation happens after overload resolution
+static_assert(CanRcuCall<decltype([]() noexcept {})>);
+static_assert(CanRcuCall<decltype([] {})>);
+static_assert(CanRcuRetire<TestDeleter<true>>);
+static_assert(CanRcuRetire<TestDeleter<false>>);
+static_assert(CanRcuObjRetire<TestDeleter<true>>);
+static_assert(CanRcuObjRetire<TestDeleter<false>>);
+
+} // namespace
+
 TEST(RcuTest, Basic) {
   auto foo = new int(2);
   rcu_retire(foo);
@@ -275,7 +305,7 @@ TEST(RcuTest, CopyGuard) {
 
 static void delete_or_retire_oldint(int* oldint) {
   if (folly::Random::rand32() % 2 == 0) {
-    rcu_retire(oldint, [](int* obj) {
+    rcu_retire(oldint, [](int* obj) noexcept {
       *obj = folly::Random::rand32();
       delete obj;
     });
@@ -507,7 +537,7 @@ TEST(RcuTest, UniqueLockErrors) {
 }
 
 TEST(RcuTest, SynchronizeInCall) {
-  rcu_default_domain().call([]() { rcu_synchronize(); });
+  rcu_default_domain().call([]() noexcept { rcu_synchronize(); });
   rcu_synchronize();
 }
 

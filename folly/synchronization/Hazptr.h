@@ -73,6 +73,8 @@
 /// - Most uses do not need to specify custom domains and custom
 ///   deleters, and by default use the default domain and default
 ///   deleters.
+/// - Custom deleters must be declared noexcept. This is checked at compile
+///   time. Default deletion requires a noexcept destructor.
 ///
 /// Simple usage example
 /// --------------------

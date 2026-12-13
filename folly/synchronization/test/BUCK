@@ -192,6 +192,7 @@ fb_dirsync_cpp_unittest(
         "//folly/portability:gtest",
         "//folly/synchronization:hazptr",
         "//folly/synchronization:hazptr_thread_pool_executor",
+        "//folly/synchronization/detail:reclamation_deleter",
         "//folly/synchronization/example:hazptr_lock_free_lifo",
         "//folly/synchronization/example:hazptr_swmr_set",
         "//folly/synchronization/example:hazptr_wide_cas",

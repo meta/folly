@@ -174,11 +174,11 @@ BENCHMARK(RcuReaderNested, iters) {
 BENCHMARK(RcuRetire, iters) {
   BenchmarkSuspender susp;
 
-  rcu_retire<int>(nullptr, [](int*) {});
+  rcu_retire<int>(nullptr, [](int*) noexcept {});
   susp.dismiss();
 
   while (iters--) {
-    rcu_retire<int>(nullptr, [](int*) {});
+    rcu_retire<int>(nullptr, [](int*) noexcept {});
   }
 }
 

@@ -244,6 +244,11 @@ are no longer needed, and then a garbage collection pass at some later point
 *reclaims* all retired objects for which there cannot possibly be any concurrent
 readers still reading them.
 
+Hazptr and RCU cannot recover from failed reclamation. Declare custom deleters
+and RCU callbacks `noexcept`; the retirement APIs reject potentially throwing
+callables at compile time. When using `std::default_delete`, the deleted type
+(or array element type) must have a non-throwing destructor.
+
 What these mechanisms give up is deterministic deletion. With shared pointers,
 whether protected by a mutex or by an atomic, the shared object will be deleted
 the exact moment it is no longer needed. Either the publisher or the observer

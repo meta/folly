@@ -248,7 +248,7 @@ template <typename Allocator>
 class HazptrDeleter {
  public:
   template <typename Node>
-  void operator()(Node* node) {
+  void operator()(Node* node) noexcept {
     node->~Node();
     Allocator().deallocate((uint8_t*)node, sizeof(Node));
   }
@@ -261,7 +261,7 @@ class HazptrTableDeleter {
   HazptrTableDeleter(size_t count) : count_(count) {}
   HazptrTableDeleter() = default;
   template <typename Table>
-  void operator()(Table* table) {
+  void operator()(Table* table) noexcept {
     table->destroy(count_);
   }
 };

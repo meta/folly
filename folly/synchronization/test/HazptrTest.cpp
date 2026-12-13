@@ -19,6 +19,7 @@
 #include <atomic>
 #include <bit>
 #include <cstdint>
+#include <memory>
 #include <thread>
 #include <type_traits>
 
@@ -32,6 +33,7 @@
 #include <folly/portability/GFlags.h>
 #include <folly/portability/GTest.h>
 #include <folly/synchronization/HazptrThreadPoolExecutor.h>
+#include <folly/synchronization/detail/ReclamationDeleter.h>
 #include <folly/synchronization/example/HazptrLockFreeLIFO.h>
 #include <folly/synchronization/example/HazptrSWMRSet.h>
 #include <folly/synchronization/example/HazptrWideCAS.h>
@@ -1215,7 +1217,7 @@ void free_function_retire_test() {
   auto foo = new int;
   hazptr_retire<Atom>(foo);
   auto foo2 = new int;
-  hazptr_retire<Atom>(foo2, [](int* obj) { delete obj; });
+  hazptr_retire<Atom>(foo2, [](int* obj) noexcept { delete obj; });
 
   bool retired = false;
   {
@@ -1712,6 +1714,66 @@ class HazptrPreInitTest : public testing::Test {
 };
 
 // Tests
+
+namespace {
+
+struct ThrowingDestructor {
+  [[maybe_unused]] ~ThrowingDestructor() noexcept(false) {}
+};
+
+using folly::detail::nothrow_reclamation_deleter;
+
+static_assert(nothrow_reclamation_deleter<std::default_delete<int>&, int*>);
+static_assert(nothrow_reclamation_deleter<std::default_delete<int[]>&, int*>);
+static_assert(!nothrow_reclamation_deleter< //
+    std::default_delete<ThrowingDestructor>&,
+    ThrowingDestructor*>);
+static_assert(!nothrow_reclamation_deleter< //
+    std::default_delete<ThrowingDestructor[]>&,
+    ThrowingDestructor*>);
+
+template <bool Noexcept>
+struct TestDeleter {
+  template <typename T>
+  void operator()(T*) noexcept(Noexcept) {}
+};
+
+template <typename D>
+concept CanHazptrRetire = requires(int* p, D d) { hazptr_retire(p, d); };
+
+template <typename D>
+concept CanHazptrDomainRetire = requires(hazptr_domain<>& domain, int* p, D d) {
+  domain.retire(p, d);
+};
+
+template <typename D>
+struct RetiredObj : hazptr_obj_base<RetiredObj<D>, std::atomic, D> {};
+
+template <typename D>
+concept CanHazptrObjRetire = requires(RetiredObj<D>& obj, D d) {
+  obj.retire(d);
+};
+
+template <typename D>
+struct LinkedRetiredObj
+    : hazptr_obj_base_linked<LinkedRetiredObj<D>, std::atomic, D> {};
+
+template <typename D>
+concept CanHazptrLinkedRetire = requires(LinkedRetiredObj<D>& obj) {
+  obj.retire();
+};
+
+// deleter validation happens after overload resolution
+static_assert(CanHazptrRetire<TestDeleter<true>>);
+static_assert(CanHazptrRetire<TestDeleter<false>>);
+static_assert(CanHazptrDomainRetire<TestDeleter<true>>);
+static_assert(CanHazptrDomainRetire<TestDeleter<false>>);
+static_assert(CanHazptrObjRetire<TestDeleter<true>>);
+static_assert(CanHazptrObjRetire<TestDeleter<false>>);
+static_assert(CanHazptrLinkedRetire<TestDeleter<true>>);
+static_assert(CanHazptrLinkedRetire<TestDeleter<false>>);
+
+} // namespace
 
 TEST(HazptrTest, basic_objects) {
   basic_objects_test();

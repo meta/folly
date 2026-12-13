@@ -174,8 +174,8 @@ void writer() {
     ConfigData* oldConfigData = globalConfigData.load(std::memory_order_relaxed);
     ConfigData* newConfigData = loadConfigDataFromRemoteServer();
     globalConfigData.store(newConfigData, std::memory_order_release);
-    folly::rcu_retire(oldConfigData, [](ConfigData* obj) {
-      XLOG(INFO) << "Deleting retired config " << oldConfigData->version);
+    folly::rcu_retire(oldConfigData, [](ConfigData* obj) noexcept {
+      XLOG(INFO) << "Deleting retired config " << obj->version;
       delete obj;
     });
   }
@@ -184,11 +184,11 @@ void writer() {
 
 ### API limitations of updaters
 
-Exceptions may not be thrown at any point in a retire callback. This includes
-both the deleter, as well as the object's destructor. Other than this, any
-operation is safe from within a retired object's destructor, including retiring
-other objects, or even retiring the same object as long as the custom deleter
-did not free it.
+Custom deleters and callbacks passed to `rcu_domain::call()` must be declared
+`noexcept`. RCU cannot recover from failed reclamation. When using
+`std::default_delete`, the deleted type (or array element type) must have a
+non-throwing destructor. A callback can retire other objects, or even retire the
+same object if the custom deleter did not free it.
 
 When using the default domain or the default executor, it is not legal to hold a
 lock across an `rcu_retire()` that is acquired by the deleter.  This is normally

@@ -20,8 +20,10 @@
 #include <chrono>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 
 #include <folly/CppAttributes.h>
@@ -33,6 +35,7 @@
 #include <folly/lang/Assume.h>
 #include <folly/lang/Exception.h>
 #include <folly/lang/SafeAssert.h>
+#include <folly/synchronization/detail/ReclamationDeleter.h>
 #include <folly/synchronization/detail/ThreadCachedLists.h>
 #include <folly/synchronization/detail/ThreadCachedReaders.h>
 
@@ -204,9 +207,9 @@
 //    undefined behavior.
 //
 //  - Exceptions:
-//    In short, nothing about this is exception safe. retire functions should
-//    not throw exceptions in their destructors, move constructors or call
-//    operators.
+//    Custom deleters and callbacks must be declared noexcept. RCU cannot
+//    recover from failed reclamation, including a throwing destructor.
+//    Callback objects should also be non-throwing to move and destroy.
 //
 // Performance limitations:
 //  - Blocking:
@@ -368,22 +371,23 @@ class rcu_domain {
   }
   FOLLY_ALWAYS_INLINE void unlock() noexcept { counters_.decrement(); }
 
-  // Invokes cbin(this) and then deletes this some time after all pre-existing
-  // RCU readers have completed.  See rcu_synchronize() for more information
-  // about RCU readers and domains.
+  // Invokes cbin() some time after all pre-existing RCU readers have
+  // completed. The callback must be noexcept.
   template <typename T>
   void call(T&& cbin) {
+    static_assert(
+        std::is_nothrow_invocable_v<const std::decay_t<T>&>,
+        "rcu_domain::call requires a noexcept callback");
     auto node = new list_node;
-    node->cb_ = [node, cb = std::forward<T>(cbin)]() {
+    node->cb_ = [node, cb = std::forward<T>(cbin)]() noexcept {
       cb();
       delete node;
     };
     retire(node);
   }
 
-  // Invokes node->cb_(node) some time after all pre-existing RCU readers
-  // have completed.  See rcu_synchronize() for more information about RCU
-  // readers and domains.
+  // Invokes node->cb_() some time after all pre-existing RCU readers
+  // have completed. The node must already hold a non-throwing callback.
   void retire(list_node* node) noexcept {
     q_.push(node);
 
@@ -619,22 +623,33 @@ inline void rcu_barrier(rcu_domain& domain = rcu_default_domain()) noexcept {
 // Free-function retire.  Always allocates.
 //
 // This will invoke the deleter d(p) asynchronously some time after all
-// pre-existing RCU readers have completed.  See rcu_synchronize() for more
-// information about RCU readers and domains.
+// pre-existing RCU readers have completed. Custom deleters must be noexcept.
+// See rcu_synchronize() for more information about readers and domains.
 template <typename T, typename D = std::default_delete<T>>
 void rcu_retire(T* p, D d = {}, rcu_domain& domain = rcu_default_domain()) {
-  domain.call([p, del = std::move(d)]() { del(p); });
+  static_assert(
+      detail::nothrow_reclamation_deleter<const std::decay_t<D>&, T* const&>,
+      "rcu_retire requires a noexcept custom deleter or non-throwing "
+      "destruction with std::default_delete");
+  domain.call([p, del = std::move(d)]() noexcept { del(p); });
 }
 
-// Base class for rcu objects.  retire() will use preallocated storage
-// from rcu_obj_base, vs.  rcu_retire() which always allocates.
+// Base class for rcu objects. retire() uses preallocated storage from
+// rcu_obj_base, unlike rcu_retire() which always allocates. Custom deleters
+// must be noexcept.
 template <typename T, typename D = std::default_delete<T>>
 class rcu_obj_base : detail::ThreadCachedListsBase::Node {
  public:
   void retire(D d = {}, rcu_domain& domain = rcu_default_domain()) {
+    static_assert(
+        detail::nothrow_reclamation_deleter<const std::decay_t<D>&, T*>,
+        "rcu_obj_base::retire requires a noexcept custom deleter or "
+        "non-throwing destruction with std::default_delete");
     // This implementation assumes folly::Function has enough
     // inline storage for D, otherwise, it allocates.
-    this->cb_ = [this, d = std::move(d)]() { d(static_cast<T*>(this)); };
+    this->cb_ = [this, d = std::move(d)]() noexcept {
+      d(static_cast<T*>(this));
+    };
     domain.retire(this);
   }
 };

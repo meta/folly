@@ -59,6 +59,12 @@ folly_add_library(
 )
 
 folly_add_library(
+  NAME reclamation_deleter
+  HEADERS ReclamationDeleter.h
+  EXPORTED_DEPS folly_traits
+)
+
+folly_add_library(
   NAME sleeper
   SRCS Sleeper.cpp
   HEADERS Sleeper.h

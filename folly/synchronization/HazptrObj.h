@@ -27,6 +27,7 @@
 #include <folly/concurrency/CacheLocality.h>
 #include <folly/synchronization/Hazptr-fwd.h>
 #include <folly/synchronization/detail/HazptrUtils.h>
+#include <folly/synchronization/detail/ReclamationDeleter.h>
 
 ///
 /// Classes related to objects protectable by hazard pointers.
@@ -84,7 +85,7 @@ template <template <typename> class Atom>
 class hazptr_obj {
   using Obj = hazptr_obj<Atom>;
   using ObjList = hazptr_obj_list<Atom>;
-  using ReclaimFnPtr = void (*)(Obj*, ObjList&);
+  using ReclaimFn = void(Obj*, ObjList&) noexcept;
 
   friend class hazptr_domain<Atom>;
   template <typename, template <typename> class, typename>
@@ -98,7 +99,7 @@ class hazptr_obj {
 
   static constexpr uintptr_t kTagBit = 1u;
 
-  ReclaimFnPtr reclaim_;
+  ReclaimFn* reclaim_;
   Obj* next_;
   uintptr_t cohort_tag_;
 
@@ -153,7 +154,7 @@ class hazptr_obj {
 
   void set_next(Obj* obj) noexcept { next_ = obj; }
 
-  ReclaimFnPtr reclaim() noexcept { return reclaim_; }
+  ReclaimFn* reclaim() noexcept { return reclaim_; }
 
   const void* raw_ptr() const { return this; }
 
@@ -517,9 +518,21 @@ class hazptr_deleter {
   D deleter_;
 
  public:
-  void set_deleter(D d = {}) { deleter_ = std::move(d); }
+  void set_deleter(D d = {}) {
+    static_assert(
+        detail::nothrow_reclamation_deleter<D&, T*&>,
+        "hazptr requires a noexcept custom deleter or non-throwing destruction "
+        "with std::default_delete");
+    deleter_ = std::move(d);
+  }
 
-  void delete_obj(T* p) { deleter_(p); }
+  void delete_obj(T* p) noexcept {
+    static_assert(
+        detail::nothrow_reclamation_deleter<D&, T*&>,
+        "hazptr requires a noexcept custom deleter or non-throwing destruction "
+        "with std::default_delete");
+    deleter_(p);
+  }
 };
 
 template <typename T>
@@ -527,13 +540,19 @@ class hazptr_deleter<T, std::default_delete<T>> {
  public:
   void set_deleter(std::default_delete<T> = {}) {}
 
-  void delete_obj(T* p) { delete p; }
+  void delete_obj(T* p) noexcept {
+    static_assert(
+        noexcept(p->~T()),
+        "hazptr default deletion requires a noexcept destructor");
+    delete p;
+  }
 };
 
 /**
  *  hazptr_obj_base
  *
- *  Base template for objects protected by hazard pointers.
+ *  Base template for objects protected by hazard pointers. Custom deleters
+ *  must be noexcept.
  */
 template <typename T, template <typename> class Atom, typename D>
 class hazptr_obj_base : public hazptr_obj<Atom>, public hazptr_deleter<T, D> {
@@ -557,7 +576,7 @@ class hazptr_obj_base : public hazptr_obj<Atom>, public hazptr_deleter<T, D> {
   }
 
   void set_reclaim() {
-    this->reclaim_ = [](hazptr_obj<Atom>* p, hazptr_obj_list<Atom>&) {
+    this->reclaim_ = [](hazptr_obj<Atom>* p, hazptr_obj_list<Atom>&) noexcept {
       auto hobp = static_cast<hazptr_obj_base<T, Atom, D>*>(p);
       auto obj = static_cast<T*>(hobp);
       hobp->delete_obj(obj);

@@ -202,6 +202,7 @@ folly_add_library(
     folly_synchronization_atomic_traits
     folly_synchronization_atomic_util
     folly_synchronization_detail_hazptr_utils
+    folly_synchronization_detail_reclamation_deleter
     folly_synchronization_detail_sleeper
     folly_traits
 )
@@ -314,6 +315,7 @@ folly_add_library(
     folly_optional
     folly_portability
     folly_synchronization_detail_rcu-detail
+    folly_synchronization_detail_reclamation_deleter
 )
 
 folly_add_library(

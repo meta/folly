@@ -17,6 +17,7 @@
 #pragma once
 
 #include <atomic>
+#include <memory>
 
 #include <folly/Function.h>
 #include <folly/Portability.h>
@@ -30,6 +31,7 @@
 #include <folly/synchronization/HazptrObj.h>
 #include <folly/synchronization/HazptrRec.h>
 #include <folly/synchronization/HazptrThrLocal.h>
+#include <folly/synchronization/detail/ReclamationDeleter.h>
 #include <folly/synchronization/detail/Sleeper.h>
 
 ///
@@ -187,9 +189,16 @@ class hazptr_domain {
     exec_fn_.store(&no_executor, std::memory_order_release);
   }
 
-  /** retire - nonintrusive - allocates memory */
+  /**
+   * Nonintrusive retirement allocates memory. Custom deleters must be noexcept.
+   */
   template <typename T, typename D = std::default_delete<T>>
   void retire(T* obj, D reclaim = {}) {
+    using Pointer = typename std::unique_ptr<T, D>::pointer;
+    static_assert(
+        detail::nothrow_reclamation_deleter<D&, Pointer>,
+        "hazptr_domain::retire requires a noexcept custom deleter or "
+        "non-throwing destruction with std::default_delete");
     struct hazptr_retire_node : hazptr_obj<Atom> {
       std::unique_ptr<T, D> obj_;
       hazptr_retire_node(T* retireObj, D toReclaim)
@@ -197,7 +206,7 @@ class hazptr_domain {
     };
 
     auto node = new hazptr_retire_node(obj, std::move(reclaim));
-    node->reclaim_ = [](hazptr_obj<Atom>* p, hazptr_obj_list<Atom>&) {
+    node->reclaim_ = [](hazptr_obj<Atom>* p, hazptr_obj_list<Atom>&) noexcept {
       delete static_cast<hazptr_retire_node*>(p);
     };
     hazptr_obj_list<Atom> l(node);

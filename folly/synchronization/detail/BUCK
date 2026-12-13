@@ -64,6 +64,16 @@ fb_dirsync_cpp_library(
 )
 
 fb_dirsync_cpp_library(
+    name = "reclamation_deleter",
+    headers = ["ReclamationDeleter.h"],
+    apple_sdks = (IOS, APPLETVOS, MACOSX, WATCHOS),
+    use_raw_headers = True,
+    exported_deps = [
+        "//folly:traits",
+    ],
+)
+
+fb_dirsync_cpp_library(
     name = "sleeper",
     srcs = ["Sleeper.cpp"],
     headers = ["Sleeper.h"],

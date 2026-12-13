@@ -188,6 +188,7 @@ fb_dirsync_cpp_library(
         "//folly/portability:config",
         "//folly/synchronization:atomic_util",
         "//folly/synchronization/detail:hazptr_utils",
+        "//folly/synchronization/detail:reclamation_deleter",
         "//folly/synchronization/detail:sleeper",
     ],
 )
@@ -324,6 +325,7 @@ fb_dirsync_cpp_library(
         "//folly/lang:exception",
         "//folly/lang:safe_assert",
         "//folly/synchronization/detail:rcu-detail",
+        "//folly/synchronization/detail:reclamation_deleter",
     ],
 )
 

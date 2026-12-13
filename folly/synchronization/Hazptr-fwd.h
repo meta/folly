@@ -180,7 +180,7 @@ void hazptr_domain_push_retired(
     hazptr_obj_list<Atom>& l,
     hazptr_domain<Atom>& domain = default_hazptr_domain<Atom>()) noexcept;
 
-/** hazptr_retire */
+/** hazptr_retire: Custom deleters must be noexcept. */
 template <
     template <typename> class Atom = std::atomic,
     typename T,
