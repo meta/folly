@@ -1098,8 +1098,11 @@ class IOBuf {
       return;
     }
     // If the buffer is empty but we have enough total room (head + tail),
-    // move the data_ pointer around.
-    if (length() == 0 && headroom() + tailroom() >= minHeadroom + minTailroom) {
+    // move the data_ pointer around. The sum of the two requests is checked:
+    // when it wraps, any buffer looks big enough and data_ ends up outside it.
+    std::size_t minRoom;
+    if (length() == 0 && checked_add(&minRoom, minHeadroom, minTailroom) &&
+        headroom() + tailroom() >= minRoom) {
       data_ = writableBuffer() + minHeadroom;
       return;
     }

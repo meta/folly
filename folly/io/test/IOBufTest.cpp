@@ -2259,3 +2259,16 @@ TEST(IOBuf, GoodSizeRejectsOverflowingCapacity) {
   EXPECT_THROW(
       IOBuf::goodSize(huge, IOBuf::CombinedOption::SEPARATE), std::bad_alloc);
 }
+
+TEST(IOBuf, reserveHugeHeadroomAndTailroom) {
+  // The fast path of reserve() compares the sum of the two requests against
+  // the room the buffer has. When that sum wraps, every buffer looks big
+  // enough and data_ is moved outside the allocation.
+  constexpr std::size_t kHuge = std::numeric_limits<std::size_t>::max() / 2 + 8;
+
+  auto buf = IOBuf::create(16);
+  ASSERT_EQ(0, buf->length());
+  EXPECT_THROW(buf->reserve(kHuge, kHuge), std::bad_alloc);
+  EXPECT_EQ(0, buf->headroom());
+  EXPECT_EQ(0, buf->length());
+}
