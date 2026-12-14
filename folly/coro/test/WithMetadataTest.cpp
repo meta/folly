@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -32,12 +33,14 @@
 
 #include <folly/Conv.h>
 #include <folly/Executor.h>
+#include <folly/OperationCancelled.h>
 #include <folly/coro/AsyncScope.h>
 #include <folly/coro/AsyncStack.h>
 #include <folly/coro/Baton.h>
 #include <folly/coro/BlockingWait.h>
 #include <folly/coro/Collect.h>
 #include <folly/coro/GtestHelpers.h>
+#include <folly/coro/Sleep.h>
 #include <folly/coro/Task.h>
 #include <folly/coro/detail/CurrentAsyncFrame.h>
 #include <folly/debugging/symbolizer/StackTrace.h>
@@ -369,6 +372,32 @@ CO_TEST(WithMetadata, PropagatesException) {
   };
 
   CO_ASSERT_THROW(co_await co_withMetadata(111, child()), std::runtime_error);
+}
+
+// Cancelling a task suspended inside `co_withMetadata()` must reach the child:
+// the wrapper forwards its cancellation token, so the child's sleep ends with
+// `OperationCancelled` instead of running out.
+CO_TEST(WithMetadata, CancellationReachesSuspendedChild) {
+  using namespace std::chrono_literals;
+
+  auto exec = makeSingleThreadExecutor();
+  CancellableAsyncScope scope;
+  coro::Baton childStarted;
+  bool childCancelled = false;
+
+  auto child = [&]() -> Task<> {
+    childStarted.post();
+    const auto slept = co_await co_awaitTry(sleep(300s));
+    childCancelled = slept.hasException<OperationCancelled>();
+  };
+
+  scope.add(co_withExecutor(exec.get(), co_withMetadata(111, child())));
+  co_await childStarted;
+  // Ensure the child is suspended before cancellation.
+  co_await waitForExecutorTurn(*exec);
+
+  co_await scope.cancelAndJoinAsync();
+  EXPECT_TRUE(childCancelled);
 }
 
 struct CapturedScope {
