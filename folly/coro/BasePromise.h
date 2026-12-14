@@ -74,10 +74,14 @@ class BasePromise {
     if (me.bypassThrowing_.shouldBypassFor(ex)) {
       auto finalAwaiter = me.yield_value(co_error(std::move(ex)));
       DCHECK(!finalAwaiter.await_ready());
+      auto* stackRoot = me.getAsyncFrame().getStackRoot();
+      DCHECK(stackRoot);
+      // A braced init list evaluates in order, so this reads the top frame
+      // after `await_suspend_promise`. That frame is not always our parent:
+      // `await_suspend_promise` pops more frames when our continuation also
+      // bypasses, and none when a `ScopeExitTask` is attached.
       return ExtendedCoroutineHandle::ErrorHandle{
-          finalAwaiter.await_suspend_promise(me),
-          // finalAwaiter.await_suspend pops a frame
-          me.getAsyncFrame().getParentFrameUnsafe()};
+          finalAwaiter.await_suspend_promise(me), stackRoot->getTopFrame()};
     }
     return std::nullopt;
   }

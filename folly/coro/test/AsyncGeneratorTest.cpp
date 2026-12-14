@@ -835,6 +835,20 @@ TEST(AsyncGenerator, CoAwaitNothrow) {
         ADD_FAILURE();
       }()));
   EXPECT_TRUE(res.hasException<std::runtime_error>());
+
+  // The generator forwards an error that came back from another executor.
+  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+    auto gen = []() -> folly::coro::AsyncGenerator<int> {
+      co_await co_nothrow(co_withExecutor(
+          folly::getKeepAliveToken(co_await folly::coro::co_current_executor),
+          []() -> folly::coro::Task<void> {
+            co_yield folly::coro::co_error(std::runtime_error(""));
+          }()));
+      ADD_FAILURE();
+    }();
+    auto next = co_await co_awaitTry(gen.next());
+    EXPECT_TRUE(next.hasException<std::runtime_error>());
+  }());
 }
 
 TEST(AsyncGenerator, CoAwaitNothrowMultiTask) {

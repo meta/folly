@@ -876,6 +876,26 @@ TEST_F(TaskTest, CoAwaitNothrowWithScheduleOn) {
   EXPECT_TRUE(res.hasException<std::runtime_error>());
 }
 
+TEST_F(TaskTest, CoAwaitNestedNothrowWithScheduleOn) {
+  // Reproduces an async-stack corruption (null `stackRoot` deref in
+  // `deactivateAsyncStackFrame`) hit when an error bypasses two or more nested
+  // `co_nothrow` levels directly above a stack-aware `co_withExecutor` hop. The
+  // innermost bypass must report the frame that is now active; reporting the
+  // immediate (already-popped) parent frame crashes the resumer.
+  auto res =
+      folly::coro::blockingWait(co_awaitTry([]() -> folly::coro::Task<void> {
+        co_await folly::coro::co_nothrow([]() -> folly::coro::Task<void> {
+          co_await folly::coro::co_nothrow(co_withExecutor(
+              folly::getGlobalCPUExecutor(), []() -> folly::coro::Task<void> {
+                co_yield folly::coro::co_error(std::runtime_error(""));
+              }()));
+          ADD_FAILURE();
+        }());
+        ADD_FAILURE();
+      }()));
+  EXPECT_TRUE(res.hasException<std::runtime_error>());
+}
+
 TEST_F(TaskTest, CoAwaitThrowAfterNothrow) {
   auto res =
       folly::coro::blockingWait(co_awaitTry([]() -> folly::coro::Task<void> {

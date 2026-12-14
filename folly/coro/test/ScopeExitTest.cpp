@@ -19,6 +19,7 @@
 #include <folly/coro/AutoCleanup.h>
 #include <folly/coro/BlockingWait.h>
 #include <folly/coro/Task.h>
+#include <folly/executors/GlobalExecutor.h>
 #include <folly/portability/GTest.h>
 
 #include <cstdint>
@@ -159,6 +160,23 @@ TEST_F(ScopeExitTest, OneExitActionThroughNoThrow) {
           throw std::runtime_error("Something bad happened!");
           co_return;
         }());
+      }()),
+      std::runtime_error);
+  EXPECT_EQ(count, 1);
+}
+
+TEST_F(ScopeExitTest, OneExitActionThroughNoThrowWithScheduleOn) {
+  EXPECT_THROW(
+      folly::coro::blockingWait([this]() -> Task<> {
+        co_await co_scope_exit([this]() -> Task<> {
+          ++count;
+          co_return;
+        });
+        co_await co_nothrow(
+            co_withExecutor(folly::getGlobalCPUExecutor(), []() -> Task<> {
+              co_yield co_error(std::runtime_error("scheduled task failed"));
+            }()));
+        ADD_FAILURE();
       }()),
       std::runtime_error);
   EXPECT_EQ(count, 1);
