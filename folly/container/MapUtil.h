@@ -346,7 +346,7 @@ struct NestedMapType {
 
 template <class T>
 struct NestedMapType<T, 1> {
-  using type = typename T::mapped_type;
+  using type = typename std::remove_pointer_t<T>::mapped_type;
 };
 
 template <typename... KeysDefault>
