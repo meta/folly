@@ -743,6 +743,7 @@ fb_dirsync_cpp_unittest(
         "//folly:map_util",
         "//folly:sorted_vector_types",
         "//folly:traits",
+        "//folly/container:f14_hash",
         "//folly/portability:gtest",
     ],
 )

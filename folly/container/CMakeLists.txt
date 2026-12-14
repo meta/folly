@@ -255,6 +255,7 @@ folly_add_library(
     folly_functional_invoke
     folly_optional
     folly_range
+    folly_traits
 )
 
 folly_add_library(

@@ -46,6 +46,23 @@ if (const auto* v = folly::get_ptr(m, 1, 2)) {
 }
 ```
 
+### Passing arguments to `find`
+
+Use `find_args` to pass multiple arguments to a map's `find` without treating
+those arguments as separate levels of a nested lookup. For example, if `sections`
+maps IDs to `folly::sorted_vector_map`s, only the inner lookup uses branching
+search:
+
+```cpp
+auto* value = folly::get_ptr(
+    sections, sectionId, folly::find_args(folly::sorted_vector_branching, key));
+```
+
+For a prehashed F14 lookup, pass `folly::find_args(token, key)` at the relevant
+level. Obtain the token from `prehash` for that key and a compatible map.
+`find_args` borrows its arguments; use the bundle in the same full-expression
+if any argument is a temporary.
+
 ### Sample
 The corresponding unit test suite has a very thorough collection of examples: `folly/container/test/MapUtilTest.cpp`,
 for brevity, here is a small glimpse:

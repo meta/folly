@@ -23,6 +23,7 @@
 
 #pragma once
 
+#include <memory>
 #include <tuple>
 #include <type_traits>
 
@@ -31,11 +32,27 @@
 #include <folly/CppAttributes.h>
 #include <folly/Optional.h>
 #include <folly/Range.h>
+#include <folly/Traits.h>
 #include <folly/functional/Invoke.h>
 
 namespace folly {
 
 namespace detail {
+
+template <class Find>
+struct MapUtilFindArgs {
+  Find find;
+};
+
+template <class Map, class Key>
+constexpr decltype(auto) map_util_find(Map& map, const Key& key) {
+  if constexpr (uncvref_instantiated_from<Key, MapUtilFindArgs>) {
+    static_assert(requires { typename Map::mapped_type; });
+    return key.find(map);
+  } else {
+    return map.find(key);
+  }
+}
 
 template <typename Key>
 using map_util_format_key_t = typename std::conditional_t<
@@ -45,13 +62,28 @@ using map_util_format_key_t = typename std::conditional_t<
 
 } // namespace detail
 
+/// find_args
+///
+/// Passes the arguments to `find` at one step of a `get_ptr`, `get_optional`,
+/// `get_default`, or `get_ref_default` lookup.
+///
+/// The bundle borrows its arguments as const references. Use it in the same
+/// full-expression if any argument is a temporary.
+template <class... Args>
+constexpr auto find_args(
+    [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] const Args&... args) {
+  return detail::MapUtilFindArgs{[&args...](auto& map) -> decltype(auto) {
+    return map.find(args...);
+  }};
+}
+
 /**
  * Given a map and a key, return the value corresponding to the key in the map,
  * or a given default value if the key doesn't exist in the map.
  */
 template <typename Map, typename Key = typename Map::key_type>
 typename Map::mapped_type get_default(const Map& map, const Key& key) {
-  auto pos = map.find(key);
+  auto pos = detail::map_util_find(map, key);
   return (pos != map.end()) ? (pos->second) : (typename Map::mapped_type{});
 }
 
@@ -61,7 +93,7 @@ typename Map::mapped_type get_default(
   if (map == nullptr) {
     return (typename Map::mapped_type{});
   }
-  auto pos = map->find(key);
+  auto pos = detail::map_util_find(*map, key);
   return (pos != map->end()) ? (pos->second) : (typename Map::mapped_type{});
 }
 
@@ -73,7 +105,7 @@ template <
 typename Map::mapped_type get_default(
     const Map& map, const Key& key, Value&& dflt) {
   using M = typename Map::mapped_type;
-  auto pos = map.find(key);
+  auto pos = detail::map_util_find(map, key);
   return (pos != map.end())
       ? pos->second
       : static_cast<M>(static_cast<Value&&>(dflt));
@@ -90,7 +122,7 @@ typename Map::mapped_type get_default(
   if (map == nullptr) {
     return static_cast<M>(static_cast<Value&&>(dflt));
   }
-  auto pos = map->find(key);
+  auto pos = detail::map_util_find(*map, key);
   return (pos != map->end())
       ? pos->second
       : static_cast<M>(static_cast<Value&&>(dflt));
@@ -104,7 +136,7 @@ template <class Map, typename Key = typename Map::key_type, typename Func>
   requires(is_invocable_r_v<typename Map::mapped_type, Func>)
 typename Map::mapped_type get_default(
     const Map& map, const Key& key, Func&& dflt) {
-  auto pos = map.find(key);
+  auto pos = detail::map_util_find(map, key);
   return pos != map.end() ? pos->second : dflt();
 }
 
@@ -115,7 +147,7 @@ typename Map::mapped_type get_default(
   if (map == nullptr) {
     return dflt();
   }
-  auto pos = map->find(key);
+  auto pos = detail::map_util_find(*map, key);
   return pos != map->end() ? pos->second : dflt();
 }
 
@@ -176,7 +208,7 @@ template <
     typename Key = typename Map::key_type>
 Optional<typename Map::mapped_type> get_optional(
     const Map& map, const Key& key) {
-  auto pos = map.find(key);
+  auto pos = detail::map_util_find(map, key);
   if (pos != map.end()) {
     return Optional<typename Map::mapped_type>(pos->second);
   } else {
@@ -190,7 +222,7 @@ Optional<typename Map::mapped_type> get_optional(
  */
 template <class OptionalValue, class Map, typename Key = typename Map::key_type>
 OptionalValue get_optional(const Map& map, const Key& key) {
-  auto pos = map.find(key);
+  auto pos = detail::map_util_find(map, key);
   if (pos != map.end()) {
     return OptionalValue(pos->second);
   } else {
@@ -214,7 +246,7 @@ const typename Map::mapped_type& get_ref_default(
     const Map& map [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]],
     const Key& key,
     const typename Map::mapped_type& dflt [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]]) {
-  auto pos = map.find(key);
+  auto pos = detail::map_util_find(map, key);
   return (pos != map.end() ? pos->second : dflt);
 }
 
@@ -255,7 +287,7 @@ const typename Map::mapped_type& get_ref_default(
     const Map& map [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]],
     const Key& key,
     Func&& dflt) {
-  auto pos = map.find(key);
+  auto pos = detail::map_util_find(map, key);
   return (pos != map.end() ? pos->second : dflt());
 }
 
@@ -271,8 +303,8 @@ auto get_ptr(Map&& map, const Key& key)
 template <class Map, typename Key = typename Map::key_type>
 auto get_ptr(
     const Map& map [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]], const Key& key) {
-  auto pos = map.find(key);
-  return (pos != map.end() ? &pos->second : nullptr);
+  auto pos = detail::map_util_find(map, key);
+  return (pos != map.end() ? std::addressof(pos->second) : nullptr);
 }
 template <class Map, typename Key = typename Map::key_type>
 const typename Map::mapped_type* FOLLY_NULLABLE get_ptr(
@@ -286,8 +318,8 @@ const typename Map::mapped_type* FOLLY_NULLABLE get_ptr(
  */
 template <class Map, typename Key = typename Map::key_type>
 auto get_ptr(Map& map [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]], const Key& key) {
-  auto pos = map.find(key);
-  return (pos != map.end() ? &pos->second : nullptr);
+  auto pos = detail::map_util_find(map, key);
+  return (pos != map.end() ? std::addressof(pos->second) : nullptr);
 }
 
 template <class Map, typename Key = typename Map::key_type>
@@ -383,7 +415,7 @@ auto get_optional(
     const Map& map, const Key1& key1, const Key2& key2, const Keys&... keys)
     -> Optional<
         typename detail::NestedMapType<Map, 2 + sizeof...(Keys)>::type> {
-  auto pos = map.find(key1);
+  auto pos = detail::map_util_find(map, key1);
   if (pos != map.end()) {
     return get_optional<Optional>(pos->second, key2, keys...);
   } else {
@@ -408,7 +440,7 @@ auto get_ptr(
     const Keys&... keys) ->
     typename detail::NestedMapType<Map, 2 + sizeof...(Keys)>::type
     const* FOLLY_NULLABLE {
-  auto pos = map.find(key1);
+  auto pos = detail::map_util_find(map, key1);
   return pos != map.end() ? get_ptr(pos->second, key2, keys...) : nullptr;
 }
 
@@ -430,7 +462,7 @@ auto get_ptr(
     const Key2& key2,
     const Keys&... keys) -> typename detail::
     NestedMapType<Map, 2 + sizeof...(Keys)>::type* FOLLY_NULLABLE {
-  auto pos = map.find(key1);
+  auto pos = detail::map_util_find(map, key1);
   return pos != map.end() ? get_ptr(pos->second, key2, keys...) : nullptr;
 }
 

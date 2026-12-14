@@ -29,6 +29,7 @@
 #include <fmt/format.h>
 
 #include <folly/Traits.h>
+#include <folly/container/F14Map.h>
 #include <folly/portability/GTest.h>
 #include <folly/sorted_vector_types.h>
 
@@ -257,6 +258,59 @@ TEST(MapUtil, getPtrTemporary) {
   EXPECT_TRUE((GetPtrCompiles<std::map<int, std::string>&>::value));
   EXPECT_TRUE((GetPtrCompiles<const std::map<int, std::string>&>::value));
   EXPECT_FALSE((GetPtrCompiles<std::map<int, std::string>&&>::value));
+}
+
+namespace {
+
+template <class Map, class... Keys>
+concept GetPtrWithFindArgsCompiles = requires(Map&& map, const Keys&... keys) {
+  folly::get_ptr(std::forward<Map>(map), keys...);
+};
+
+using BranchingMap = sorted_vector_map<int, int>;
+using BranchingArgs = decltype(find_args(sorted_vector_branching, 1));
+
+static_assert(GetPtrWithFindArgsCompiles<BranchingMap&, BranchingArgs>);
+static_assert(!GetPtrWithFindArgsCompiles<BranchingMap, BranchingArgs>);
+static_assert(!GetPtrWithFindArgsCompiles<const BranchingMap, BranchingArgs>);
+
+} // namespace
+
+TEST(MapUtil, getPtrFindArgsPath) {
+  using namespace std::string_view_literals;
+  using Leaves = F14FastMap<std::string, int>;
+  using Tree = std::map<int, sorted_vector_map<int, Leaves>>;
+  Tree tree;
+  auto& leaf = tree[1][2];
+  leaf["present"] = 7;
+  constexpr auto present = "present"sv;
+  constexpr auto missing = "missing"sv;
+  const auto token = leaf.prehash(present);
+  const int section = 2;
+  const auto branching = find_args(sorted_vector_branching, section);
+  const auto prehashed = find_args(token, present);
+  auto* expected = &leaf.at("present");
+
+  EXPECT_EQ(expected, get_ptr(&leaf, prehashed));
+  EXPECT_EQ(expected, get_ptr(tree[1], branching, prehashed));
+  EXPECT_EQ(expected, get_ptr(tree, 1, branching, prehashed));
+  EXPECT_EQ(expected, get_ptr(&std::as_const(tree), 1, branching, prehashed));
+  EXPECT_EQ(nullptr, get_ptr(tree, 0, branching, prehashed));
+  EXPECT_EQ(
+      nullptr,
+      get_ptr(tree, 1, find_args(sorted_vector_branching, 0), prehashed));
+  EXPECT_EQ(
+      nullptr,
+      get_ptr(tree, 1, branching, find_args(leaf.prehash(missing), missing)));
+  Tree* null_tree = nullptr;
+  EXPECT_EQ(nullptr, get_ptr(null_tree, 1, branching, prehashed));
+  EXPECT_EQ(7, get_optional(tree, 1, branching, prehashed).value());
+  EXPECT_EQ(7, get_default(&tree, 1, branching, prehashed, 99));
+  const int fallback = 99;
+  EXPECT_EQ(
+      expected, &get_ref_default(tree, 1, branching, prehashed, fallback));
+  EXPECT_EQ(
+      &fallback, &get_ref_default(tree, 0, branching, prehashed, fallback));
 }
 
 TEST(MapUtil, getPtr2) {

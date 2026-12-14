@@ -462,6 +462,7 @@ fb_dirsync_cpp_library(
         "fbsource//third-party/fmt:fmt",
         "//folly:optional",
         "//folly:range",
+        "//folly:traits",
         "//folly/functional:invoke",
     ],
 )
