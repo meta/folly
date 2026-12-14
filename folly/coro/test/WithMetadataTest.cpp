@@ -224,6 +224,16 @@ std::unique_ptr<CPUThreadPoolExecutor> makeSingleThreadExecutor() {
   return std::make_unique<CPUThreadPoolExecutor>(1);
 }
 
+// Returns once `executor` has run a callback queued now. Every caller uses a
+// single-worker executor, so the callback runs only after the task currently
+// running on `executor` suspends -- which is how a test waits for "the other
+// task is now definitely suspended".
+Task<> waitForExecutorTurn(Executor& executor) {
+  coro::Baton callbackRan;
+  executor.add([&callbackRan] { callbackRan.post(); });
+  co_await callbackRan;
+}
+
 // Selects, in trace order, the entries whose address the test recorded.
 //
 // A test cannot predict a whole trace: the readers contribute frames of their
@@ -631,6 +641,77 @@ CO_TYPED_TEST(WithMetadataReaderTest, RestoresOuterAfterInnerThrows) {
 
   const std::array<AsyncStackMetadata, 3> expected{
       TypeParam::kMetadata, 222, TypeParam::kMetadata};
+  EXPECT_EQ(observed, expected);
+}
+
+// Metadata is a property of the task, not of the thread it happens to be on, so
+// suspending and resuming must not lose it.
+CO_TYPED_TEST(WithMetadataReaderTest, SuspensionPreservesMetadata) {
+  auto exec = makeSingleThreadExecutor();
+  coro::Baton childStarted;
+  coro::Baton resumeChild;
+  std::array<AsyncStackMetadata, 2> observed;
+
+  // child: read -> suspend -> resume -> read
+  auto child = [&]() -> Task<> {
+    observed[0] = co_await readInnermostMetadata<typename TypeParam::Reader>();
+    childStarted.post();
+    co_await resumeChild;
+    observed[1] = co_await readInnermostMetadata<typename TypeParam::Reader>();
+  };
+  auto resumeAfterSuspension = [&]() -> Task<> {
+    co_await childStarted;
+    co_await waitForExecutorTurn(*exec);
+    resumeChild.post();
+  };
+
+  co_await collectAll(
+      co_withExecutor(
+          exec.get(), co_withMetadata(TypeParam::kMetadata, child())),
+      resumeAfterSuspension());
+
+  const std::array<AsyncStackMetadata, 2> expected{
+      TypeParam::kMetadata, TypeParam::kMetadata};
+  EXPECT_EQ(observed, expected);
+}
+
+// Two annotated tasks interleaved on one thread, so that the second is running
+// while the first is suspended. Each must read its own value: the metadata
+// follows the task, not whatever ran on the thread most recently.
+CO_TYPED_TEST(WithMetadataReaderTest, OverlappingTasksKeepSeparateMetadata) {
+  auto exec = makeSingleThreadExecutor();
+  coro::Baton firstChildStarted;
+  coro::Baton resumeFirstChild;
+  coro::Baton firstMetadataExited;
+  std::array<AsyncStackMetadata, 2> observed;
+
+  // first:  metadata kMetadata -> wait ------------------> read -> finish
+  // second:              metadata 222 -> wait for first ---------> read
+  auto firstChild = [&]() -> Task<> {
+    firstChildStarted.post();
+    co_await resumeFirstChild;
+    observed[0] = co_await readInnermostMetadata<typename TypeParam::Reader>();
+  };
+  auto firstTask = [&]() -> Task<> {
+    co_await co_withMetadata(TypeParam::kMetadata, firstChild());
+    firstMetadataExited.post();
+  };
+  auto secondChild = [&]() -> Task<> {
+    // Queue the first child's resume so this child suspends before it runs.
+    exec->add([&resumeFirstChild] { resumeFirstChild.post(); });
+    co_await firstMetadataExited;
+    observed[1] = co_await readInnermostMetadata<typename TypeParam::Reader>();
+  };
+  auto secondTask = [&]() -> Task<> {
+    co_await firstChildStarted;
+    co_await co_withMetadata(222, secondChild());
+  };
+
+  co_await collectAll(
+      co_withExecutor(exec.get(), firstTask()),
+      co_withExecutor(exec.get(), secondTask()));
+
+  const std::array<AsyncStackMetadata, 2> expected{TypeParam::kMetadata, 222};
   EXPECT_EQ(observed, expected);
 }
 
