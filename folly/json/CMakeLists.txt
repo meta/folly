@@ -73,7 +73,9 @@ folly_add_library(
 folly_add_library(
   NAME json_mock_util
   HEADERS JsonMockUtil.h
-  EXPORTED_DEPS folly_portability_gmock
+  EXPORTED_DEPS
+    folly_json_json_test_util
+    folly_portability_gmock
 )
 
 folly_add_library(

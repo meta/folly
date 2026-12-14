@@ -121,8 +121,8 @@ fb_dirsync_cpp_library(
     name = "json_mock_util",
     headers = ["JsonMockUtil.h"],
     exported_deps = [
+        "//folly/json:json_test_util",
         "//folly/portability:gmock",
-        "//folly/test:json_test_util",
     ],
 )
 

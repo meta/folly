@@ -162,9 +162,9 @@ fb_dirsync_cpp_unittest(
     deps = [
         "fbsource//third-party/glog:glog",
         "//folly/json:json_mock_util",
+        "//folly/json:json_test_util",
         "//folly/portability:gmock",
         "//folly/portability:gtest",
-        "//folly/test:json_test_util",
     ],
 )
 

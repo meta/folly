@@ -16,8 +16,8 @@
 
 #pragma once
 
+#include <folly/json/JsonTestUtil.h>
 #include <folly/portability/GMock.h>
-#include <folly/test/JsonTestUtil.h>
 
 namespace folly {
 
