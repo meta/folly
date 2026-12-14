@@ -260,7 +260,12 @@ FOLLY_NOINLINE inline void AsyncScope::addWithSourceLoc(
 inline Task<void> AsyncScope::joinAsync() noexcept {
   assert(!joinStarted_ && "It is invalid to join a scope multiple times");
   joinStarted_ = true;
-  co_await barrier_.arriveAndWait();
+  {
+    // The scope's last task to finish resumes the join, under that task's
+    // RequestContext. Like any other wait, the join keeps the joiner's own.
+    RequestContextSaverScopeGuard joinerContext;
+    co_await barrier_.arriveAndWait();
+  }
   joined_ = true;
   if (maybeException_) {
     co_yield co_error{std::move(maybeException_)};

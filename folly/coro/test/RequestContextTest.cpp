@@ -232,3 +232,46 @@ TEST(RequestContextTest, Main) {
 
   EXPECT_EQ(getTag(), -1);
 }
+
+TEST(RequestContextTest, AsyncScopeJoinKeepsJoinerContext) {
+  folly::ManualExecutor exec;
+  folly::coro::AsyncScope scope;
+  folly::coro::Baton baton;
+
+  // A scoped task that finishes after the join began, under its own context.
+  auto scopedTask = [&]() -> folly::coro::Task<void> {
+    co_await baton;
+    EXPECT_EQ(getTag(), 1);
+  };
+  {
+    folly::RequestContextScopeGuard rg;
+    setTag(1);
+    scope.add(co_withExecutor(&exec, scopedTask()));
+  }
+
+  // The joiner, which that task's end resumes.
+  auto join = [&]() -> folly::coro::Task<void> {
+    EXPECT_EQ(getTag(), 2);
+    co_await scope.joinAsync();
+    EXPECT_EQ(getTag(), 2);
+  };
+  folly::SemiFuture<folly::Unit> f;
+  {
+    folly::RequestContextScopeGuard rg;
+    setTag(2);
+    f = co_withExecutor(&exec, join()).start();
+  }
+  exec.drain();
+  EXPECT_FALSE(f.isReady());
+
+  {
+    folly::RequestContextScopeGuard rg;
+    setTag(3);
+    baton.post();
+  }
+  exec.drain();
+
+  EXPECT_TRUE(f.isReady());
+  std::move(f).get();
+  EXPECT_EQ(getTag(), -1);
+}
