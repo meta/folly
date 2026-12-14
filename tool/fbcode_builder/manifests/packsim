@@ -39,8 +39,9 @@ BUILD_TESTS=ON
 [cmake.defines.test=off]
 BUILD_TESTS=OFF
 
-# packsim's dependency set is exhaustive: every angled include in the export
-# resolves to one of these, to the C++ standard library, or to
+# packsim's dependency set is exhaustive: outside the optional lsmr transport,
+# whose dependencies this manifest does not list, every angled include in the
+# export resolves to one of these, to the C++ standard library, or to
 # <fcntl.h>/<unistd.h>/<sys/resource.h>.
 #
 # fbthrift is used for codegen and (de)serialization only -- packsim declares
