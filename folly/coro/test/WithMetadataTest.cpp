@@ -776,6 +776,41 @@ CO_TYPED_TEST(
 // caller-provided arrays that can run out of room, and walk the native frames
 // between async stacks. So they are not parameterized over the reader.
 
+// A detached child outlives the scope that launched it. Its chain never
+// included the launcher's frames (see
+// `AsyncScopeChildKeepsOnlyExplicitMetadata` above). Reading it again after
+// those frames are destroyed checks that it holds no pointer into them: one
+// would fail the `nullopt` check or, under ASAN, report a use-after-free.
+CO_TYPED_TEST(WithMetadataReaderTest, DetachedChildDropsLauncherMetadata) {
+  auto exec = makeSingleThreadExecutor();
+  AsyncScope scope;
+  coro::Baton childStarted;
+  coro::Baton resumeChild;
+  // A nonempty initial value makes a missing child observation fail.
+  AsyncStackMetadata observed = 999;
+
+  // launcher: metadata -> start child -> child suspends -> exit
+  // child:                      start -> wait --------> read nothing
+  auto child = [&]() -> Task<> {
+    childStarted.post();
+    co_await resumeChild;
+    observed = co_await readInnermostMetadata<typename TypeParam::Reader>();
+  };
+  auto launcher = [&]() -> Task<> {
+    scope.add(co_withExecutor(exec.get(), child()));
+    co_await childStarted;
+    // Ensure the child is suspended before the launcher exits.
+    co_await waitForExecutorTurn(*exec);
+  };
+
+  co_await co_withMetadata(TypeParam::kMetadata, launcher());
+
+  resumeChild.post();
+  co_await scope.joinAsync();
+
+  EXPECT_EQ(observed, std::nullopt);
+}
+
 bool hasMetadata(const TraceEntry& entry) {
   return entry.metadata.has_value();
 }
