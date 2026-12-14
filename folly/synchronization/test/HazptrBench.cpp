@@ -16,6 +16,7 @@
 
 #include <folly/synchronization/Hazptr.h>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <new>
@@ -24,6 +25,7 @@
 #include <vector>
 
 #include <folly/Benchmark.h>
+#include <folly/CPortability.h>
 #include <folly/SpinLock.h>
 #include <folly/concurrency/AtomicSharedPtr.h>
 #include <folly/concurrency/CoreCachedSharedPtr.h>
@@ -35,6 +37,7 @@
 #include <folly/portability/GFlags.h>
 #include <folly/synchronization/RWSpinLock.h>
 #include <folly/synchronization/Rcu.h>
+#include <folly/synchronization/Seq.h>
 
 using namespace folly;
 
@@ -275,6 +278,62 @@ BENCHMARK(sptr_copy_folly_core_cached_shared_ptr, iters) {
 BENCHMARK(sptr_copy_folly_atomic_core_cached_shared_ptr, iters) {
   using Obj = folly::AtomicCoreCachedSharedPtr<int>;
   do_shared_ptr_copy<Obj>(iters, [=](auto& obj) { return obj.get(); });
+}
+
+BENCHMARK_DRAW_LINE();
+
+template <typename State, typename Read>
+FOLLY_NOINLINE static void run_seq_read_loop(
+    BenchmarkSuspender& suspender,
+    State const& state,
+    size_t iters,
+    Read read) {
+  suspender.dismissing([&] {
+    while (iters--) {
+      folly::compiler_must_not_elide(read(state));
+    }
+  });
+}
+
+template <typename State, typename Read>
+static void do_seq_read(size_t iters, Read read) {
+  BenchmarkSuspender suspender;
+  State state;
+  folly::compiler_must_not_predict(state);
+  run_seq_read_loop(suspender, state, iters, read);
+}
+
+// Measure only the stamp operations of a reader critical section.
+BENCHMARK(seq_count_read, iters) {
+  do_seq_read<folly::seq_count<std::uint64_t>>(iters, [](auto const& seq) {
+    while (true) {
+      auto const begin = seq.read_begin();
+      if (!seq.read_retry(begin)) {
+        return begin.to_raw();
+      }
+    }
+  });
+}
+
+template <size_t Bytes>
+static void do_seq_synchronized_load(size_t iters) {
+  using Payload = std::array<std::uint64_t, Bytes / sizeof(std::uint64_t)>;
+  static_assert(sizeof(Payload) == Bytes);
+  do_seq_read<folly::seq_synchronized<Payload>>(iters, [](auto const& sync) {
+    return sync.load();
+  });
+}
+
+BENCHMARK(seq_synchronized_load_24, iters) {
+  do_seq_synchronized_load<24>(iters);
+}
+
+BENCHMARK(seq_synchronized_load_32, iters) {
+  do_seq_synchronized_load<32>(iters);
+}
+
+BENCHMARK(seq_synchronized_load_64, iters) {
+  do_seq_synchronized_load<64>(iters);
 }
 
 BENCHMARK_DRAW_LINE();

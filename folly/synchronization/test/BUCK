@@ -228,6 +228,7 @@ fb_dirsync_cpp_benchmark(
     srcs = ["HazptrBench.cpp"],
     deps = [
         "//folly:benchmark",
+        "//folly:c_portability",
         "//folly:spin_lock",
         "//folly/concurrency:atomic_shared_ptr",
         "//folly/concurrency:core_cached_shared_ptr",
@@ -240,6 +241,7 @@ fb_dirsync_cpp_benchmark(
         "//folly/synchronization:hazptr",
         "//folly/synchronization:rcu",
         "//folly/synchronization:rw_spin_lock",
+        "//folly/synchronization:seq",
     ],
 )
 
