@@ -174,7 +174,9 @@ template <typename Container, typename Compare>
 class DirectMutationGuard {
  public:
   DirectMutationGuard(
-      Container& container, const Compare& comp, bool isSortedUnique)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] Container& container,
+      const Compare& comp,
+      bool isSortedUnique)
       : container_(container), comp_(comp), isSortedUnique_(isSortedUnique) {}
 
   ~DirectMutationGuard() noexcept(false) {
@@ -506,7 +508,10 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
 
   Allocator get_allocator() const { return m_.cont_.get_allocator(); }
 
-  const Container& get_container() const noexcept { return m_.cont_; }
+  const Container& get_container() const noexcept
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return m_.cont_;
+  }
 
   /**
    * Contiguous view of all elements in sorted order.
@@ -549,7 +554,7 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
    * This function is not safe to use concurrently with other functions.
    */
   direct_mutation_guard get_container_for_direct_mutation(
-      sorted_unique_t) noexcept {
+      sorted_unique_t) noexcept [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return direct_mutation_guard{
         m_.cont_, value_comp(), /* range_is_sorted_unique */ true};
   }
@@ -564,7 +569,8 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
    *
    * This function is not safe to use concurrently with other functions.
    */
-  direct_mutation_guard get_container_for_direct_mutation() noexcept {
+  direct_mutation_guard get_container_for_direct_mutation() noexcept
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return direct_mutation_guard{
         m_.cont_, value_comp(), /* range_is_sorted_unique */ false};
   }
@@ -585,11 +591,14 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
     swap(m_.cont_, newContainer);
   }
 
-  sorted_vector_set& operator=(const sorted_vector_set& other) = default;
+  sorted_vector_set& operator=(const sorted_vector_set& other)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] = default;
 
-  sorted_vector_set& operator=(sorted_vector_set&& other) = default;
+  sorted_vector_set& operator=(sorted_vector_set&& other)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] = default;
 
-  sorted_vector_set& operator=(std::initializer_list<value_type> ilist) {
+  sorted_vector_set& operator=(std::initializer_list<value_type> ilist)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     clear();
     insert(ilist.begin(), ilist.end());
     return *this;
@@ -635,7 +644,8 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
   void shrink_to_fit() { m_.cont_.shrink_to_fit(); }
   size_type capacity() const { return m_.cont_.capacity(); }
 
-  std::pair<iterator, bool> insert(const value_type& value) {
+  std::pair<iterator, bool> insert(const value_type& value)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     iterator it = lower_bound(value);
     if (it == end() || value_comp()(value, *it)) {
       it = get_growth_policy().increase_capacity(m_.cont_, it);
@@ -644,7 +654,8 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
     return std::make_pair(it, false);
   }
 
-  std::pair<iterator, bool> insert(value_type&& value) {
+  std::pair<iterator, bool> insert(value_type&& value)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     iterator it = lower_bound(value);
     if (it == end() || value_comp()(value, *it)) {
       it = get_growth_policy().increase_capacity(m_.cont_, it);
@@ -653,12 +664,14 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
     return std::make_pair(it, false);
   }
 
-  iterator insert(const_iterator hint, const value_type& value) {
+  iterator insert(const_iterator hint, const value_type& value)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return detail::insert_with_hint(
         *this, m_.cont_, hint, value, get_growth_policy());
   }
 
-  iterator insert(const_iterator hint, value_type&& value) {
+  iterator insert(const_iterator hint, value_type&& value)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return detail::insert_with_hint(
         *this, m_.cont_, hint, std::move(value), get_growth_policy());
   }
@@ -685,7 +698,8 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
   // emplace isn't better than insert for sorted_vector_set, but aids
   // compatibility
   template <typename... Args>
-  std::pair<iterator, bool> emplace(Args&&... args) {
+  std::pair<iterator, bool> emplace(Args&&... args)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     folly::aligned_storage_for_t<value_type> b;
     value_type* p = static_cast<value_type*>(static_cast<void*>(&b));
     auto a = get_allocator();
@@ -697,18 +711,21 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
     return insert(std::move(*p));
   }
 
-  std::pair<iterator, bool> emplace(const value_type& value) {
+  std::pair<iterator, bool> emplace(const value_type& value)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return insert(value);
   }
 
-  std::pair<iterator, bool> emplace(value_type&& value) {
+  std::pair<iterator, bool> emplace(value_type&& value)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return insert(std::move(value));
   }
 
   // emplace_hint isn't better than insert for sorted_vector_set, but aids
   // compatibility
   template <typename... Args>
-  iterator emplace_hint(const_iterator hint, Args&&... args) {
+  iterator emplace_hint(const_iterator hint, Args&&... args)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     folly::aligned_storage_for_t<value_type> b;
     value_type* p = static_cast<value_type*>(static_cast<void*>(&b));
     auto a = get_allocator();
@@ -720,11 +737,13 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
     return insert(hint, std::move(*p));
   }
 
-  iterator emplace_hint(const_iterator hint, const value_type& value) {
+  iterator emplace_hint(const_iterator hint, const value_type& value)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return insert(hint, value);
   }
 
-  iterator emplace_hint(const_iterator hint, value_type&& value) {
+  iterator emplace_hint(const_iterator hint, value_type&& value)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return insert(hint, std::move(value));
   }
 
@@ -737,9 +756,12 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
     return 1;
   }
 
-  iterator erase(const_iterator it) { return m_.cont_.erase(it); }
+  iterator erase(const_iterator it) [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return m_.cont_.erase(it);
+  }
 
-  iterator erase(const_iterator first, const_iterator last) {
+  iterator erase(const_iterator first, const_iterator last)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return m_.cont_.erase(first, last);
   }
 
@@ -800,8 +822,8 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
     return find(key) == end() ? 0 : 1;
   }
 
-  std::pair<iterator, iterator> find(
-      const key_type& key1, const key_type& key2) {
+  std::pair<iterator, iterator> find(const key_type& key1, const key_type& key2)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     if (key_comp()(key2, key1)) {
       auto iterators = find2_(*this, key2, key1);
       access::swap(iterators.first, iterators.second);
@@ -812,7 +834,8 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
   }
 
   std::pair<const_iterator, const_iterator> find(
-      const key_type& key1, const key_type& key2) const {
+      const key_type& key1, const key_type& key2) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     if (key_comp()(key2, key1)) {
       auto iterators = find2_(*this, key2, key1);
       access::swap(iterators.first, iterators.second);
@@ -824,7 +847,8 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
 
   template <typename K>
     requires is_transparent_v<Compare>
-  std::pair<iterator, iterator> find(const K& key1, const K& key2) {
+  std::pair<iterator, iterator> find(const K& key1, const K& key2)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     if (key_comp()(key2, key1)) {
       auto iterators = find2_(*this, key2, key1);
       access::swap(iterators.first, iterators.second);
@@ -837,7 +861,7 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
   template <typename K>
     requires is_transparent_v<Compare>
   std::pair<const_iterator, const_iterator> find(
-      const K& key1, const K& key2) const {
+      const K& key1, const K& key2) const [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     if (key_comp()(key2, key1)) {
       auto iterators = find2_(*this, key2, key1);
       access::swap(iterators.first, iterators.second);
@@ -913,27 +937,30 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
         begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
   }
 
-  std::pair<iterator, iterator> equal_range(const key_type& key) {
+  std::pair<iterator, iterator> equal_range(const key_type& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return detail::sorted_vector_equal_range(
         begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
   }
 
   std::pair<const_iterator, const_iterator> equal_range(
-      const key_type& key) const {
+      const key_type& key) const [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return detail::sorted_vector_equal_range(
         begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
   }
 
   template <typename K>
     requires is_transparent_v<Compare>
-  std::pair<iterator, iterator> equal_range(const K& key) {
+  std::pair<iterator, iterator> equal_range(const K& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return detail::sorted_vector_equal_range(
         begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
   }
 
   template <typename K>
     requires is_transparent_v<Compare>
-  std::pair<const_iterator, const_iterator> equal_range(const K& key) const {
+  std::pair<const_iterator, const_iterator> equal_range(const K& key) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return detail::sorted_vector_equal_range(
         begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
   }
@@ -970,7 +997,9 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
     return lhs.m_.cont_ <=> rhs.m_.cont_;
   }
 
-  const value_type* data() const noexcept { return m_.cont_.data(); }
+  const value_type* data() const noexcept [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return m_.cont_.data();
+  }
 
  private:
   /*
@@ -1291,7 +1320,10 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
 
   Allocator get_allocator() const { return m_.cont_.get_allocator(); }
 
-  const Container& get_container() const noexcept { return m_.cont_; }
+  const Container& get_container() const noexcept
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return m_.cont_;
+  }
 
   /**
    * Contiguous view of all elements in sorted order.
@@ -1333,7 +1365,7 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
    * This function is not safe to use concurrently with other functions.
    */
   direct_mutation_guard get_container_for_direct_mutation(
-      sorted_unique_t) noexcept {
+      sorted_unique_t) noexcept [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return direct_mutation_guard{
         m_.cont_, value_comp(), /* range_is_sorted_unique */ true};
   }
@@ -1348,7 +1380,8 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
    *
    * This function is not safe to use concurrently with other functions.
    */
-  direct_mutation_guard get_container_for_direct_mutation() noexcept {
+  direct_mutation_guard get_container_for_direct_mutation() noexcept
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return direct_mutation_guard{
         m_.cont_, value_comp(), /* range_is_sorted_unique */ false};
   }
@@ -1369,11 +1402,14 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
     swap(m_.cont_, newContainer);
   }
 
-  sorted_vector_map& operator=(const sorted_vector_map& other) = default;
+  sorted_vector_map& operator=(const sorted_vector_map& other)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] = default;
 
-  sorted_vector_map& operator=(sorted_vector_map&& other) = default;
+  sorted_vector_map& operator=(sorted_vector_map&& other)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] = default;
 
-  sorted_vector_map& operator=(std::initializer_list<value_type> ilist) {
+  sorted_vector_map& operator=(std::initializer_list<value_type> ilist)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     clear();
     insert(ilist.begin(), ilist.end());
     return *this;
@@ -1425,7 +1461,8 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
   void shrink_to_fit() { m_.cont_.shrink_to_fit(); }
   size_type capacity() const { return m_.cont_.capacity(); }
 
-  std::pair<iterator, bool> insert(const value_type& value) {
+  std::pair<iterator, bool> insert(const value_type& value)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     iterator it = lower_bound(value.first);
     if (it == end() || value_comp()(value, *it)) {
       it = get_growth_policy().increase_capacity(m_.cont_, it);
@@ -1434,7 +1471,8 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
     return std::make_pair(it, false);
   }
 
-  std::pair<iterator, bool> insert(value_type&& value) {
+  std::pair<iterator, bool> insert(value_type&& value)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     iterator it = lower_bound(value.first);
     if (it == end() || value_comp()(value, *it)) {
       it = get_growth_policy().increase_capacity(m_.cont_, it);
@@ -1443,12 +1481,14 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
     return std::make_pair(it, false);
   }
 
-  iterator insert(const_iterator hint, const value_type& value) {
+  iterator insert(const_iterator hint, const value_type& value)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return detail::insert_with_hint(
         *this, m_.cont_, hint, value, get_growth_policy());
   }
 
-  iterator insert(const_iterator hint, value_type&& value) {
+  iterator insert(const_iterator hint, value_type&& value)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return detail::insert_with_hint(
         *this, m_.cont_, hint, std::move(value), get_growth_policy());
   }
@@ -1475,7 +1515,8 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
   // emplace isn't better than insert for sorted_vector_map, but aids
   // compatibility
   template <typename... Args>
-  std::pair<iterator, bool> emplace(Args&&... args) {
+  std::pair<iterator, bool> emplace(Args&&... args)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     folly::aligned_storage_for_t<value_type> b;
     value_type* p = static_cast<value_type*>(static_cast<void*>(&b));
     auto a = get_allocator();
@@ -1487,18 +1528,21 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
     return insert(std::move(*p));
   }
 
-  std::pair<iterator, bool> emplace(const value_type& value) {
+  std::pair<iterator, bool> emplace(const value_type& value)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return insert(value);
   }
 
-  std::pair<iterator, bool> emplace(value_type&& value) {
+  std::pair<iterator, bool> emplace(value_type&& value)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return insert(std::move(value));
   }
 
   // emplace_hint isn't better than insert for sorted_vector_set, but aids
   // compatibility
   template <typename... Args>
-  iterator emplace_hint(const_iterator hint, Args&&... args) {
+  iterator emplace_hint(const_iterator hint, Args&&... args)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     folly::aligned_storage_for_t<value_type> b;
     value_type* p = static_cast<value_type*>(static_cast<void*>(&b));
     auto a = get_allocator();
@@ -1510,26 +1554,31 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
     return insert(hint, std::move(*p));
   }
 
-  iterator emplace_hint(const_iterator hint, const value_type& value) {
+  iterator emplace_hint(const_iterator hint, const value_type& value)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return insert(hint, value);
   }
 
-  iterator emplace_hint(const_iterator hint, value_type&& value) {
+  iterator emplace_hint(const_iterator hint, value_type&& value)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return insert(hint, std::move(value));
   }
 
   template <typename... Args>
-  std::pair<iterator, bool> try_emplace(key_type&& k, Args&&... args) {
+  std::pair<iterator, bool> try_emplace(key_type&& k, Args&&... args)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return try_emplace_impl(std::move(k), std::forward<Args>(args)...);
   }
 
   template <typename... Args>
-  std::pair<iterator, bool> try_emplace(const key_type& k, Args&&... args) {
+  std::pair<iterator, bool> try_emplace(const key_type& k, Args&&... args)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return try_emplace_impl(k, std::forward<Args>(args)...);
   }
 
   template <typename M>
-  std::pair<iterator, bool> insert_or_assign(const key_type& k, M&& obj) {
+  std::pair<iterator, bool> insert_or_assign(const key_type& k, M&& obj)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     auto itAndInserted = try_emplace(k, std::forward<M>(obj));
     if (!itAndInserted.second) {
       itAndInserted.first->second = std::forward<M>(obj);
@@ -1538,7 +1587,8 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
   }
 
   template <typename M>
-  std::pair<iterator, bool> insert_or_assign(key_type&& k, M&& obj) {
+  std::pair<iterator, bool> insert_or_assign(key_type&& k, M&& obj)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     auto itAndInserted = try_emplace(std::move(k), std::forward<M>(obj));
     if (!itAndInserted.second) {
       itAndInserted.first->second = std::forward<M>(obj);
@@ -1547,12 +1597,14 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
   }
 
   template <class M>
-  iterator insert_or_assign(const_iterator hint, const key_type& k, M&& obj) {
+  iterator insert_or_assign(const_iterator hint, const key_type& k, M&& obj)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return insert_or_assign_impl(hint, k, std::forward<M>(obj));
   }
 
   template <class M>
-  iterator insert_or_assign(const_iterator hint, key_type&& k, M&& obj) {
+  iterator insert_or_assign(const_iterator hint, key_type&& k, M&& obj)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return insert_or_assign_impl(hint, std::move(k), std::forward<M>(obj));
   }
 
@@ -1565,9 +1617,12 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
     return 1;
   }
 
-  iterator erase(const_iterator it) { return m_.cont_.erase(it); }
+  iterator erase(const_iterator it) [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return m_.cont_.erase(it);
+  }
 
-  iterator erase(const_iterator first, const_iterator last) {
+  iterator erase(const_iterator first, const_iterator last)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return m_.cont_.erase(first, last);
   }
 
@@ -1624,8 +1679,8 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
     return find_</*kBranchFree=*/false>(*this, key);
   }
 
-  std::pair<iterator, iterator> find(
-      const key_type& key1, const key_type& key2) {
+  std::pair<iterator, iterator> find(const key_type& key1, const key_type& key2)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     if (key_comp()(key2, key1)) {
       auto iterators = find2_(*this, key2, key1);
       access::swap(iterators.first, iterators.second);
@@ -1636,7 +1691,8 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
   }
 
   std::pair<const_iterator, const_iterator> find(
-      const key_type& key1, const key_type& key2) const {
+      const key_type& key1, const key_type& key2) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     if (key_comp()(key2, key1)) {
       auto iterators = find2_(*this, key2, key1);
       access::swap(iterators.first, iterators.second);
@@ -1648,7 +1704,8 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
 
   template <typename K>
     requires is_transparent_v<Compare>
-  std::pair<iterator, iterator> find(const K& key1, const K& key2) {
+  std::pair<iterator, iterator> find(const K& key1, const K& key2)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     if (key_comp()(key2, key1)) {
       auto iterators = find2_(*this, key2, key1);
       access::swap(iterators.first, iterators.second);
@@ -1661,7 +1718,7 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
   template <typename K>
     requires is_transparent_v<Compare>
   std::pair<const_iterator, const_iterator> find(
-      const K& key1, const K& key2) const {
+      const K& key1, const K& key2) const [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     if (key_comp()(key2, key1)) {
       auto iterators = find2_(*this, key2, key1);
       access::swap(iterators.first, iterators.second);
@@ -1750,24 +1807,27 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
     return upper_bound(*this, key);
   }
 
-  std::pair<iterator, iterator> equal_range(const key_type& key) {
+  std::pair<iterator, iterator> equal_range(const key_type& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return equal_range(*this, key);
   }
 
   std::pair<const_iterator, const_iterator> equal_range(
-      const key_type& key) const {
+      const key_type& key) const [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return equal_range(*this, key);
   }
 
   template <typename K>
     requires is_transparent_v<Compare>
-  std::pair<iterator, iterator> equal_range(const K& key) {
+  std::pair<iterator, iterator> equal_range(const K& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return equal_range(*this, key);
   }
 
   template <typename K>
     requires is_transparent_v<Compare>
-  std::pair<const_iterator, const_iterator> equal_range(const K& key) const {
+  std::pair<const_iterator, const_iterator> equal_range(const K& key) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return equal_range(*this, key);
   }
 
@@ -1813,8 +1873,12 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
 
   // Mutable overload; do not mutate keys or otherwise break the sorted order
   // through the pointer.
-  value_type* data() noexcept { return m_.cont_.data(); }
-  const value_type* data() const noexcept { return m_.cont_.data(); }
+  value_type* data() noexcept [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return m_.cont_.data();
+  }
+  const value_type* data() const noexcept [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return m_.cont_.data();
+  }
 
  private:
   // This is to get the empty base optimization; see the comment in
