@@ -16,6 +16,8 @@
 
 #include <folly/io/async/SSLContext.h>
 
+#include <limits>
+
 #include <fmt/format.h>
 #include <folly/Memory.h>
 #include <folly/Random.h>
@@ -372,8 +374,12 @@ void SSLContext::loadCertificateFromBufferPEM(folly::StringPiece cert) {
     throw std::runtime_error("BIO_new: " + getErrors());
   }
 
-  int written = BIO_write(bio.get(), cert.data(), int(cert.size()));
-  if (written <= 0 || static_cast<unsigned>(written) != cert.size()) {
+  if (cert.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+    throw std::invalid_argument("loadCertificate: <cert> exceeds INT_MAX");
+  }
+  int written =
+      BIO_write(bio.get(), cert.data(), static_cast<int>(cert.size()));
+  if (written <= 0 || static_cast<size_t>(written) != cert.size()) {
     throw std::runtime_error("BIO_write: " + getErrors());
   }
 
@@ -432,13 +438,23 @@ void SSLContext::loadPrivateKeyFromBufferPEM(folly::StringPiece pkey) {
     throw std::runtime_error("BIO_new: " + getErrors());
   }
 
-  int written = BIO_write(bio.get(), pkey.data(), int(pkey.size()));
-  if (written <= 0 || static_cast<unsigned>(written) != pkey.size()) {
+  if (pkey.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+    throw std::invalid_argument("loadPrivateKey: <pkey> exceeds INT_MAX");
+  }
+  int written =
+      BIO_write(bio.get(), pkey.data(), static_cast<int>(pkey.size()));
+  if (written <= 0 || static_cast<size_t>(written) != pkey.size()) {
     throw std::runtime_error("BIO_write: " + getErrors());
   }
 
-  ssl::EvpPkeyUniquePtr key(
-      PEM_read_bio_PrivateKey(bio.get(), nullptr, nullptr, nullptr));
+  // Use the context's password callback if configured; otherwise reject
+  // encrypted keys immediately instead of invoking OpenSSL's TTY prompt.
+  pem_password_cb* pwCb = SSL_CTX_get_default_passwd_cb(ctx_);
+  ssl::EvpPkeyUniquePtr key(PEM_read_bio_PrivateKey(
+      bio.get(),
+      nullptr,
+      pwCb ? pwCb : +[](char*, int, int, void*) -> int { return 0; },
+      SSL_CTX_get_default_passwd_cb_userdata(ctx_)));
   if (key == nullptr) {
     throw std::runtime_error("PEM_read_bio_PrivateKey: " + getErrors());
   }
