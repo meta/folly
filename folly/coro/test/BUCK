@@ -337,11 +337,17 @@ fb_dirsync_cpp_unittest(
 fb_dirsync_cpp_unittest(
     name = "with_metadata_test",
     srcs = ["WithMetadataTest.cpp"],
+    # The typed-test suite names its cases with a generator, which static
+    # listing cannot recover from the binary.
+    supports_static_listing = False,
     deps = [
+        "//folly:conv",
+        "//folly/coro:async_stack",
         "//folly/coro:gtest_helpers",
         "//folly/coro:task",
         "//folly/coro:with_metadata",
         "//folly/coro/detail:detail_current_async_frame",
+        "//folly/debugging/symbolizer:stack_trace",
         "//folly/portability:gtest",
         "//folly/tracing:async_stack",
     ],
