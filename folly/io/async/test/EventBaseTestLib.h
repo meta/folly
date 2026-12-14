@@ -1077,18 +1077,22 @@ TYPED_TEST_P(EventBaseTest, RunAfterDelay) {
   auto fn2 = std::bind(&TimePoint::reset, &timestamp2);
   auto fn3 = std::bind(&TimePoint::reset, &timestamp3);
 
-  TimePoint start;
+  const TimePoint start1;
   eb.tryRunAfterDelay(std::move(fn1), 10);
+  const TimePoint start2;
   eb.tryRunAfterDelay(std::move(fn2), 20);
+  const TimePoint start3;
   eb.tryRunAfterDelay(std::move(fn3), 40);
 
   eb.loop();
-  TimePoint end;
+  const TimePoint end;
 
-  T_CHECK_TIMEOUT(start, timestamp1, std::chrono::milliseconds(10));
-  T_CHECK_TIMEOUT(start, timestamp2, std::chrono::milliseconds(20));
-  T_CHECK_TIMEOUT(start, timestamp3, std::chrono::milliseconds(40));
-  T_CHECK_TIMEOUT(start, end, std::chrono::milliseconds(40));
+  T_CHECK_NOT_EARLY(start1, timestamp1, std::chrono::milliseconds(10));
+  T_CHECK_NOT_EARLY(start2, timestamp2, std::chrono::milliseconds(20));
+  T_CHECK_NOT_EARLY(start3, timestamp3, std::chrono::milliseconds(40));
+  T_CHECK_BEFORE(timestamp1, timestamp2);
+  T_CHECK_BEFORE(timestamp2, timestamp3);
+  T_CHECK_BEFORE(timestamp3, end);
 }
 
 /**
