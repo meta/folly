@@ -100,17 +100,19 @@ class seq_count_stamp {
   static constexpr T slot_mask =
       uses_twin_storage ? T{1} << (has_separate_slot_bit ? 1 : count_shift) : 0;
 
-  constexpr seq_count_stamp() noexcept = default;
+  FOLLY_ALWAYS_INLINE constexpr seq_count_stamp() noexcept = default;
 
   /// busy
   ///
   /// Whether a writer critical section was in progress.
-  constexpr bool busy() const noexcept { return (raw_ & busy_mask) != 0; }
+  FOLLY_ALWAYS_INLINE constexpr bool busy() const noexcept {
+    return (raw_ & busy_mask) != 0;
+  }
 
   /// count
   ///
   /// The sum of completed writer increments, modulo the stamp's count range.
-  constexpr value_type count() const noexcept {
+  FOLLY_ALWAYS_INLINE constexpr value_type count() const noexcept {
     return static_cast<value_type>(raw_ >> count_shift);
   }
 
@@ -119,7 +121,8 @@ class seq_count_stamp {
   /// The modular difference from older.count(). Both stamps must come from
   /// the same counter, with less than one count modulus of increments from
   /// older to this stamp. See seq_count for the rollover precondition.
-  constexpr value_type count_since(seq_count_stamp older) const noexcept {
+  FOLLY_ALWAYS_INLINE constexpr value_type count_since(
+      seq_count_stamp older) const noexcept {
     constexpr auto low = (T{1} << count_shift) - 1;
     auto const base = static_cast<T>(older.raw_ & ~low);
     return static_cast<T>(static_cast<T>(raw_ - base) >> count_shift);
@@ -128,7 +131,7 @@ class seq_count_stamp {
   /// slot
   ///
   /// The slot holding the value identified by this stamp, even if busy.
-  constexpr std::size_t slot() const noexcept
+  FOLLY_ALWAYS_INLINE constexpr std::size_t slot() const noexcept
     requires(uses_twin_storage)
   {
     return (raw_ & slot_mask) != 0;
@@ -137,23 +140,28 @@ class seq_count_stamp {
   /// next_slot
   ///
   /// The slot the writer must fill before publishing its next stamp.
-  constexpr std::size_t next_slot() const noexcept
+  FOLLY_ALWAYS_INLINE constexpr std::size_t next_slot() const noexcept
     requires(uses_twin_storage)
   {
     return slot() ^ 1;
   }
 
-  friend constexpr bool operator==(seq_count_stamp, seq_count_stamp) noexcept =
-      default;
+  friend FOLLY_ALWAYS_INLINE constexpr bool operator==(
+      seq_count_stamp, seq_count_stamp) noexcept = default;
 
-  constexpr value_type to_raw() const noexcept { return raw_; }
+  FOLLY_ALWAYS_INLINE constexpr value_type to_raw() const noexcept {
+    return raw_;
+  }
 
-  static constexpr seq_count_stamp from_raw(value_type raw) noexcept {
+  FOLLY_ALWAYS_INLINE static constexpr seq_count_stamp from_raw(
+      value_type raw) noexcept {
     return seq_count_stamp{static_cast<T>(raw & ~waiters_mask)};
   }
 
  private:
-  constexpr explicit seq_count_stamp(value_type raw) noexcept : raw_{raw} {}
+  FOLLY_ALWAYS_INLINE constexpr explicit seq_count_stamp(
+      value_type raw) noexcept
+      : raw_{raw} {}
 
   value_type raw_{};
 };
@@ -269,11 +277,11 @@ class seq_count {
   static constexpr auto data_load_order =
       Policy.mm == seq_sync_mm::thread ? std::memory_order_acquire : relaxed;
 
-  static constexpr WaitOptions wait_options() noexcept {
+  FOLLY_ALWAYS_INLINE static constexpr WaitOptions wait_options() noexcept {
     return detail::seq_wait_options_default;
   }
 
-  [[nodiscard]] stamp_type write_begin() noexcept
+  [[nodiscard]] FOLLY_ALWAYS_INLINE stamp_type write_begin() noexcept
     requires(!serialize_writers)
   {
     auto const raw = seq_.load(relaxed);
@@ -289,14 +297,15 @@ class seq_count {
     return stamp::from_raw(raw);
   }
 
-  [[nodiscard]] stamp_type write_begin(
+  [[nodiscard]] FOLLY_ALWAYS_INLINE stamp_type write_begin(
       WaitOptions const& opt = detail::seq_wait_options_default) noexcept
     requires(serialize_writers)
   {
-    return *wait(opt, [this] { return try_write_begin(); });
+    return *wait(opt, write_attempt{this});
   }
 
-  [[nodiscard]] std::optional<stamp_type> try_write_begin() noexcept
+  [[nodiscard]] FOLLY_ALWAYS_INLINE std::optional<stamp_type>
+  try_write_begin() noexcept
     requires(serialize_writers)
   {
     auto raw = seq_.load(relaxed);
@@ -313,38 +322,41 @@ class seq_count {
   }
 
   template <chrono::detail::integral_wait_duration Timeout>
-  [[nodiscard]] std::optional<stamp_type> try_write_begin_for(
+  [[nodiscard]] FOLLY_ALWAYS_INLINE std::optional<stamp_type>
+  try_write_begin_for(
       Timeout timeout,
       WaitOptions const& opt = detail::seq_wait_options_default) noexcept
     requires(serialize_writers)
   {
-    return wait_for(timeout, opt, [this] { return try_write_begin(); });
+    return wait_for(timeout, opt, write_attempt{this});
   }
 
   template <typename Clock, typename Duration>
-  [[nodiscard]] std::optional<stamp_type> try_write_begin_until(
+  [[nodiscard]] FOLLY_ALWAYS_INLINE std::optional<stamp_type>
+  try_write_begin_until(
       std::chrono::time_point<Clock, Duration> const& deadline,
       WaitOptions const& opt = detail::seq_wait_options_default) noexcept
     requires(serialize_writers)
   {
-    return wait_until(deadline, opt, [this] { return try_write_begin(); });
+    return wait_until(deadline, opt, write_attempt{this});
   }
 
   /// n must be positive and fit in the count field; checked in debug builds.
-  void write_end(stamp_type begin, value_type n = 1) noexcept
+  FOLLY_ALWAYS_INLINE void write_end(
+      stamp_type begin, value_type n = 1) noexcept
     requires(uses_arbitrary_steps)
   {
     FOLLY_SAFE_DCHECK(n != 0 && n <= max_increment, "increment out of range");
     publish(begin, n);
   }
 
-  void write_end(stamp_type begin) noexcept
+  FOLLY_ALWAYS_INLINE void write_end(stamp_type begin) noexcept
     requires(!uses_arbitrary_steps)
   {
     publish(begin, 1);
   }
 
-  stamp_type read_begin() const noexcept {
+  FOLLY_ALWAYS_INLINE stamp_type read_begin() const noexcept {
     constexpr auto order =
         uses_signal_fences ? relaxed : std::memory_order_acquire;
     auto const raw = seq_.load(order);
@@ -354,7 +366,8 @@ class seq_count {
     return stamp::from_raw(raw);
   }
 
-  [[nodiscard]] bool read_retry(stamp_type begin) const noexcept {
+  [[nodiscard]] FOLLY_ALWAYS_INLINE bool read_retry(
+      stamp_type begin) const noexcept {
     if constexpr (!uses_twin_storage) {
       if (begin.busy()) {
         return true;
@@ -373,40 +386,42 @@ class seq_count {
     }
   }
 
-  [[nodiscard]] stamp_type read_begin_wait(
+  [[nodiscard]] FOLLY_ALWAYS_INLINE stamp_type read_begin_wait(
       WaitOptions const& opt = detail::seq_wait_options_default) const noexcept
     requires(reader_can_wait)
   {
-    return *wait(opt, [this] { return try_read_begin(); });
+    return *wait(opt, read_begin_attempt{this});
   }
 
   template <chrono::detail::integral_wait_duration Timeout>
-  [[nodiscard]] std::optional<stamp_type> try_read_begin_for(
+  [[nodiscard]] FOLLY_ALWAYS_INLINE std::optional<stamp_type>
+  try_read_begin_for(
       Timeout timeout,
       WaitOptions const& opt = detail::seq_wait_options_default) const noexcept
     requires(reader_can_wait)
   {
-    return wait_for(timeout, opt, [this] { return try_read_begin(); });
+    return wait_for(timeout, opt, read_begin_attempt{this});
   }
 
   template <typename Clock, typename Duration>
-  [[nodiscard]] std::optional<stamp_type> try_read_begin_until(
+  [[nodiscard]] FOLLY_ALWAYS_INLINE std::optional<stamp_type>
+  try_read_begin_until(
       std::chrono::time_point<Clock, Duration> const& deadline,
       WaitOptions const& opt = detail::seq_wait_options_default) const noexcept
     requires(reader_can_wait)
   {
-    return wait_until(deadline, opt, [this] { return try_read_begin(); });
+    return wait_until(deadline, opt, read_begin_attempt{this});
   }
 
   /// load
   ///
   /// A relaxed stamp observation, not a reader critical section.
-  stamp_type load() const noexcept {
+  FOLLY_ALWAYS_INLINE stamp_type load() const noexcept {
     return stamp::from_raw(seq_.load(relaxed));
   }
 
  private:
-  static void write_open_fence() noexcept {
+  FOLLY_ALWAYS_INLINE static void write_open_fence() noexcept {
     if constexpr (uses_signal_fences) {
       std::atomic_signal_fence(std::memory_order_release);
     } else if constexpr (favors_reads) {
@@ -416,7 +431,7 @@ class seq_count {
     }
   }
 
-  static void read_close_fence() noexcept {
+  FOLLY_ALWAYS_INLINE static void read_close_fence() noexcept {
     if constexpr (uses_signal_fences) {
       std::atomic_signal_fence(std::memory_order_acquire);
     } else if constexpr (favors_reads) {
@@ -426,7 +441,7 @@ class seq_count {
     }
   }
 
-  void publish(stamp_type begin, T n) noexcept {
+  FOLLY_ALWAYS_INLINE void publish(stamp_type begin, T n) noexcept {
     auto const raw = begin.to_raw();
     FOLLY_SAFE_DCHECK(
         load().to_raw() == (raw | stamp::busy_mask), "mismatched write_end");
@@ -452,6 +467,20 @@ class seq_count {
   {
     folly::atomic_notify_all(&seq_);
   }
+
+  struct write_attempt {
+    seq_count* self;
+    FOLLY_ALWAYS_INLINE std::optional<stamp_type> operator()() const noexcept {
+      return self->try_write_begin();
+    }
+  };
+
+  struct read_begin_attempt {
+    seq_count const* self;
+    FOLLY_ALWAYS_INLINE std::optional<stamp_type> operator()() const noexcept {
+      return self->try_read_begin();
+    }
+  };
 
   struct no_deadline {};
 
@@ -535,7 +564,7 @@ class seq_count {
     }
   }
 
-  std::optional<stamp_type> try_read_begin() const noexcept
+  FOLLY_ALWAYS_INLINE std::optional<stamp_type> try_read_begin() const noexcept
     requires(reader_can_wait)
   {
     auto const begin = read_begin();
