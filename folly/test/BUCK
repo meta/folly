@@ -402,17 +402,6 @@ fb_dirsync_cpp_unittest(
     ],
 )
 
-fb_dirsync_cpp_library(
-    name = "deterministic_schedule",
-    headers = [
-        "BufferedAtomic.h",
-        "DeterministicSchedule.h",
-    ],
-    exported_deps = [
-        "//folly/synchronization/testing:deterministic_schedule",  # @shim
-    ],
-)
-
 fb_dirsync_cpp_unittest(
     name = "deterministic_schedule_test",
     srcs = ["DeterministicScheduleTest.cpp"],
