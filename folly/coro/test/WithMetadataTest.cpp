@@ -30,11 +30,15 @@
 #include <vector>
 
 #include <folly/Conv.h>
+#include <folly/Executor.h>
 #include <folly/coro/AsyncStack.h>
+#include <folly/coro/BlockingWait.h>
 #include <folly/coro/GtestHelpers.h>
 #include <folly/coro/Task.h>
 #include <folly/coro/detail/CurrentAsyncFrame.h>
 #include <folly/debugging/symbolizer/StackTrace.h>
+#include <folly/executors/CPUThreadPoolExecutor.h>
+#include <folly/lang/Hint.h>
 #include <folly/portability/GTest.h>
 #include <folly/tracing/AsyncStack.h>
 
@@ -178,6 +182,32 @@ TraceEntry expectedEntry(
 
 // Expected entries, innermost frame first -- the order a reader reports them.
 using ExpectedTrace = std::vector<TraceEntry>;
+
+// Records the two entries a reader will report for one level of a chain of
+// `co_withMetadata()` calls: the current coroutine's frame, carrying
+// `metadata`, and above it the wrapper frame, carrying none.
+//
+// A chain runs outermost level first, so each level *prepends* its pair. Once
+// the innermost level has run, `expected` is in the order a reader reports it.
+void prependChainLevel(
+    ExpectedTrace& expected,
+    const AsyncStackFrame& ownFrame,
+    AsyncStackMetadata metadata) {
+  ASSERT_NE(ownFrame.getParentFrame(), nullptr);
+  expected.insert(
+      expected.begin(),
+      {expectedEntry(ownFrame, metadata),
+       expectedEntry(*ownFrame.getParentFrame())});
+}
+
+// `CPUThreadPoolExecutor` has cacheline-aligned members, but a coroutine frame
+// only guarantees default alignment, so an executor cannot be a local variable
+// in a `CO_TEST` body -- it has to live on the heap. One worker keeps the
+// tests deterministic: a task queued behind the current one is guaranteed to
+// run only after the current one suspends.
+std::unique_ptr<CPUThreadPoolExecutor> makeSingleThreadExecutor() {
+  return std::make_unique<CPUThreadPoolExecutor>(1);
+}
 
 // Selects, in trace order, the entries whose address the test recorded.
 //
@@ -351,6 +381,169 @@ CO_TYPED_TEST(WithMetadataReaderTest, WrapperIsVisibleAndMarkerIsNot) {
 
   const ExpectedTrace expected{captured.ownEntry};
   EXPECT_EQ(filterExpected(captured.trace, expected), expected);
+}
+
+// The `WithMetadataNativeStack` tests below cover only the signal-safe reader.
+// They depend on two things the awaitable reader does not do: write into
+// caller-provided arrays that can run out of room, and walk the native frames
+// between async stacks. So they are not parameterized over the reader.
+
+bool hasMetadata(const TraceEntry& entry) {
+  return entry.metadata.has_value();
+}
+
+// A capture into output arrays pre-filled with canaries, so that a write past
+// `limit` shows up as a clobbered canary.
+struct TruncatedCapture {
+  ssize_t size{};
+  ExpectedTrace entries;
+  bool wroteBeyondLimit{};
+};
+
+// Every capture in a test must go through this one function. The signal-safe
+// reader walks native frames as well as async ones, so capturing from different
+// call depths would yield traces that cannot be compared by index.
+FOLLY_NOINLINE TruncatedCapture captureTruncated(size_t limit) {
+  const auto kAddressCanary = folly_async_stack_metadata_frame_cookie;
+  constexpr std::uintptr_t kMetadataCanary = 0x87654321;
+
+  std::array<std::uintptr_t, kMaxStackDepth + 1> addresses{};
+  std::array<AsyncStackMetadata, kMaxStackDepth + 1> metadata{};
+  addresses.fill(kAddressCanary);
+  metadata.fill(kMetadataCanary);
+
+  TruncatedCapture capture;
+  capture.size = symbolizer::getAsyncStackTraceSafeWithMetadata(
+      addresses.data(), metadata.data(), limit);
+  for (ssize_t i = 0; i < capture.size; ++i) {
+    capture.entries.emplace_back(addresses[i], metadata[i]);
+  }
+  capture.wroteBeyondLimit = addresses[limit] != kAddressCanary ||
+      metadata[limit] != AsyncStackMetadata{kMetadataCanary};
+  return capture;
+}
+
+// An annotated wrapper only fits in the output if its own slot does. Truncating
+// one entry short of it must leave that slot untouched and report no metadata;
+// allowing one more entry must produce the wrapper with its value. Neither
+// capture may write past the limit it was given.
+CO_TEST(WithMetadataNativeStack, TruncationAroundWrapper) {
+  struct TruncationCapture {
+    // checkBoundary -> captureThroughParent --[metadata 111]--> wrapper.
+    static auto checkBoundary() -> Task<> {
+      auto& childFrame = co_await coro::detail::co_current_async_stack_frame;
+      CO_ASSERT_NE(childFrame.getParentFrame(), nullptr);
+      const auto wrapper = expectedEntry(*childFrame.getParentFrame(), 111);
+
+      const auto whole = captureTruncated(kMaxStackDepth);
+      CO_ASSERT_GT(whole.size, 0);
+      EXPECT_EQ(std::ranges::count_if(whole.entries, hasMetadata), 1);
+      const auto wrapperIndex = static_cast<size_t>(
+          std::ranges::find(whole.entries, wrapper) - whole.entries.begin());
+      CO_ASSERT_LT(wrapperIndex, static_cast<size_t>(whole.size));
+
+      const auto endingBeforeWrapper = captureTruncated(wrapperIndex);
+      EXPECT_EQ(endingBeforeWrapper.size, wrapperIndex);
+      EXPECT_FALSE(endingBeforeWrapper.wroteBeyondLimit);
+      EXPECT_EQ(
+          std::ranges::count_if(endingBeforeWrapper.entries, hasMetadata), 0);
+
+      const auto endingAtWrapper = captureTruncated(wrapperIndex + 1);
+      CO_ASSERT_EQ(endingAtWrapper.size, wrapperIndex + 1);
+      EXPECT_FALSE(endingAtWrapper.wroteBeyondLimit);
+      EXPECT_EQ(endingAtWrapper.entries.back(), wrapper);
+    }
+
+    static auto captureThroughParent() -> Task<> {
+      co_return co_await checkBoundary();
+    }
+  };
+
+  co_await co_withMetadata(111, TruncationCapture::captureThroughParent());
+}
+
+// A `blockingWait()` in the middle of the chain puts native frames between two
+// async stacks, on top of two executor hops. The reader must splice the two
+// async segments around them and still report each wrapper's value against the
+// right coroutine.
+//
+// The native frames are predictable too: a walker reports a frame by the return
+// address stored in it, so a callee reading
+// `FOLLY_ASYNC_STACK_RETURN_ADDRESS()` sees exactly the entry the walker will
+// report for its caller. That is `expectedEntry()`'s trick applied to a native
+// frame, which is why this test needs no symbolization either.
+CO_TEST(WithMetadataNativeStack, MetadataSurvivesExecutorsAndNativeFrame) {
+  auto exec1 = makeSingleThreadExecutor();
+  auto exec2 = makeSingleThreadExecutor();
+  ExpectedTrace expected;
+
+  struct MixedStackTrace {
+    using Capture = std::vector<AsyncStackTraceEntry>;
+
+    static Task<Capture> capture(ExpectedTrace& expected) {
+      auto& frame = co_await coro::detail::co_current_async_stack_frame;
+      prependChainLevel(expected, frame, 444);
+      co_return co_await SignalSafeStackReader::readWithMetadata();
+    }
+
+    static Task<Capture> innerCoroutine(ExpectedTrace& expected) {
+      auto& frame = co_await coro::detail::co_current_async_stack_frame;
+      // Only this frame. The wrapper above it is rooted inside
+      // `blockingWait()`, whose return address the test has no way to predict.
+      expected.insert(expected.begin(), expectedEntry(frame, 333));
+      co_return co_await co_withMetadata(444, capture(expected));
+    }
+
+    // Splitting the `blockingWait()` call into its own frame is what makes the
+    // bridge's own entry readable: this callee sees the address the bridge will
+    // resume at.
+    FOLLY_NOINLINE static Capture runBlocking(
+        Executor* exec2, ExpectedTrace& expected) {
+      expected.insert(
+          expected.begin(),
+          TraceEntry{
+              reinterpret_cast<std::uintptr_t>(
+                  FOLLY_ASYNC_STACK_RETURN_ADDRESS()),
+              std::nullopt});
+      return blockingWait(co_withExecutor(
+          exec2, co_withMetadata(333, innerCoroutine(expected))));
+    }
+
+    FOLLY_NOINLINE static Capture nativeBridge(
+        Executor* exec2, ExpectedTrace& expected) {
+      expected.insert(
+          expected.begin(),
+          TraceEntry{
+              reinterpret_cast<std::uintptr_t>(
+                  FOLLY_ASYNC_STACK_RETURN_ADDRESS()),
+              std::nullopt});
+      auto entries = runBlocking(exec2, expected);
+      // Keep this frame on the native stack.
+      compiler_must_not_elide(0);
+      return entries;
+    }
+
+    static Task<Capture> outerCoroutine(
+        Executor* exec2, ExpectedTrace& expected) {
+      auto& frame = co_await coro::detail::co_current_async_stack_frame;
+      prependChainLevel(expected, frame, 222);
+      co_return nativeBridge(exec2, expected);
+    }
+
+    static Task<Capture> entryCoroutine(
+        Executor* exec2, ExpectedTrace& expected) {
+      auto& frame = co_await coro::detail::co_current_async_stack_frame;
+      prependChainLevel(expected, frame, 111);
+      co_return co_await co_withMetadata(222, outerCoroutine(exec2, expected));
+    }
+  };
+
+  const auto trace = co_await co_withExecutor(
+      exec1.get(),
+      co_withMetadata(
+          111, MixedStackTrace::entryCoroutine(exec2.get(), expected)));
+
+  EXPECT_EQ(filterExpected(trace, expected), expected);
 }
 
 } // namespace
