@@ -399,7 +399,8 @@ int IoUringProvidedBufferRing::getUtilPct() const noexcept {
   // when indexing into bufs[]). Cast the difference to uint16_t so a completely
   // full ring (tail - head == ringBufferCount_) is preserved rather than masked
   // to 0.
-  uint32_t available = static_cast<uint16_t>(ringPtr_->tail - head);
+  uint32_t available = static_cast<uint16_t>(
+      sharedTail()->load(std::memory_order_acquire) - head);
   available = std::min(available, totalBuffers);
 
   uint32_t inUse = totalBuffers - available;

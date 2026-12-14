@@ -260,6 +260,35 @@ TEST_F(IoUringProvidedBufferRingTest, ConcurrentDecBufferState) {
   EXPECT_EQ(helper.returnedBuffers(), kBufferCount);
 }
 
+TEST_F(IoUringProvidedBufferRingTest, GetUtilPctConcurrentWithBufferReturn) {
+  constexpr uint32_t kBufferCount = 1024;
+
+  IoUringProvidedBufferRing::Options options = {
+      .gid = 1,
+      .bufferCount = kBufferCount,
+      .bufferSize = 64,
+  };
+  auto bufRing = IoUringProvidedBufferRing::create(&ring_, options);
+
+  std::vector<std::unique_ptr<IOBuf>> bufs;
+  bufs.reserve(kBufferCount);
+  for (uint32_t i = 0; i < kBufferCount; i++) {
+    bufs.push_back(bufRing->getIoBuf(i, 32, false));
+  }
+
+  std::thread freer([&bufs] {
+    for (auto& buf : bufs) {
+      buf.reset();
+    }
+  });
+  for (uint32_t i = 0; i < kBufferCount; i++) {
+    bufRing->getUtilPct();
+  }
+  freer.join();
+
+  EXPECT_EQ(0, bufRing->getUtilPct());
+}
+
 TEST_F(
     IoUringProvidedBufferRingTest, IncrementalPartiallyConsumedSingleBuffer) {
   IoUringProvidedBufferRing::Options options = {

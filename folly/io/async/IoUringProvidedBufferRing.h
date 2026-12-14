@@ -122,6 +122,10 @@ class IoUringProvidedBufferRing {
     return reinterpret_cast<std::atomic<uint16_t>*>(&ringPtr_->tail);
   }
 
+  const std::atomic<uint16_t>* sharedTail() const {
+    return reinterpret_cast<const std::atomic<uint16_t>*>(&ringPtr_->tail);
+  }
+
   bool tryPublish(uint16_t expected, uint16_t value) noexcept {
     return sharedTail()->compare_exchange_strong(
         expected, value, std::memory_order_release);
