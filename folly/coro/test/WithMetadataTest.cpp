@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ostream>
@@ -150,6 +151,18 @@ template <typename Case>
 class WithMetadataReaderTest : public testing::Test {};
 
 TYPED_TEST_SUITE(WithMetadataReaderTest, MetadataReaderCases, ReaderCaseName);
+
+// The value of the innermost annotated frame, or `std::nullopt` when the
+// current task is not running under any `co_withMetadata()` at all.
+template <typename Reader>
+Task<AsyncStackMetadata> readInnermostMetadata() {
+  for (const auto& entry : co_await Reader::readWithMetadata()) {
+    if (entry.metadata.has_value()) {
+      co_return entry.metadata;
+    }
+  }
+  co_return std::nullopt;
+}
 
 // One entry of an async stack trace, as a value gtest can compare and print.
 //
@@ -556,6 +569,24 @@ CO_TYPED_TEST(WithMetadataReaderTest, SiblingBranchesStayIsolated) {
 
   EXPECT_EQ(filterExpected(second.trace, second.expected), second.expected);
   EXPECT_EQ(filterExpected(third.trace, third.expected), third.expected);
+}
+
+// The whole value range survives the round trip through the marker, up to and
+// including the largest representable value -- nothing steals a bit for itself.
+//
+// This is the one test that ignores `TypeParam::kMetadata` and fixes its own
+// value: the property under test *is* a particular value, so parameterizing it
+// away would remove the test. The suite still runs it once per reader case, so
+// each reader checks it twice.
+CO_TYPED_TEST(WithMetadataReaderTest, LargestValueRoundTrips) {
+  constexpr auto kMax =
+      std::numeric_limits<AsyncStackMetadata::value_type>::max();
+  auto child = [kMax]() -> Task<> {
+    EXPECT_EQ(
+        co_await readInnermostMetadata<typename TypeParam::Reader>(), kMax);
+  };
+
+  co_await co_withMetadata(kMax, child());
 }
 
 // The `WithMetadataNativeStack` tests below cover only the signal-safe reader.
