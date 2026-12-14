@@ -32,6 +32,7 @@
 
 #include <folly/Conv.h>
 #include <folly/Executor.h>
+#include <folly/coro/AsyncScope.h>
 #include <folly/coro/AsyncStack.h>
 #include <folly/coro/Baton.h>
 #include <folly/coro/BlockingWait.h>
@@ -712,6 +713,32 @@ CO_TYPED_TEST(WithMetadataReaderTest, OverlappingTasksKeepSeparateMetadata) {
       co_withExecutor(exec.get(), secondTask()));
 
   const std::array<AsyncStackMetadata, 2> expected{TypeParam::kMetadata, 222};
+  EXPECT_EQ(observed, expected);
+}
+
+// `AsyncScope` starts its children on a fresh async stack, so a child does not
+// inherit the launcher's metadata -- it sees only what it was given itself.
+CO_TYPED_TEST(
+    WithMetadataReaderTest, AsyncScopeChildKeepsOnlyExplicitMetadata) {
+  auto exec = makeSingleThreadExecutor();
+  AsyncScope scope;
+  std::vector<AsyncStackMetadata> observed;
+
+  auto child = [&]() -> Task<> {
+    for (const auto& entry : co_await TypeParam::Reader::readWithMetadata()) {
+      if (entry.metadata) {
+        observed.emplace_back(entry.metadata);
+      }
+    }
+  };
+  auto launcher = [&]() -> Task<> {
+    scope.add(co_withExecutor(exec.get(), co_withMetadata(222, child())));
+    co_await scope.joinAsync();
+  };
+
+  co_await co_withMetadata(TypeParam::kMetadata, launcher());
+
+  const std::vector<AsyncStackMetadata> expected{222};
   EXPECT_EQ(observed, expected);
 }
 

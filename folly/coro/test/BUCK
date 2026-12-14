@@ -343,6 +343,7 @@ fb_dirsync_cpp_unittest(
     deps = [
         "//folly:conv",
         "//folly:executor",
+        "//folly/coro:async_scope",
         "//folly/coro:async_stack",
         "//folly/coro:baton",
         "//folly/coro:blocking_wait",
