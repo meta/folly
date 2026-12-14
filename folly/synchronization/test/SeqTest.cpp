@@ -16,15 +16,19 @@
 
 #include <folly/synchronization/Seq.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <latch>
 #include <limits>
 #include <thread>
 #include <type_traits>
+#include <vector>
 
 #if !defined(_WIN32)
 #include <signal.h>
@@ -38,6 +42,7 @@
 
 using folly::seq_count;
 using folly::seq_count_stamp;
+using folly::seq_synchronized;
 using deterministic_schedule = folly::test::DeterministicSchedule;
 
 static_assert(
@@ -1059,4 +1064,386 @@ TEST(AtomicSeqCountTest, DeterministicSnapshotsWithPartialWrites) {
     deterministic_schedule sched(deterministic_schedule::uniform(seed));
     run_partial_write_test<folly::test::DeterministicAtomic>(100);
   }
+}
+
+namespace {
+
+using uint64_sync = seq_synchronized<std::uint64_t>;
+
+constexpr auto word_size = sizeof(std::uintptr_t);
+constexpr auto payload_words =
+    (sizeof(std::uint64_t) + word_size - 1) / word_size;
+
+static_assert(sizeof(uint64_sync) == (payload_words + 1) * word_size);
+static_assert(alignof(uint64_sync) == alignof(std::uintptr_t));
+
+/// Four words with one value.
+struct uniform {
+  std::uint64_t field[4]{};
+
+  static uniform of(std::uint64_t value) {
+    uniform result;
+    std::fill(std::begin(result.field), std::end(result.field), value);
+    return result;
+  }
+
+  bool all(std::uint64_t value) const {
+    return std::all_of(std::begin(field), std::end(field), [&](auto f) {
+      return f == value;
+    });
+  }
+};
+
+/// Twelve bytes, filling no whole number of words on 64-bit platforms.
+struct three_halves {
+  std::uint32_t a{};
+  std::uint32_t b{};
+  std::uint32_t c{};
+
+  friend bool operator==(three_halves const&, three_halves const&) = default;
+};
+
+struct misleading_copy {
+  std::uint64_t value;
+
+  explicit misleading_copy(std::uint64_t v) noexcept : value{v} {}
+  misleading_copy(misleading_copy const&) = default;
+  misleading_copy& operator=(misleading_copy const&) = default;
+  template <typename U>
+    requires std::is_same_v<U, misleading_copy>
+  explicit misleading_copy(U&&) noexcept : value{0} {}
+
+  misleading_copy const* operator&() const noexcept { return nullptr; }
+};
+
+template <typename Sync>
+concept has_try_load = requires(Sync const& sync) { sync.try_load(); };
+
+static_assert(!has_try_load<seq_synchronized<misleading_copy>>);
+
+/// Stores uniform values and checks that each load() sees one as of its
+/// stamp's count.
+template <template <typename> class Atom>
+void run_sync_load_test(std::uint64_t writes) {
+  seq_synchronized<uniform, {}, Atom> sync;
+
+  auto writer = deterministic_schedule::thread([&] {
+    for (std::uint64_t i = 1; i <= writes; ++i) {
+      sync.store(uniform::of(i));
+    }
+  });
+
+  std::uint64_t mismatches = 0;
+  for (std::uint64_t count = 0; count != writes;) {
+    auto const [value, stamp] = sync.load();
+    count = stamp.count();
+    mismatches += !value.all(count);
+  }
+
+  deterministic_schedule::join(writer);
+  EXPECT_EQ(0, mismatches);
+}
+
+/// Writes a plain slot before each store(), and checks that each load() sees
+/// the slot of the store() whose value it returns: load() synchronizes with
+/// that store().
+template <template <typename> class Atom>
+void run_sync_publish_test(std::uint64_t writes) {
+  seq_synchronized<std::uint64_t, {}, Atom> sync;
+  std::vector<std::uint64_t> slots(writes + 1);
+
+  auto writer = deterministic_schedule::thread([&] {
+    for (std::uint64_t i = 1; i <= writes; ++i) {
+      slots[i] = i;
+      sync.store(i);
+    }
+  });
+
+  std::uint64_t mismatches = 0;
+  for (std::uint64_t value = 0; value != writes;) {
+    value = sync.load().value;
+    mismatches += slots[value] != value;
+  }
+
+  deterministic_schedule::join(writer);
+  EXPECT_EQ(0, mismatches);
+}
+
+/// Adds batches of 1 to 4 values, each 2, to a running sum, with each batch's
+/// size as its store()'s increment, and checks that each load() sees a sum of
+/// twice its stamp's count.
+template <template <typename> class Atom>
+void run_sync_batch_test(std::uint64_t batches) {
+  auto const batch = [](std::uint64_t i) { return i % 4 + 1; };
+  std::uint64_t expected = 0;
+  for (std::uint64_t i = 1; i <= batches; ++i) {
+    expected += batch(i);
+  }
+
+  constexpr folly::seq_count_policy Policy{
+      .step = folly::seq_count_step::arbitrary,
+  };
+  seq_synchronized<std::uint64_t, Policy, Atom> sum;
+
+  auto writer = deterministic_schedule::thread([&] {
+    for (std::uint64_t i = 1; i <= batches; ++i) {
+      sum.store(sum.unsynchronized_load() + 2 * batch(i), batch(i));
+    }
+  });
+
+  std::uint64_t mismatches = 0;
+  for (std::uint64_t count = 0; count != expected;) {
+    auto const [value, stamp] = sum.load();
+    count = stamp.count();
+    mismatches += value != 2 * count;
+  }
+
+  deterministic_schedule::join(writer);
+  EXPECT_EQ(0, mismatches);
+}
+
+} // namespace
+
+TEST(AtomicSeqCountSyncTest, StoreThenLoad) {
+  constexpr three_halves expected_value{1, 2, 3};
+  seq_synchronized<three_halves> sync;
+  EXPECT_EQ(three_halves{}, sync.load().value);
+  EXPECT_EQ(0, sync.load().stamp.count());
+
+  sync.store(expected_value);
+  auto const [value, stamp] = sync.load();
+  EXPECT_EQ(expected_value, value);
+  EXPECT_EQ(1, stamp.count());
+  EXPECT_EQ(stamp, sync.stamp());
+  EXPECT_EQ(expected_value, sync.unsynchronized_load());
+}
+
+TEST(AtomicSeqCountSyncTest, ConstructWithValue) {
+  constexpr three_halves expected_value{4, 5, 6};
+  seq_synchronized<three_halves> sync{expected_value};
+  auto const [value, stamp] = sync.load();
+  EXPECT_EQ(expected_value, value);
+  EXPECT_EQ(0, stamp.count());
+}
+
+TEST(AtomicSeqCountSyncTest, Loads) {
+  run_sync_load_test<std::atomic>(snapshot_writes);
+}
+
+TEST(AtomicSeqCountSyncTest, LoadSynchronizesWithStore) {
+  run_sync_publish_test<std::atomic>(snapshot_writes);
+}
+
+TEST(AtomicSeqCountSyncTest, DeterministicLoads) {
+  for (unsigned seed = 0; seed < 8; ++seed) {
+    deterministic_schedule sched(deterministic_schedule::uniform(seed));
+    run_sync_load_test<folly::test::DeterministicAtomic>(100);
+  }
+}
+
+TEST(AtomicSeqCountSyncTest, DeterministicLoadSynchronizesWithStore) {
+  for (unsigned seed = 0; seed < 8; ++seed) {
+    deterministic_schedule sched(deterministic_schedule::uniform(seed));
+    run_sync_publish_test<folly::test::DeterministicAtomic>(100);
+  }
+}
+
+TEST(AtomicSeqCountSyncTest, StoreAddsIncrement) {
+  constexpr folly::seq_count_policy Policy{
+      .step = folly::seq_count_step::arbitrary,
+  };
+  seq_synchronized<std::int64_t, Policy> sync;
+  sync.store(10, 4);
+  EXPECT_EQ(4, sync.load().stamp.count());
+
+  sync.store(12);
+  auto const [value, stamp] = sync.load();
+  EXPECT_EQ(12, value);
+  EXPECT_EQ(5, stamp.count());
+}
+
+TEST(AtomicSeqCountSyncTest, Batches) {
+  run_sync_batch_test<std::atomic>(snapshot_writes);
+}
+
+TEST(AtomicSeqCountSyncTest, DeterministicBatches) {
+  for (unsigned seed = 0; seed < 8; ++seed) {
+    deterministic_schedule sched(deterministic_schedule::uniform(seed));
+    run_sync_batch_test<folly::test::DeterministicAtomic>(100);
+  }
+}
+
+TEST(AtomicSeqCountSyncTest, CopiesTheValueWithoutUsingOverloadedAddress) {
+  misleading_copy const initial{1};
+  ASSERT_EQ(nullptr, &initial);
+  seq_synchronized<misleading_copy> sync{initial};
+  sync.store(misleading_copy{2});
+  auto const loaded = sync.load();
+  EXPECT_EQ(2u, loaded.value.value);
+  EXPECT_EQ(1u, loaded.stamp.count());
+}
+
+TEST(AtomicSeqCountSyncTest, UnitTwinReadsWhileWriterIsPaused) {
+  constexpr folly::seq_count_policy policy{
+      .storage = folly::seq_value_storage::twin};
+  using sync_type = seq_synchronized<three_halves, policy>;
+  static_assert(
+      sync_type::slot_words * sizeof(std::uintptr_t) >= sizeof(three_halves));
+  constexpr three_halves initial{4, 5, 6};
+  constexpr three_halves updated{7, 8, 9};
+  sync_type sync{initial};
+  std::latch entered{1};
+  std::latch finish{1};
+  std::thread writer([&] {
+    sync.update([&](three_halves& value) noexcept {
+      value = updated;
+      entered.count_down();
+      finish.wait();
+    });
+  });
+  entered.wait();
+  EXPECT_TRUE(sync.stamp().busy());
+  auto const during = sync.try_load();
+  EXPECT_TRUE(during);
+  if (during) {
+    EXPECT_EQ(initial, during->value);
+    EXPECT_EQ(0u, during->stamp.count());
+    EXPECT_FALSE(during->stamp.busy());
+  }
+  finish.count_down();
+  writer.join();
+  auto const after = sync.load();
+  EXPECT_EQ(updated, after.value);
+  EXPECT_EQ(1u, after.stamp.count());
+}
+
+TEST(AtomicSeqCountSyncTest, TimedStoreAndLoadTryBeforeWaiting) {
+  using namespace std::chrono_literals;
+  constexpr folly::seq_count_policy policy{
+      .writers = folly::seq_sync_writers::spin,
+      .step = folly::seq_count_step::unit};
+  seq_synchronized<std::uint64_t, policy> sync{1};
+  EXPECT_TRUE(sync.try_store_for(2, 0ns));
+  auto const relative = sync.try_load_for(0ns);
+  ASSERT_TRUE(relative);
+  EXPECT_EQ(2u, relative->value);
+  EXPECT_EQ(1u, relative->stamp.count());
+
+  wait_clock::samples = 0;
+  auto const expired = wait_clock::time_point{};
+  EXPECT_TRUE(sync.try_store_until(3, expired));
+  auto const absolute = sync.try_load_until(expired);
+  ASSERT_TRUE(absolute);
+  EXPECT_EQ(3u, absolute->value);
+  EXPECT_EQ(2u, absolute->stamp.count());
+  EXPECT_EQ(0u, wait_clock::samples);
+}
+
+TEST(AtomicSeqCountSyncTest, ParkedSoloTimeoutsDoNotPublish) {
+  using namespace std::chrono_literals;
+  constexpr folly::seq_count_policy policy{
+      .writers = folly::seq_sync_writers::block,
+      .step = folly::seq_count_step::arbitrary};
+  seq_synchronized<std::uint64_t, policy> sync{1};
+  auto const options = folly::WaitOptions{}.spin_max(0ns);
+  std::latch entered{1};
+  std::latch finish{1};
+  std::thread writer([&] {
+    sync.update(
+        [&](std::uint64_t& value) noexcept {
+          value = 2;
+          entered.count_down();
+          finish.wait();
+        },
+        2,
+        options);
+  });
+  entered.wait();
+  EXPECT_FALSE(sync.try_store(3));
+  EXPECT_FALSE(sync.try_store_for(3, 0ns, 1, options));
+  EXPECT_FALSE(sync.try_load_for(0ns, options));
+  EXPECT_FALSE(sync.try_store_for(3, 1ms, 1, options));
+  EXPECT_FALSE(sync.try_load_for(1ms, options));
+  EXPECT_EQ(0u, sync.stamp().count());
+  finish.count_down();
+  writer.join();
+  auto const after = sync.load(options);
+  EXPECT_EQ(2u, after.value);
+  EXPECT_EQ(2u, after.stamp.count());
+}
+
+namespace {
+
+template <folly::seq_sync_writers Writers>
+void check_twin_updates() {
+  constexpr folly::seq_count_policy policy{
+      .writers = Writers,
+      .storage = folly::seq_value_storage::twin,
+      .step = folly::seq_count_step::arbitrary};
+  constexpr std::uint64_t updates = 1024;
+  constexpr std::uint64_t expected_count = 4 * updates;
+  seq_synchronized<uniform, policy> sync;
+  auto const writer = [&] {
+    for (std::uint64_t i = 0; i < updates; ++i) {
+      sync.update(
+          [](uniform& value) noexcept {
+            value = uniform::of(value.field[0] + 2);
+          },
+          2);
+    }
+  };
+  std::thread first(writer);
+  std::thread second(writer);
+  for (std::uint64_t count = 0; count != expected_count;) {
+    auto const snapshot = sync.load();
+    count = snapshot.stamp.count();
+    EXPECT_TRUE(snapshot.value.all(count));
+  }
+  first.join();
+  second.join();
+  EXPECT_EQ(expected_count, sync.load().stamp.count());
+}
+
+} // namespace
+
+TEST(AtomicSeqCountSyncTest, SpinTwinSerializesUpdates) {
+  check_twin_updates<folly::seq_sync_writers::spin>();
+}
+
+TEST(AtomicSeqCountSyncTest, ParkedTwinSerializesUpdates) {
+  check_twin_updates<folly::seq_sync_writers::block>();
+}
+
+TEST(AtomicSeqCountSyncTest, SignalPolicyReadsTheCompletedTwinSlot) {
+  constexpr folly::seq_count_policy policy{
+      .mm = folly::seq_sync_mm::signal,
+      .storage = folly::seq_value_storage::twin,
+      .step = folly::seq_count_step::unit};
+  seq_synchronized<three_halves, policy> sync{{1, 2, 3}};
+  sync.update([&](three_halves& value) noexcept {
+    auto const during = sync.load();
+    EXPECT_EQ((three_halves{1, 2, 3}), during.value);
+    EXPECT_EQ(0u, during.stamp.count());
+    value = {4, 5, 6};
+  });
+  auto const after = sync.load();
+  EXPECT_EQ((three_halves{4, 5, 6}), after.value);
+  EXPECT_EQ(1u, after.stamp.count());
+}
+
+TEST(AtomicSeqCountSyncTest, SignalSoloReadIsOneAttempt) {
+  constexpr folly::seq_count_policy policy{
+      .mm = folly::seq_sync_mm::signal,
+      .step = folly::seq_count_step::arbitrary};
+  seq_synchronized<std::uint64_t, policy> sync{3};
+  sync.update(
+      [&](std::uint64_t& value) noexcept {
+        EXPECT_FALSE(sync.try_load());
+        value += 2;
+      },
+      2);
+  auto const after = sync.try_load();
+  ASSERT_TRUE(after);
+  EXPECT_EQ(5u, after->value);
+  EXPECT_EQ(2u, after->stamp.count());
 }

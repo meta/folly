@@ -17,9 +17,14 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <memory>
 #include <optional>
 #include <thread>
 #include <type_traits>
@@ -172,6 +177,9 @@ inline constexpr WaitOptions seq_wait_options_default{};
 
 } // namespace detail
 
+template <typename T, seq_count_policy Policy, template <typename> class Atom>
+class seq_synchronized;
+
 /// seq_count
 ///
 /// A sequence counter with an atomic stamp. The caller supplies the atomic
@@ -267,6 +275,9 @@ class seq_count {
   static_assert(!uses_signal_fences || (sizeof(T) <= sizeof(void*) && requires {
     requires Atom<T>::is_always_lock_free;
   }), "signal mode requires register-sized lock-free atomics");
+
+  template <typename, seq_count_policy, template <typename> class>
+  friend class seq_synchronized;
 
  public:
   using value_type = T;
@@ -654,6 +665,438 @@ class seq_count {
   }
 
   mutable Atom<value_type> seq_{0};
+};
+
+/// seq_synchronized
+///
+/// Owns a trivially copyable value protected by a sequence counter. Readers
+/// get validated snapshots, not locked references. Store replaces the value
+/// and publishes its count increment. Load returns the value and completed
+/// stamp from the same publication. A thread-mode load synchronizes with
+/// that publication or an opening release that republishes its twin slot.
+/// All policies follow the rollover precondition of seq_count: if the
+/// caller cannot bound the increments spanned by every load attempt and stamp
+/// comparison to less than one count modulus, it must prevent overflow.
+///
+/// Timed loads and stores try once before consulting the clock. A relative
+/// timeout bounds the wait after that attempt; a nonpositive timeout does not
+/// retry.
+///
+/// Shared payload accesses use aligned register-sized atomic words. T must
+/// have unique object representations: copying indeterminate padding into a
+/// word and evaluating that word would be invalid. Use explicit initialized
+/// fields in place of padding when adapting a payload type.
+///
+/// Twin readers can use the last completed slot of a paused writer, but can
+/// starve under continuous writes. Signal mode is same-thread only; every
+/// handler-side operation (including copies, custom atomics, and callback
+/// construction, invocation and destruction) must be signal-safe on the
+/// target. Keep the object alive until all operations, including notification
+/// after publication, return. This does not protect pointee lifetimes.
+template <
+    typename T,
+    seq_count_policy Policy = {},
+    template <typename> class Atom = std::atomic>
+class seq_synchronized {
+  static_assert(
+      std::is_same_v<T, std::remove_cv_t<T>> && !std::is_array_v<T> &&
+          std::is_trivially_copyable_v<T> &&
+          std::has_unique_object_representations_v<T>,
+      "seq_synchronized requires a trivially copyable, unqualified "
+      "non-array value with unique object representations");
+
+  using word = std::uintptr_t;
+  using count_type = seq_count<word, Policy, Atom>;
+  static constexpr bool serialize_writers =
+      Policy.writers != seq_sync_writers::single;
+  static constexpr bool uses_signal_fences = Policy.mm == seq_sync_mm::signal;
+  static constexpr bool uses_twin_storage =
+      Policy.storage == seq_value_storage::twin;
+  static constexpr bool uses_arbitrary_steps =
+      Policy.step == seq_count_step::arbitrary;
+  static constexpr bool reader_can_wait =
+      !uses_twin_storage && !uses_signal_fences;
+  static constexpr auto relaxed = std::memory_order_relaxed;
+
+ public:
+  using value_type = T;
+  using stamp_type = typename count_type::stamp_type;
+  static constexpr seq_count_policy policy = Policy;
+  static constexpr std::size_t slot_words =
+      (sizeof(T) + sizeof(word) - 1) / sizeof(word);
+
+  /// snapshot
+  ///
+  /// A value and the completed stamp that published it.
+  struct snapshot {
+    value_type value;
+    stamp_type stamp;
+  };
+
+ private:
+  using words_type = std::array<word, slot_words>;
+  static constexpr bool has_trivial_snapshot_move =
+      std::is_trivially_move_constructible_v<snapshot>;
+  template <typename F>
+  static constexpr bool is_nothrow_updater = requires(F& f, value_type& value) {
+    { f(value) } noexcept;
+  };
+
+  struct raw_snapshot {
+    words_type words;
+    stamp_type stamp;
+  };
+
+ public:
+  FOLLY_ALWAYS_INLINE static constexpr WaitOptions wait_options() noexcept {
+    return detail::seq_wait_options_default;
+  }
+
+  FOLLY_ALWAYS_INLINE seq_synchronized() noexcept(noexcept(value_type{}))
+    requires requires { value_type{}; }
+      : seq_synchronized{value_type{}} {}
+
+  FOLLY_ALWAYS_INLINE explicit seq_synchronized(
+      value_type const& value) noexcept {
+    store_words<relaxed>(0, to_words(value));
+  }
+
+  FOLLY_ALWAYS_INLINE void store(value_type const& value, word n = 1) noexcept
+    requires(!serialize_writers && uses_arbitrary_steps)
+  {
+    store_locked(value, seq_.write_begin(), n);
+  }
+
+  FOLLY_ALWAYS_INLINE void store(value_type const& value) noexcept
+    requires(!serialize_writers && !uses_arbitrary_steps)
+  {
+    store_locked(value, seq_.write_begin(), 1);
+  }
+
+  FOLLY_ALWAYS_INLINE void store(
+      value_type const& value,
+      word n = 1,
+      WaitOptions const& opt = detail::seq_wait_options_default) noexcept
+    requires(serialize_writers && uses_arbitrary_steps)
+  {
+    store_locked(value, seq_.write_begin(opt), n);
+  }
+
+  FOLLY_ALWAYS_INLINE void store(
+      value_type const& value,
+      WaitOptions const& opt = detail::seq_wait_options_default) noexcept
+    requires(serialize_writers && !uses_arbitrary_steps)
+  {
+    store_locked(value, seq_.write_begin(opt), 1);
+  }
+
+  [[nodiscard]] FOLLY_ALWAYS_INLINE bool try_store(
+      value_type const& value, word n = 1) noexcept
+    requires(serialize_writers && uses_arbitrary_steps)
+  {
+    return try_store_locked(value, seq_.try_write_begin(), n);
+  }
+
+  [[nodiscard]] FOLLY_ALWAYS_INLINE bool try_store(
+      value_type const& value) noexcept
+    requires(serialize_writers && !uses_arbitrary_steps)
+  {
+    return try_store_locked(value, seq_.try_write_begin(), 1);
+  }
+
+  template <chrono::detail::integral_wait_duration Timeout>
+  [[nodiscard]] FOLLY_ALWAYS_INLINE bool try_store_for(
+      value_type const& value,
+      Timeout timeout,
+      word n = 1,
+      WaitOptions const& opt = detail::seq_wait_options_default) noexcept
+    requires(serialize_writers && uses_arbitrary_steps)
+  {
+    return try_store_locked(value, seq_.try_write_begin_for(timeout, opt), n);
+  }
+
+  template <chrono::detail::integral_wait_duration Timeout>
+  [[nodiscard]] FOLLY_ALWAYS_INLINE bool try_store_for(
+      value_type const& value,
+      Timeout timeout,
+      WaitOptions const& opt = detail::seq_wait_options_default) noexcept
+    requires(serialize_writers && !uses_arbitrary_steps)
+  {
+    return try_store_locked(value, seq_.try_write_begin_for(timeout, opt), 1);
+  }
+
+  template <typename Clock, typename Duration>
+  [[nodiscard]] FOLLY_ALWAYS_INLINE bool try_store_until(
+      value_type const& value,
+      std::chrono::time_point<Clock, Duration> const& deadline,
+      word n = 1,
+      WaitOptions const& opt = detail::seq_wait_options_default) noexcept
+    requires(serialize_writers && uses_arbitrary_steps)
+  {
+    return try_store_locked(
+        value, seq_.try_write_begin_until(deadline, opt), n);
+  }
+
+  template <typename Clock, typename Duration>
+  [[nodiscard]] FOLLY_ALWAYS_INLINE bool try_store_until(
+      value_type const& value,
+      std::chrono::time_point<Clock, Duration> const& deadline,
+      WaitOptions const& opt = detail::seq_wait_options_default) noexcept
+    requires(serialize_writers && !uses_arbitrary_steps)
+  {
+    return try_store_locked(
+        value, seq_.try_write_begin_until(deadline, opt), 1);
+  }
+
+  /// update
+  ///
+  /// Mutates a local copy under writer serialization, then publishes it.
+  /// The callback must not throw, start another write, or make a load that
+  /// waits for this write. In a handler it must itself be signal-safe.
+  template <typename F>
+  FOLLY_ALWAYS_INLINE void update(F f, word n = 1) noexcept
+    requires(
+        !serialize_writers && uses_arbitrary_steps && is_nothrow_updater<F>)
+  {
+    update_locked(f, seq_.write_begin(), n);
+  }
+
+  template <typename F>
+  FOLLY_ALWAYS_INLINE void update(F f) noexcept
+    requires(
+        !serialize_writers && !uses_arbitrary_steps && is_nothrow_updater<F>)
+  {
+    update_locked(f, seq_.write_begin(), 1);
+  }
+
+  template <typename F>
+  FOLLY_ALWAYS_INLINE void update(
+      F f,
+      word n = 1,
+      WaitOptions const& opt = detail::seq_wait_options_default) noexcept
+    requires(serialize_writers && uses_arbitrary_steps && is_nothrow_updater<F>)
+  {
+    update_locked(f, seq_.write_begin(opt), n);
+  }
+
+  template <typename F>
+  FOLLY_ALWAYS_INLINE void update(
+      F f, WaitOptions const& opt = detail::seq_wait_options_default) noexcept
+    requires(
+        serialize_writers && !uses_arbitrary_steps && is_nothrow_updater<F>)
+  {
+    update_locked(f, seq_.write_begin(opt), 1);
+  }
+
+  /// try_load
+  ///
+  /// One attempt; does not wait for a writer. A heavy asymmetric fence may
+  /// still call into the operating system.
+  [[nodiscard]] FOLLY_ALWAYS_INLINE std::optional<snapshot> try_load()
+      const noexcept
+    requires(has_trivial_snapshot_move)
+  {
+    return materialize_optional(read_attempt());
+  }
+
+  /// load
+  ///
+  /// For twin storage, retries without waiting for a writer to finish. A
+  /// same-thread handler that interrupts a writer can read the other slot.
+  [[nodiscard]] FOLLY_ALWAYS_INLINE snapshot load() const noexcept
+    requires(uses_twin_storage)
+  {
+    while (true) {
+      if (auto const result = read_attempt()) {
+        return materialize(*result);
+      }
+    }
+  }
+
+  /// load
+  ///
+  /// For solo thread storage, retries with a pause budget, then yields or
+  /// parks. Signal/solo callers must use try_load() instead.
+  [[nodiscard]] FOLLY_ALWAYS_INLINE snapshot
+  load(WaitOptions const& opt = detail::seq_wait_options_default) const noexcept
+    requires(reader_can_wait)
+  {
+    if (auto const result = read_attempt()) [[likely]] {
+      return materialize(*result);
+    }
+    return load_slow(opt);
+  }
+
+  template <chrono::detail::integral_wait_duration Timeout>
+  [[nodiscard]] FOLLY_ALWAYS_INLINE std::optional<snapshot> try_load_for(
+      Timeout timeout,
+      WaitOptions const& opt = detail::seq_wait_options_default) const noexcept
+    requires(reader_can_wait && has_trivial_snapshot_move)
+  {
+    return materialize_optional(
+        seq_.wait_for(timeout, opt, load_attempt{this}));
+  }
+
+  template <typename Clock, typename Duration>
+  [[nodiscard]] FOLLY_ALWAYS_INLINE std::optional<snapshot> try_load_until(
+      std::chrono::time_point<Clock, Duration> const& deadline,
+      WaitOptions const& opt = detail::seq_wait_options_default) const noexcept
+    requires(reader_can_wait && has_trivial_snapshot_move)
+  {
+    return materialize_optional(wait_load(deadline, opt));
+  }
+
+  /// stamp
+  ///
+  /// A relaxed stamp observation, not a payload snapshot.
+  FOLLY_ALWAYS_INLINE stamp_type stamp() const noexcept { return seq_.load(); }
+
+  /// unsynchronized_load
+  ///
+  /// A relaxed load for the caller-serialized writer, outside any active
+  /// writer section. Other contexts must use a validated load.
+  FOLLY_ALWAYS_INLINE value_type unsynchronized_load() const noexcept
+    requires(!serialize_writers)
+  {
+    if constexpr (uses_twin_storage) {
+      return from_words(load_words<relaxed>(seq_.load().slot()));
+    }
+    return from_words(load_words<relaxed>(0));
+  }
+
+ private:
+  FOLLY_ALWAYS_INLINE static constexpr std::size_t read_slot(
+      stamp_type stamp) noexcept {
+    if constexpr (uses_twin_storage) {
+      return stamp.slot();
+    }
+    return 0;
+  }
+
+  FOLLY_ALWAYS_INLINE static constexpr std::size_t write_slot(
+      stamp_type stamp) noexcept {
+    if constexpr (uses_twin_storage) {
+      return stamp.next_slot();
+    }
+    return 0;
+  }
+
+  FOLLY_ALWAYS_INLINE void store_locked(
+      value_type const& value, stamp_type begin, word n) noexcept {
+    store_words<count_type::data_store_order>(
+        write_slot(begin), to_words(value));
+    if constexpr (uses_arbitrary_steps) {
+      seq_.write_end(begin, n);
+    } else {
+      seq_.write_end(begin);
+    }
+  }
+
+  FOLLY_ALWAYS_INLINE bool try_store_locked(
+      value_type const& value,
+      std::optional<stamp_type> begin,
+      word n) noexcept {
+    if (!begin) {
+      return false;
+    }
+    store_locked(value, *begin, n);
+    return true;
+  }
+
+  template <typename F>
+  FOLLY_ALWAYS_INLINE void update_locked(
+      F& f, stamp_type begin, word n) noexcept {
+    auto value = from_words(load_words<relaxed>(read_slot(begin)));
+    f(value);
+    store_locked(value, begin, n);
+  }
+
+  struct load_attempt {
+    seq_synchronized const* self;
+    FOLLY_ALWAYS_INLINE std::optional<raw_snapshot> operator()()
+        const noexcept {
+      return self->read_attempt();
+    }
+  };
+
+  FOLLY_NOINLINE snapshot load_slow(WaitOptions const& opt) const noexcept {
+    return materialize(*seq_.wait(opt, load_attempt{this}));
+  }
+
+  FOLLY_ALWAYS_INLINE std::optional<raw_snapshot> read_attempt()
+      const noexcept {
+    auto const begin = seq_.read_begin();
+    if constexpr (!uses_twin_storage) {
+      if (begin.busy()) {
+        return std::nullopt;
+      }
+    }
+    auto const words =
+        load_words<count_type::data_load_order>(read_slot(begin));
+    if (seq_.read_retry(begin)) {
+      return std::nullopt;
+    }
+    if constexpr (uses_twin_storage) {
+      return raw_snapshot{
+          words, stamp_type::from_raw(begin.to_raw() & ~stamp_type::busy_mask)};
+    }
+    return raw_snapshot{words, begin};
+  }
+
+  template <typename Clock, typename Duration>
+  FOLLY_ALWAYS_INLINE std::optional<raw_snapshot> wait_load(
+      std::chrono::time_point<Clock, Duration> const& deadline,
+      WaitOptions const& opt) const noexcept {
+    return seq_.wait_until(deadline, opt, load_attempt{this});
+  }
+
+  FOLLY_ALWAYS_INLINE static snapshot materialize(
+      raw_snapshot const& raw) noexcept {
+    return snapshot{from_words(raw.words), raw.stamp};
+  }
+
+  FOLLY_ALWAYS_INLINE static std::optional<snapshot> materialize_optional(
+      std::optional<raw_snapshot> const& raw) noexcept {
+    if (!raw) {
+      return std::nullopt;
+    }
+    return materialize(*raw);
+  }
+
+  FOLLY_ALWAYS_INLINE static words_type to_words(
+      value_type const& value) noexcept {
+    words_type words{};
+    std::memcpy(words.data(), std::addressof(value), sizeof(value_type));
+    return words;
+  }
+
+  // A possibly torn copy is never materialized before validation.
+  FOLLY_ALWAYS_INLINE static value_type from_words(
+      words_type const& words) noexcept {
+    std::array<unsigned char, sizeof(value_type)> bytes;
+    std::memcpy(bytes.data(), words.data(), sizeof(value_type));
+    return std::bit_cast<value_type>(bytes);
+  }
+
+  template <std::memory_order Order>
+  FOLLY_ALWAYS_INLINE void store_words(
+      std::size_t slot, words_type const& words) noexcept {
+    for (std::size_t i = 0; i < slot_words; ++i) {
+      words_[slot][i].store(words[i], Order);
+    }
+  }
+
+  template <std::memory_order Order>
+  FOLLY_ALWAYS_INLINE words_type load_words(std::size_t slot) const noexcept {
+    words_type words;
+    for (std::size_t i = 0; i < slot_words; ++i) {
+      words[i] = words_[slot][i].load(Order);
+    }
+    return words;
+  }
+
+  Atom<word> words_[uses_twin_storage ? 2 : 1][slot_words];
+  count_type seq_;
 };
 
 } // namespace folly
