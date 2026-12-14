@@ -589,6 +589,51 @@ CO_TYPED_TEST(WithMetadataReaderTest, LargestValueRoundTrips) {
   co_await co_withMetadata(kMax, child());
 }
 
+// A nested `co_withMetadata()` must shadow the enclosing one only while it is
+// running. Both tests observe the outer value, then the inner one, then the
+// outer one again -- the second differing only in how the inner scope ends.
+//
+// The last read starts at `outer`, which never links to the inner frames, so
+// it passes even if the inner scope kept its marker. Such a wrapper would
+// instead leave the stack root pointing at its destroyed marker once it
+// returns, which the next `co_await` in `outer` would trip over.
+CO_TYPED_TEST(WithMetadataReaderTest, RestoresOuterAfterInnerReturns) {
+  std::array<AsyncStackMetadata, 3> observed;
+  auto inner = [&]() -> Task<> {
+    observed[1] = co_await readInnermostMetadata<typename TypeParam::Reader>();
+  };
+  auto outer = [&]() -> Task<> {
+    observed[0] = co_await readInnermostMetadata<typename TypeParam::Reader>();
+    co_await co_withMetadata(222, inner());
+    observed[2] = co_await readInnermostMetadata<typename TypeParam::Reader>();
+  };
+
+  co_await co_withMetadata(TypeParam::kMetadata, outer());
+
+  const std::array<AsyncStackMetadata, 3> expected{
+      TypeParam::kMetadata, 222, TypeParam::kMetadata};
+  EXPECT_EQ(observed, expected);
+}
+
+CO_TYPED_TEST(WithMetadataReaderTest, RestoresOuterAfterInnerThrows) {
+  std::array<AsyncStackMetadata, 3> observed;
+  auto inner = [&]() -> Task<> {
+    observed[1] = co_await readInnermostMetadata<typename TypeParam::Reader>();
+    throw std::runtime_error("test failure");
+  };
+  auto outer = [&]() -> Task<> {
+    observed[0] = co_await readInnermostMetadata<typename TypeParam::Reader>();
+    CO_ASSERT_THROW(co_await co_withMetadata(222, inner()), std::runtime_error);
+    observed[2] = co_await readInnermostMetadata<typename TypeParam::Reader>();
+  };
+
+  co_await co_withMetadata(TypeParam::kMetadata, outer());
+
+  const std::array<AsyncStackMetadata, 3> expected{
+      TypeParam::kMetadata, 222, TypeParam::kMetadata};
+  EXPECT_EQ(observed, expected);
+}
+
 // The `WithMetadataNativeStack` tests below cover only the signal-safe reader.
 // They depend on two things the awaitable reader does not do: write into
 // caller-provided arrays that can run out of room, and walk the native frames
