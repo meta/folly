@@ -28,6 +28,7 @@
 #include <optional>
 #include <thread>
 #include <type_traits>
+#include <utility>
 
 #include <folly/CPortability.h>
 #include <folly/Chrono.h>
@@ -1078,21 +1079,34 @@ class seq_synchronized {
     return std::bit_cast<value_type>(bytes);
   }
 
+  // Expand payload copies even when optimizing for size; a loop can force
+  // the temporary words onto the stack.
+  template <std::memory_order Order, std::size_t... I>
+  FOLLY_ALWAYS_INLINE void store_words(
+      std::size_t slot,
+      words_type const& words,
+      std::index_sequence<I...>) noexcept {
+    // List initialization keeps stores ordered without a deep fold expression.
+    [[maybe_unused]] bool const stored[] = {
+        (words_[slot][I].store(words[I], Order), false)...,
+    };
+  }
+
   template <std::memory_order Order>
   FOLLY_ALWAYS_INLINE void store_words(
       std::size_t slot, words_type const& words) noexcept {
-    for (std::size_t i = 0; i < slot_words; ++i) {
-      words_[slot][i].store(words[i], Order);
-    }
+    store_words<Order>(slot, words, std::make_index_sequence<slot_words>{});
+  }
+
+  template <std::memory_order Order, std::size_t... I>
+  FOLLY_ALWAYS_INLINE words_type
+  load_words(std::size_t slot, std::index_sequence<I...>) const noexcept {
+    return {words_[slot][I].load(Order)...};
   }
 
   template <std::memory_order Order>
   FOLLY_ALWAYS_INLINE words_type load_words(std::size_t slot) const noexcept {
-    words_type words;
-    for (std::size_t i = 0; i < slot_words; ++i) {
-      words[i] = words_[slot][i].load(Order);
-    }
-    return words;
+    return load_words<Order>(slot, std::make_index_sequence<slot_words>{});
   }
 
   Atom<word> words_[uses_twin_storage ? 2 : 1][slot_words];
