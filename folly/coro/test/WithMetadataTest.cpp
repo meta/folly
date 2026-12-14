@@ -32,7 +32,9 @@
 #include <folly/Conv.h>
 #include <folly/Executor.h>
 #include <folly/coro/AsyncStack.h>
+#include <folly/coro/Baton.h>
 #include <folly/coro/BlockingWait.h>
+#include <folly/coro/Collect.h>
 #include <folly/coro/GtestHelpers.h>
 #include <folly/coro/Task.h>
 #include <folly/coro/detail/CurrentAsyncFrame.h>
@@ -381,6 +383,179 @@ CO_TYPED_TEST(WithMetadataReaderTest, WrapperIsVisibleAndMarkerIsNot) {
 
   const ExpectedTrace expected{captured.ownEntry};
   EXPECT_EQ(filterExpected(captured.trace, expected), expected);
+}
+
+// Two `co_withMetadata()` calls back to back put their wrappers next to each
+// other. Both wrappers are the same coroutine, so the two entries can even
+// share an address; the readers must still report the inner value and then the
+// outer one.
+CO_TYPED_TEST(WithMetadataReaderTest, DirectlyNestedValuesAreBothReported) {
+  ExpectedTrace expected;
+  auto child = [&]() -> Task<std::vector<AsyncStackTraceEntry>> {
+    auto& ownFrame = co_await coro::detail::co_current_async_stack_frame;
+    expected = {
+        expectedEntry(ownFrame, 222),
+        // The inner wrapper is itself the outer wrapper's child, so the entry
+        // for its frame is the one that carries the outer value.
+        expectedEntry(*ownFrame.getParentFrame(), TypeParam::kMetadata)};
+    co_return co_await TypeParam::Reader::readWithMetadata();
+  };
+
+  const auto trace = co_await co_withMetadata(
+      TypeParam::kMetadata, co_withMetadata(222, child()));
+
+  EXPECT_EQ(filterExpected(trace, expected), expected);
+}
+
+// Three levels of `co_withMetadata()`. Each level awaits the next on the
+// executor it is handed, or directly when handed null. `co_withExecutor()`
+// always goes through the executor's queue and resumes under a new async-stack
+// root, even when handed the executor the caller is already on.
+template <typename Case>
+struct NestedChain {
+  using Reader = typename Case::Reader;
+  using Executors = std::array<Executor*, 3>;
+
+  struct Capture {
+    std::vector<std::uintptr_t> addresses;
+    std::vector<AsyncStackTraceEntry> trace;
+  };
+
+  // leaf -> wrapper [333] -> middle -> wrapper [222] -> outer ->
+  // wrapper [kMetadata].
+  static Task<Capture> leaf(ExpectedTrace& expected) {
+    auto& ownFrame = co_await coro::detail::co_current_async_stack_frame;
+    prependChainLevel(expected, ownFrame, 333);
+    Capture capture;
+    capture.addresses = co_await Reader::readAddresses();
+    capture.trace = co_await Reader::readWithMetadata();
+    co_return capture;
+  }
+
+  static Task<Capture> middle(Executors execs, ExpectedTrace& expected) {
+    auto& ownFrame = co_await coro::detail::co_current_async_stack_frame;
+    prependChainLevel(expected, ownFrame, 222);
+    auto next = co_withMetadata(333, leaf(expected));
+    if (execs[2] == nullptr) {
+      co_return co_await std::move(next);
+    }
+    co_return co_await co_withExecutor(execs[2], std::move(next));
+  }
+
+  static Task<Capture> outer(Executors execs, ExpectedTrace& expected) {
+    auto& ownFrame = co_await coro::detail::co_current_async_stack_frame;
+    prependChainLevel(expected, ownFrame, Case::kMetadata);
+    auto next = co_withMetadata(222, middle(execs, expected));
+    if (execs[1] == nullptr) {
+      co_return co_await std::move(next);
+    }
+    co_return co_await co_withExecutor(execs[1], std::move(next));
+  }
+
+  static Task<Capture> run(Executors execs, ExpectedTrace& expected) {
+    auto next = co_withMetadata(Case::kMetadata, outer(execs, expected));
+    if (execs[0] == nullptr) {
+      co_return co_await std::move(next);
+    }
+    co_return co_await co_withExecutor(execs[0], std::move(next));
+  }
+};
+
+// Both readings of a chain have to agree. The metadata-aware trace reports
+// every level's wrapper along with its value; the address-only trace reports
+// exactly the same frames, just without the values -- so an address-only
+// reader, which is what a plain stack dump uses, still sees the whole chain.
+template <typename Capture>
+void expectChainReported(
+    const Capture& captured, const ExpectedTrace& expected) {
+  EXPECT_EQ(filterExpected(captured.trace, expected), expected);
+
+  ExpectedTrace expectedAddresses;
+  expectedAddresses.reserve(expected.size());
+  for (const auto& entry : expected) {
+    expectedAddresses.push_back({entry.address, std::nullopt});
+  }
+  std::vector<AsyncStackTraceEntry> addressOnlyTrace;
+  addressOnlyTrace.reserve(captured.addresses.size());
+  for (const auto address : captured.addresses) {
+    addressOnlyTrace.emplace_back(address, std::nullopt);
+  }
+  EXPECT_EQ(
+      filterExpected(addressOnlyTrace, expectedAddresses), expectedAddresses);
+}
+
+// Three nested scopes awaited directly: the baseline shape, one async-stack
+// root with no executor hop to complicate the chain.
+CO_TYPED_TEST(WithMetadataReaderTest, NestedMetadataWithoutExecutorHops) {
+  ExpectedTrace expected;
+
+  const auto captured = co_await NestedChain<TypeParam>::run(
+      {nullptr, nullptr, nullptr}, expected);
+
+  expectChainReported(captured, expected);
+}
+
+// The same chain with a hop at every level. Each level resumes under a new
+// async-stack root on a different thread, so a reader that stopped at a root
+// would report a shorter trace here but still pass the direct case above.
+CO_TYPED_TEST(WithMetadataReaderTest, NestedMetadataAcrossThreeExecutors) {
+  auto exec1 = makeSingleThreadExecutor();
+  auto exec2 = makeSingleThreadExecutor();
+  auto exec3 = makeSingleThreadExecutor();
+  ExpectedTrace expected;
+
+  const auto captured = co_await NestedChain<TypeParam>::run(
+      {exec1.get(), exec2.get(), exec3.get()}, expected);
+
+  expectChainReported(captured, expected);
+}
+
+// Two `collectAll()` branches of the same annotated parent, each inside its own
+// scope. Each branch captures only after the other has entered its scope, and
+// leaves its scope only after the other has captured, so both captures happen
+// while both scopes are alive. Each branch must see its own value above the
+// parent's and never the other's: `filterExpected()` fails on any annotated
+// entry the branch did not record, or on an extra one at a recorded address.
+CO_TYPED_TEST(WithMetadataReaderTest, SiblingBranchesStayIsolated) {
+  struct Branch {
+    coro::Baton started;
+    coro::Baton captured;
+    ExpectedTrace expected;
+    std::vector<AsyncStackTraceEntry> trace;
+  };
+
+  struct SiblingBranches {
+    using Reader = typename TypeParam::Reader;
+
+    // branch -> wrapper [value] -> `collectAll()` -> parent ->
+    // wrapper [kMetadata].
+    static Task<> branch(std::uintptr_t value, Branch& self, Branch& other) {
+      auto& ownFrame = co_await coro::detail::co_current_async_stack_frame;
+      prependChainLevel(self.expected, ownFrame, value);
+      self.started.post();
+      co_await other.started;
+      self.trace = co_await Reader::readWithMetadata();
+      self.captured.post();
+      co_await other.captured;
+    }
+
+    static Task<> parent(Branch& second, Branch& third) {
+      auto& ownFrame = co_await coro::detail::co_current_async_stack_frame;
+      prependChainLevel(second.expected, ownFrame, TypeParam::kMetadata);
+      prependChainLevel(third.expected, ownFrame, TypeParam::kMetadata);
+      co_await collectAll(
+          co_withMetadata(222, branch(222, second, third)),
+          co_withMetadata(333, branch(333, third, second)));
+    }
+  };
+
+  Branch second;
+  Branch third;
+  co_await co_withMetadata(
+      TypeParam::kMetadata, SiblingBranches::parent(second, third));
+
+  EXPECT_EQ(filterExpected(second.trace, second.expected), second.expected);
+  EXPECT_EQ(filterExpected(third.trace, third.expected), third.expected);
 }
 
 // The `WithMetadataNativeStack` tests below cover only the signal-safe reader.
