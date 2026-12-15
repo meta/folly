@@ -13,7 +13,7 @@ Folly (originally an acronym for Facebook Open-source Library) is a
 library of C++20 components designed with practicality and efficiency
 in mind. **Folly contains a variety of core library components used extensively
 at Meta**. In particular, it's often a dependency of Meta's other
-open source C++ efforts and place where those projects can share code.
+open-source C++ efforts and a place where those projects can share code.
 
 It builds on the C++ standard library and fills its gaps. We add a
 component when the standard library doesn't provide it, or doesn't meet
@@ -47,17 +47,15 @@ in those namespaces.
 The sources live in the `folly/` directory, so headers are included
 with the library name as a prefix, e.g. `#include <folly/Conv.h>`.
 
-The directory structure is flat (mimicking the namespace structure),
-i.e. we don't have an elaborate directory hierarchy (it is possible
-this will change in future versions). The subdirectory `experimental`
-contains files that are used inside folly and possibly at Meta but
-not considered stable enough for client use. Your code should not use
-files in `folly/experimental` lest it may break when you update Folly.
+Components are grouped in subdirectories by area, such as
+`folly/container`, `folly/concurrency`, `folly/coro` and
+`folly/io/async`. Headers in a subdirectory are included with their
+full path, e.g. `#include <folly/io/async/EventBase.h>`.
 
-The `folly/test` subdirectory includes the unittests for all
-components, usually named `ComponentXyzTest.cpp` for each
-`ComponentXyz.*`. The `folly/docs` directory contains
-documentation.
+Unit tests live in a `test` subdirectory next to the code they test,
+e.g. `folly/test` or `folly/io/async/test`, and are usually named
+`ComponentXyzTest.cpp` for each `ComponentXyz.*`. The `folly/docs`
+directory contains documentation.
 
 # What's in it?
 
