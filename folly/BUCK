@@ -587,19 +587,6 @@ fb_dirsync_cpp_library(
     ],
 )
 
-# xplat/folly/test aliases
-fb_dirsync_cpp_library(
-    name = "json_test_util",
-    headers = [
-        "test/JsonTestUtil.h",
-    ],
-    platforms = (CXX, ANDROID, APPLE, WINDOWS, FBCODE),
-    use_raw_headers = True,
-    exported_deps = [
-        "//folly/json:json_test_util",
-    ],
-)
-
 fb_dirsync_cpp_library(
     name = "comparison_operator_test_util",
     exported_headers = {

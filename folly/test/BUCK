@@ -1863,16 +1863,6 @@ fb_dirsync_cpp_unittest(
     ],
 )
 
-fb_dirsync_cpp_library(
-    name = "json_test_util",
-    headers = [
-        "JsonTestUtil.h",
-    ],
-    exported_deps = [
-        "//folly/json:json_test_util",
-    ],
-)
-
 fb_dirsync_cpp_unittest(
     name = "test_utils_test",
     srcs = ["TestUtilsTest.cpp"],

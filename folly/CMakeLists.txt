@@ -649,12 +649,6 @@ folly_add_library(
 )
 
 folly_add_library(
-  NAME json_test_util
-  HEADERS test/JsonTestUtil.h
-  EXPORTED_DEPS folly_json_json_test_util
-)
-
-folly_add_library(
   NAME lazy
   HEADERS Lazy.h
   EXPORTED_DEPS
