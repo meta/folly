@@ -53,8 +53,11 @@ class RequestToken {
   std::string getDebugString() const;
 
   friend struct std::hash<folly::RequestToken>;
+  friend class RequestContext;
 
  private:
+  explicit RequestToken(uint32_t token) noexcept : token_(token) {}
+
   static Synchronized<F14FastMap<std::string, uint32_t>>& getCache();
 
   uint32_t token_;
@@ -192,12 +195,18 @@ class RequestContextHandle {
   explicit operator bool() const noexcept { return get() != nullptr; }
   void reset() noexcept;
 
+  // Allocates a thread-confined context without binding it to the current
+  // thread. Activate it with BorrowedRequestContextScopeGuard when needed.
+  static RequestContextHandle createLocal();
+  static RequestContextHandle createLocal(intptr_t rootId);
+
   // Called on the creating thread before offload. Acquires a shared lifetime
   // without changing identity; subsequent captures reuse that ownership.
   std::shared_ptr<RequestContext> capture() const noexcept(new_is_infallible_v);
 
  private:
   friend class RequestContext;
+  friend class BorrowedRequestContextScopeGuard;
   friend class LocalRequestContextScopeGuard;
   struct Control;
   DelayedDestructionBase::IntrusivePtr<Control> control_;
@@ -427,7 +436,10 @@ class RequestContext {
 
  private:
   struct Tag {};
+  struct LocalOnlyTag {};
   RequestContext(const RequestContext& ctx) = default;
+  explicit RequestContext(LocalOnlyTag);
+  RequestContext(intptr_t rootId, LocalOnlyTag);
 
  public:
   RequestContext(const RequestContext& ctx, intptr_t rootid, Tag tag);
@@ -435,6 +447,7 @@ class RequestContext {
   explicit RequestContext(intptr_t rootId);
 
  private:
+  friend class RequestContextHandle;
   friend class BorrowedRequestContextScopeGuard;
   friend class LocalRequestContextScopeGuard;
   struct ThreadLocalContext;
@@ -636,7 +649,16 @@ class RequestContext {
     // Hazard pointer-protected combined structure for request data
     // and callbacks.
     struct Combined;
+    static constexpr uintptr_t kInlineTag = 1;
+    static constexpr uint32_t kLocalOnlyBit = uint32_t{1} << 31;
+    static constexpr uint32_t kInlineTokenMask = kLocalOnlyBit - 1;
+
     hazptr_obj_cohort<> cohort_; // For destruction order
+    // Monotonic state encoded in combined_:
+    //   nullptr                -> empty
+    //   (uintptr_t(ptr) | 1)   -> single inline non-callback RequestData*
+    //                             keyed by (inlineToken_ & kInlineTokenMask)
+    //   non-null even pointer  -> heap Combined* (irreversible once entered)
     std::atomic<Combined*> combined_{nullptr};
     // Version used to invalidate caches of values derived from context data. A
     // process-wide unique id is used (instead of, for example, a local counter)
@@ -646,6 +668,12 @@ class RequestContext {
     // This should never be used directly. Locked mutations must use LockGuard;
     // caller-synchronized mutations must use VersionGuard.
     mutable folly::SharedMutex mutex_; // small exclusive mutex
+    // High bit (kLocalOnlyBit) is set while owned exclusively by a thread-local
+    // RequestContextHandle::Control (cleared on capture() before publishing).
+    // Low 31 bits hold the write-once token for the inline entry (fills the
+    // existing 4-byte padding after mutex_, keeping
+    // sizeof(RequestContext)==64).
+    std::atomic<uint32_t> inlineToken_{0};
 
     State();
     State(const State& o);
@@ -656,6 +684,7 @@ class RequestContext {
 
    private:
     friend class RequestContext;
+    friend class RequestContextHandle;
 
     struct SetContextDataResult {
       bool changed; // Changes were made
@@ -666,7 +695,34 @@ class RequestContext {
     class VersionGuard;
     class LockGuard;
 
+    static bool isInline(const Combined* p) noexcept {
+      return (reinterpret_cast<uintptr_t>(p) & kInlineTag) != 0;
+    }
+    static RequestData* inlineData(const Combined* p) noexcept {
+      // NOLINTNEXTLINE(performance-no-int-to-ptr)
+      return reinterpret_cast<RequestData*>(
+          reinterpret_cast<uintptr_t>(p) & ~kInlineTag);
+    }
+    static Combined* makeInline(RequestData* p) noexcept {
+      // NOLINTNEXTLINE(performance-no-int-to-ptr)
+      return reinterpret_cast<Combined*>(
+          reinterpret_cast<uintptr_t>(p) | kInlineTag);
+    }
+
     Combined* combined() const;
+    bool hasCombinedMap() const noexcept;
+    bool isLocalOnly() const noexcept {
+      return (inlineToken_.load(std::memory_order_relaxed) & kLocalOnlyBit) !=
+          0;
+    }
+    void markLocalOnly() noexcept {
+      inlineToken_.store(kLocalOnlyBit, std::memory_order_relaxed);
+    }
+    void markShared() noexcept {
+      inlineToken_.store(
+          inlineToken_.load(std::memory_order_relaxed) & kInlineTokenMask,
+          std::memory_order_release);
+    }
     Combined* ensureCombined(); // Lazy allocation if needed
     void setCombined(Combined* p);
     Combined* expand(Combined* combined);
@@ -682,10 +738,12 @@ class RequestContext {
     void onUnset();
     void clearContextData(const RequestToken& token);
     SetContextDataResult doSetContextDataHelper(
+        Combined* raw,
         const RequestToken& token,
         std::unique_ptr<RequestData>& data,
         DoSetBehaviour behaviour,
-        bool safe);
+        bool safe,
+        bool hasCb);
     Combined* eraseOldData(
         Combined* cur,
         const RequestToken& token,
@@ -768,9 +826,7 @@ class RequestContextSaverScopeGuard {
   [[nodiscard]] RequestContextSaverScopeGuard()
       : RequestContextSaverScopeGuard(RequestContext::saveContext()) {}
 
-  ~RequestContextSaverScopeGuard() {
-    RequestContext::setContext(std::move(prev_));
-  }
+  ~RequestContextSaverScopeGuard();
 
   RequestContextSaverScopeGuard(const RequestContextSaverScopeGuard&) = delete;
   RequestContextSaverScopeGuard& operator=(

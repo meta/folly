@@ -245,16 +245,34 @@ RequestContext::State::State(const State& o) {
   std::shared_lock lock(o.mutex_);
   Combined* oc = o.combined();
   if (oc) {
-    auto p = new Combined(*oc);
-    p->debugCheckConsistency();
-    p->acquireDataRefs();
-    setCombined(p);
+    if (isInline(oc)) {
+      if (RequestData* d = inlineData(oc)) {
+        d->acquireRef();
+      }
+      // Copy only the token bits (kLocalOnlyBit remains 0 for the new copy).
+      inlineToken_.store(
+          o.inlineToken_.load(std::memory_order_relaxed) & kInlineTokenMask,
+          std::memory_order_relaxed);
+      combined_.store(oc, std::memory_order_release);
+    } else {
+      auto p = new Combined(*oc);
+      p->debugCheckConsistency();
+      p->acquireDataRefs();
+      setCombined(p);
+    }
   }
 }
 
 RequestContext::State::~State() {
+  Combined* p = combined();
+  if (isInline(p)) {
+    if (RequestData* d = inlineData(p)) {
+      d->releaseRefClearDelete();
+    }
+    cohort_.shutdown_and_reclaim();
+    return;
+  }
   cohort_.shutdown_and_reclaim();
-  auto p = combined();
   if (p) {
     delete p;
   }
@@ -304,6 +322,12 @@ RequestContext::State::Combined* RequestContext::State::combined() const {
 }
 
 FOLLY_ALWAYS_INLINE
+bool RequestContext::State::hasCombinedMap() const noexcept {
+  Combined* p = combined_.load(std::memory_order_acquire);
+  return p != nullptr && !isInline(p);
+}
+
+FOLLY_ALWAYS_INLINE
 RequestContext::State::Combined* RequestContext::State::ensureCombined() {
   auto c = combined();
   if (!c) {
@@ -315,6 +339,7 @@ RequestContext::State::Combined* RequestContext::State::ensureCombined() {
 
 FOLLY_ALWAYS_INLINE
 void RequestContext::State::setCombined(Combined* p) {
+  DCHECK(!isInline(p));
   p->set_cohort_tag(&cohort_);
   combined_.store(p, std::memory_order_release);
 }
@@ -325,13 +350,21 @@ bool RequestContext::State::doSetContextData(
     std::unique_ptr<RequestData>& data,
     DoSetBehaviour behaviour,
     bool safe) {
+  const bool hasCb = data && data->hasCallback();
+  // A callback (including clearable() on an existing entry) can capture this
+  // context and hand it to another writer. Only a first inline insert can
+  // rely on local ownership instead of the caller's synchronization.
   SetContextDataResult result;
-  if (safe) {
+  if (safe ||
+      (!hasCb && token.token_ <= kInlineTokenMask && isLocalOnly() &&
+       combined_.load(std::memory_order_relaxed) == nullptr)) {
     VersionGuard versionGuard{*this};
-    result = doSetContextDataHelper(token, data, behaviour, safe);
+    result = doSetContextDataHelper(
+        safe ? combined() : nullptr, token, data, behaviour, safe, hasCb);
   } else {
     LockGuard lock{*this};
-    result = doSetContextDataHelper(token, data, behaviour, safe);
+    result =
+        doSetContextDataHelper(combined(), token, data, behaviour, safe, hasCb);
   }
   if (result.unexpected) {
     FB_LOG_ONCE(WARNING) << "Calling RequestContext::setContextData for "
@@ -343,15 +376,123 @@ bool RequestContext::State::doSetContextData(
   return result.changed;
 }
 
+namespace {
+[[noreturn]] FOLLY_NOINLINE void throwNonClearable(const RequestToken& token) {
+  throw std::invalid_argument(
+      "Cannot clear or overwrite non-clearable RequestData for token " +
+      token.getDebugString());
+}
+} // namespace
+
+static_assert(
+    alignof(RequestData) >= 2,
+    "RequestData alignment must leave the low bit free for kInlineTag");
+
 FOLLY_ALWAYS_INLINE
 RequestContext::State::SetContextDataResult
 RequestContext::State::doSetContextDataHelper(
+    Combined* raw,
     const RequestToken& token,
     std::unique_ptr<RequestData>& data,
     DoSetBehaviour behaviour,
-    bool safe) {
+    bool safe,
+    bool hasCb) {
   bool unexpected = false;
-  Combined* cur = ensureCombined();
+  const bool canInlineToken = token.token_ <= kInlineTokenMask;
+  if (raw == nullptr) {
+    if (canInlineToken && !hasCb) [[likely]] {
+      if (data) {
+        data->acquireRef();
+      }
+      // Write token before publishing combined_ with release semantics so
+      // lock-free readers observing kInlineTag always see a consistent token.
+      inlineToken_.store(
+          (inlineToken_.load(std::memory_order_relaxed) & kLocalOnlyBit) |
+              token.token_,
+          std::memory_order_relaxed);
+      combined_.store(makeInline(data.release()), std::memory_order_release);
+      return {true, false, nullptr};
+    }
+    raw = ensureCombined();
+  } else if (isInline(raw)) {
+    const uint32_t existingTok =
+        inlineToken_.load(std::memory_order_relaxed) & kInlineTokenMask;
+    RequestData* oldData = inlineData(raw);
+    if (token.token_ == existingTok) {
+      if (behaviour == DoSetBehaviour::SET_IF_ABSENT) {
+        return {false, false, nullptr};
+      }
+      if (oldData && !safe && !oldData->clearable()) {
+        throwNonClearable(token);
+      }
+      if (behaviour == DoSetBehaviour::SET) {
+        if (safe || oldData == nullptr) {
+          combined_.store(makeInline(nullptr), std::memory_order_release);
+          if (oldData) {
+            oldData->releaseRefClearDelete();
+          }
+          return {true, true, nullptr};
+        }
+        // Defer non-safe deletion via hazptr (matching master's eraseOldData):
+        // ~Combined() invokes releaseRefClearDelete() on retired->requestData_
+        // entries because retired->cleared_ is empty.
+        auto retired = std::make_unique<Combined>();
+        auto cur = std::make_unique<Combined>();
+        bool insNull = cur->requestData_.insert(token, nullptr);
+        DCHECK(insNull);
+        bool insOld = retired->requestData_.insert(token, oldData);
+        DCHECK(insOld);
+        retired->set_cohort_tag(&cohort_);
+        setCombined(cur.release());
+        return {true, true, retired.release()};
+      }
+      DCHECK(behaviour == DoSetBehaviour::OVERWRITE);
+      if (safe || oldData == nullptr) {
+        if (!hasCb) {
+          if (data) {
+            data->acquireRef();
+          }
+          combined_.store(
+              makeInline(data.release()), std::memory_order_release);
+          if (oldData) {
+            oldData->releaseRefClearDelete();
+          }
+          return {true, false, nullptr};
+        }
+        auto cur = std::make_unique<Combined>();
+        Combined* expanded = insertNewData(cur.get(), token, data, false);
+        DCHECK(expanded == nullptr);
+        setCombined(cur.release());
+        if (oldData) {
+          oldData->releaseRefClearDelete();
+        }
+        return {true, false, nullptr};
+      }
+      // Non-safe overwrite of non-null inline entry: promote to MAP and retire
+      // oldData through hazptr (~Combined() calls releaseRefClearDelete()
+      // because retired->cleared_ is empty).
+      auto cur = std::make_unique<Combined>();
+      auto retired = std::make_unique<Combined>();
+      Combined* expanded = insertNewData(cur.get(), token, data, false);
+      DCHECK(expanded == nullptr);
+      bool insOld = retired->requestData_.insert(token, oldData);
+      DCHECK(insOld);
+      retired->set_cohort_tag(&cohort_);
+      setCombined(cur.release());
+      return {true, false, retired.release()};
+    }
+    // Second distinct token: promote INLINE -> MAP, transferring oldData's ref
+    // only after insertNewData succeeds (exception-safe if onSet() throws).
+    auto cur = std::make_unique<Combined>();
+    Combined* expanded = insertNewData(cur.get(), token, data, false);
+    DCHECK(expanded == nullptr);
+    bool insOld = cur->requestData_.insert(RequestToken{existingTok}, oldData);
+    DCHECK(insOld);
+    setCombined(cur.release());
+    return {true, false, nullptr};
+  }
+
+  Combined* cur = raw;
   Combined* replaced = nullptr;
   auto it = cur->requestData_.find(token);
   bool found = it != cur->requestData_.end();
@@ -403,14 +544,6 @@ RequestContext::State::doSetContextDataHelper(
       unexpected,
       replaced};
 }
-
-namespace {
-[[noreturn]] FOLLY_NOINLINE void throwNonClearable(const RequestToken& token) {
-  throw std::invalid_argument(
-      "Cannot clear or overwrite non-clearable RequestData for token " +
-      token.getDebugString());
-}
-} // namespace
 
 FOLLY_ALWAYS_INLINE
 RequestContext::State::Combined* FOLLY_NULLABLE
@@ -483,6 +616,14 @@ RequestContext::State::insertNewData(
 
 FOLLY_ALWAYS_INLINE
 bool RequestContext::State::hasContextData(const RequestToken& token) const {
+  Combined* raw = combined();
+  if (!raw) {
+    return false;
+  }
+  if (isInline(raw)) {
+    return (inlineToken_.load(std::memory_order_relaxed) & kInlineTokenMask) ==
+        token.token_;
+  }
   hazptr_local<1> h;
   Combined* combined = h[0].protect(combined_);
   return combined ? combined->requestData_.contains(token) : false;
@@ -491,6 +632,16 @@ bool RequestContext::State::hasContextData(const RequestToken& token) const {
 FOLLY_ALWAYS_INLINE
 RequestData* FOLLY_NULLABLE
 RequestContext::State::getContextData(const RequestToken& token) {
+  Combined* raw = combined();
+  if (!raw) {
+    return nullptr;
+  }
+  if (isInline(raw)) {
+    return (inlineToken_.load(std::memory_order_relaxed) & kInlineTokenMask) ==
+            token.token_
+        ? inlineData(raw)
+        : nullptr;
+  }
   hazptr_local<1> h;
   Combined* combined = h[0].protect(combined_);
   if (!combined) {
@@ -504,6 +655,16 @@ RequestContext::State::getContextData(const RequestToken& token) {
 FOLLY_ALWAYS_INLINE
 const RequestData* FOLLY_NULLABLE
 RequestContext::State::getContextData(const RequestToken& token) const {
+  Combined* raw = combined();
+  if (!raw) {
+    return nullptr;
+  }
+  if (isInline(raw)) {
+    return (inlineToken_.load(std::memory_order_relaxed) & kInlineTokenMask) ==
+            token.token_
+        ? inlineData(raw)
+        : nullptr;
+  }
   hazptr_local<1> h;
   Combined* combined = h[0].protect(combined_);
   if (!combined) {
@@ -516,8 +677,9 @@ RequestContext::State::getContextData(const RequestToken& token) const {
 
 FOLLY_ALWAYS_INLINE
 void RequestContext::State::onSet() {
-  // Skip acquiring a hazard pointer when there are no callbacks to protect
-  if (!combined_.load(std::memory_order_relaxed)) {
+  // Skip acquiring a hazard pointer when empty or inline (no callbacks).
+  Combined* raw = combined_.load(std::memory_order_relaxed);
+  if (!raw || isInline(raw)) {
     return;
   }
   // Don't use hazptr_local because callback may use hazptr
@@ -534,8 +696,9 @@ void RequestContext::State::onSet() {
 
 FOLLY_ALWAYS_INLINE
 void RequestContext::State::onUnset() {
-  // Skip acquiring a hazard pointer when there are no callbacks to protect
-  if (!combined_.load(std::memory_order_relaxed)) {
+  // Skip acquiring a hazard pointer when empty or inline (no callbacks).
+  Combined* raw = combined_.load(std::memory_order_relaxed);
+  if (!raw || isInline(raw)) {
     return;
   }
   // Don't use hazptr_local because callback may use hazptr
@@ -551,6 +714,18 @@ void RequestContext::State::onUnset() {
 }
 
 void RequestContext::State::clearContextData(const RequestToken& token) {
+  if (isLocalOnly()) {
+    Combined* raw = combined();
+    if (!raw) {
+      return;
+    }
+    if (isInline(raw) &&
+        (inlineToken_.load(std::memory_order_relaxed) &
+         kInlineTokenMask) != token.token_) {
+      return;
+    }
+  }
+
   RequestData* data;
   Combined* replaced = nullptr;
   { // Lock mutex_
@@ -559,30 +734,53 @@ void RequestContext::State::clearContextData(const RequestToken& token) {
     if (!cur) {
       return;
     }
-    auto it = cur->requestData_.find(token);
-    if (it == cur->requestData_.end()) {
-      return;
-    }
-    data = it.value();
-    if (!data) {
+    if (isInline(cur)) {
+      const uint32_t existingTok =
+          inlineToken_.load(std::memory_order_relaxed) & kInlineTokenMask;
+      if (existingTok != token.token_) {
+        return;
+      }
+      data = inlineData(cur);
+      if (!data) {
+        setCombined(new Combined);
+        return;
+      }
+      if (!data->clearable()) {
+        throwNonClearable(token);
+      }
+      auto empty = std::make_unique<Combined>();
+      auto retired = std::make_unique<Combined>();
+      bool insOld = retired->requestData_.insert(token, data);
+      DCHECK(insOld);
+      retired->set_cohort_tag(&cohort_);
+      setCombined(empty.release());
+      replaced = retired.release();
+    } else {
+      auto it = cur->requestData_.find(token);
+      if (it == cur->requestData_.end()) {
+        return;
+      }
+      data = it.value();
+      if (!data) {
+        bool erased = cur->requestData_.erase(token);
+        DCHECK(erased);
+        return;
+      }
+      if (!data->clearable()) {
+        throwNonClearable(token);
+      }
+      if (data->hasCallback()) {
+        data->onUnset();
+        bool erased = cur->callbackData_.erase(data);
+        DCHECK(erased);
+      }
+      replaced = cur;
+      cur = new Combined(*replaced);
       bool erased = cur->requestData_.erase(token);
       DCHECK(erased);
-      return;
+      cur->acquireDataRefs();
+      setCombined(cur);
     }
-    if (!data->clearable()) {
-      throwNonClearable(token);
-    }
-    if (data->hasCallback()) {
-      data->onUnset();
-      bool erased = cur->callbackData_.erase(data);
-      DCHECK(erased);
-    }
-    replaced = cur;
-    cur = new Combined(*replaced);
-    bool erased = cur->requestData_.erase(token);
-    DCHECK(erased);
-    cur->acquireDataRefs();
-    setCombined(cur);
   } // Unlock mutex_
   DCHECK(data);
   data->releaseRefClearOnly();
@@ -611,8 +809,9 @@ struct RequestContextHandle::Control final : DelayedDestruction {
     std::shared_ptr<SharedState> evbKeepAlive;
   };
 
-  Control() = default;
-  explicit Control(intptr_t rootId) : context(rootId) {}
+  Control() : context(RequestContext::LocalOnlyTag{}) {}
+  explicit Control(intptr_t rootId)
+      : context(rootId, RequestContext::LocalOnlyTag{}) {}
 
   void checkThread() const noexcept {
 #ifndef NDEBUG
@@ -647,6 +846,7 @@ struct RequestContextHandle::Control final : DelayedDestruction {
     // Allocate before transferring ownership so failure leaves the EVB owner
     // intact. The remaining operations cannot throw.
     auto captured = std::make_shared<SharedState>();
+    context.state_.markShared();
     captured->control.reset(this);
     captured->evbKeepAlive = captured;
     shared = captured.get();
@@ -694,6 +894,20 @@ void RequestContextHandle::reset() noexcept {
     control_->checkThread();
     control_.reset();
   }
+}
+
+RequestContextHandle RequestContextHandle::createLocal() {
+  auto owner = makeDelayedDestructionUniquePtr<Control>();
+  RequestContextHandle handle;
+  handle.control_ = owner->pin();
+  return handle;
+}
+
+RequestContextHandle RequestContextHandle::createLocal(intptr_t rootId) {
+  auto owner = makeDelayedDestructionUniquePtr<Control>(rootId);
+  RequestContextHandle handle;
+  handle.control_ = owner->pin();
+  return handle;
 }
 
 std::shared_ptr<RequestContext> RequestContextHandle::capture() const
@@ -823,20 +1037,52 @@ LocalRequestContextScopeGuard::~LocalRequestContextScopeGuard() {
 
 BorrowedRequestContextScopeGuard::BorrowedRequestContextScopeGuard(
     const RequestContextHandle& handle)
-    : prev_(
-          RequestContext::setContextState(
-              RequestContext::ContextState(handle))) {}
+    : prev_([&]() -> RequestContext::ContextState {
+        RequestContext* target = handle.get();
+        if (target == gAsyncSignalSafeRequestContextCache) {
+          if (target == nullptr) {
+            return RequestContext::ContextState();
+          }
+          if (handle.control_->shared == nullptr) [[likely]] {
+            return RequestContext::ContextState(handle);
+          }
+          auto& staticCtx = RequestContext::getStaticContext();
+          if (auto* control = staticCtx.localControl()) {
+            return RequestContext::ContextState(*control);
+          }
+          return RequestContext::ContextState(staticCtx.requestContext);
+        }
+        auto& staticCtx = RequestContext::getStaticContext();
+        return RequestContext::setContextImpl(
+            RequestContext::ContextState(handle),
+            staticCtx,
+            staticCtx.rootId,
+            true);
+      }()) {}
 
 BorrowedRequestContextScopeGuard::~BorrowedRequestContextScopeGuard() {
 #ifndef NDEBUG
   DCHECK(thread_ == std::this_thread::get_id());
 #endif
+  if (prev_.get() == gAsyncSignalSafeRequestContextCache) {
+    return;
+  }
   RequestContext::restoreContextState(std::move(prev_));
 }
 
 RequestContext::RequestContext() : rootId_(reinterpret_cast<intptr_t>(this)) {}
 
 RequestContext::RequestContext(intptr_t rootid) : rootId_(rootid) {}
+
+RequestContext::RequestContext(LocalOnlyTag)
+    : rootId_(reinterpret_cast<intptr_t>(this)) {
+  state_.markLocalOnly();
+}
+
+RequestContext::RequestContext(intptr_t rootid, LocalOnlyTag)
+    : rootId_(rootid) {
+  state_.markLocalOnly();
+}
 
 RequestContext::RequestContext(const RequestContext& ctx, intptr_t rootid, Tag)
     : RequestContext(ctx) {
@@ -907,6 +1153,14 @@ void RequestContext::clearContextData(const RequestToken& val) {
     std::shared_ptr<RequestContext>&& newCtx_) {
   auto newCtx = std::move(newCtx_); // enforce that it is really moved-from
 
+  if (newCtx == nullptr && gAsyncSignalSafeRequestContextCache == nullptr) {
+    if (tryGetStaticContext() != nullptr) [[likely]] {
+      return nullptr;
+    }
+    if (threadlocal_detail::StaticMetaBase::dying()) [[unlikely]] {
+      return nullptr;
+    }
+  }
   auto& staticCtx = getStaticContext();
   if (staticCtx.localControl() != nullptr) [[unlikely]] {
     return setContextFromLocal(std::move(newCtx));
@@ -925,8 +1179,8 @@ void RequestContext::clearContextData(const RequestToken& val) {
 
   std::shared_ptr<RequestContext> prevCtx;
   RequestContext* curCtx = staticCtx.requestContext.get();
-  bool checkCur = curCtx && curCtx->state_.combined();
-  bool checkNew = newCtx && newCtx->state_.combined();
+  bool checkCur = curCtx && curCtx->state_.hasCombinedMap();
+  bool checkNew = newCtx && newCtx->state_.hasCombinedMap();
   if (checkCur && checkNew) {
     hazptr_array<2> h = make_hazard_pointer_array<2>();
     auto curc = h[0].protect(curCtx->state_.combined_);
@@ -942,6 +1196,7 @@ void RequestContext::clearContextData(const RequestToken& val) {
     }
     prevCtx = std::move(staticCtx.requestContext);
     staticCtx.requestContext = std::move(newCtx);
+    gAsyncSignalSafeRequestContextCache = staticCtx.requestContext.get();
     staticCtx.rootId.store(
         staticCtx.requestContext->getRootId(), std::memory_order_relaxed);
     for (auto it = newcb.begin(); it != newcb.end(); ++it) {
@@ -957,6 +1212,7 @@ void RequestContext::clearContextData(const RequestToken& val) {
     }
     prevCtx = std::move(staticCtx.requestContext);
     staticCtx.requestContext = std::move(newCtx);
+    gAsyncSignalSafeRequestContextCache = staticCtx.requestContext.get();
     if (staticCtx.requestContext) {
       staticCtx.rootId.store(
           staticCtx.requestContext->rootId_, std::memory_order_relaxed);
@@ -965,7 +1221,6 @@ void RequestContext::clearContextData(const RequestToken& val) {
       staticCtx.rootId.store(0, std::memory_order_relaxed);
     }
   }
-  gAsyncSignalSafeRequestContextCache = staticCtx.requestContext.get();
   // Notify the Watchers via the registry
   getWatcherRegistry().invokeWatchers(prevCtx, staticCtx.requestContext);
   return prevCtx;
@@ -980,6 +1235,15 @@ RequestContext::setContextFromLocal(std::shared_ptr<RequestContext>&& context) {
 
 /* static */ RequestContext::ContextState RequestContext::setContextState(
     ContextState&& newCtx) {
+  if (newCtx.get() == nullptr &&
+      gAsyncSignalSafeRequestContextCache == nullptr) {
+    if (tryGetStaticContext() != nullptr) [[likely]] {
+      return ContextState();
+    }
+    if (threadlocal_detail::StaticMetaBase::dying()) [[unlikely]] {
+      return ContextState();
+    }
+  }
   auto& staticCtx = getStaticContext();
   if (!newCtx.localControl() && !staticCtx.localControl()) {
     return ContextState(setContext(std::move(newCtx.requestContext)));
@@ -988,6 +1252,9 @@ RequestContext::setContextFromLocal(std::shared_ptr<RequestContext>&& context) {
 }
 
 /* static */ void RequestContext::restoreContextState(ContextState&& context) {
+  if (context.get() == gAsyncSignalSafeRequestContextCache) {
+    return;
+  }
   auto& staticCtx = getStaticContext();
   if (!context.localControl() && !staticCtx.localControl()) {
     setContext(std::move(context.requestContext));
@@ -1026,8 +1293,8 @@ RequestContext::ContextState RequestContext::setContextImpl(
 
   ContextState prevCtx;
   RequestContext* curCtx = currentContext;
-  bool checkCur = curCtx && curCtx->state_.combined();
-  bool checkNew = newContext && newContext->state_.combined();
+  bool checkCur = curCtx && curCtx->state_.hasCombinedMap();
+  bool checkNew = newContext && newContext->state_.hasCombinedMap();
   if (checkCur && checkNew) {
     hazptr_array<2> h = make_hazard_pointer_array<2>();
     auto curc = h[0].protect(curCtx->state_.combined_);
@@ -1043,6 +1310,7 @@ RequestContext::ContextState RequestContext::setContextImpl(
     }
     prevCtx.swap(current);
     newCtx.swap(current);
+    gAsyncSignalSafeRequestContextCache = current.get();
     rootId.store(current.get()->getRootId(), std::memory_order_relaxed);
     for (auto it = newcb.begin(); it != newcb.end(); ++it) {
       DCHECK(it.key());
@@ -1057,6 +1325,7 @@ RequestContext::ContextState RequestContext::setContextImpl(
     }
     prevCtx.swap(current);
     newCtx.swap(current);
+    gAsyncSignalSafeRequestContextCache = current.get();
     if (auto* activeContext = current.get()) {
       rootId.store(activeContext->rootId_, std::memory_order_relaxed);
       activeContext->state_.onSet();
@@ -1064,7 +1333,6 @@ RequestContext::ContextState RequestContext::setContextImpl(
       rootId.store(0, std::memory_order_relaxed);
     }
   }
-  gAsyncSignalSafeRequestContextCache = current.get();
   if (notifyWatchers) {
     auto* watchers =
         getWatcherRegistry().watchers_.load(std::memory_order_acquire);
@@ -1104,6 +1372,9 @@ RequestContext::getWatcherRegistry() {
 }
 
 /* static */ std::shared_ptr<RequestContext> RequestContext::saveContext() {
+  if (gAsyncSignalSafeRequestContextCache == nullptr) {
+    return nullptr;
+  }
   auto* staticContext = tryGetStaticContext();
   if (staticContext && staticContext->localControl()) [[unlikely]] {
     return saveContextFromLocal(*staticContext);
@@ -1140,8 +1411,8 @@ RequestContext::StaticContext::~StaticContext() {
 }
 
 RequestContext::ThreadLocalContext::~ThreadLocalContext() {
+  gAsyncSignalSafeRequestContextCache = nullptr;
   if (borrowedContext) {
-    gAsyncSignalSafeRequestContextCache = nullptr;
     ContextState context;
     context.swap(*this);
   }
@@ -1226,10 +1497,8 @@ RequestContext::setShallowCopyContextState() {
 }
 
 /* static */ RequestContext* RequestContext::get() {
-  if (auto* staticContext = tryGetStaticContext()) {
-    if (auto* context = staticContext->get()) {
-      return context;
-    }
+  if (auto* context = gAsyncSignalSafeRequestContextCache) [[likely]] {
+    return context;
   }
 
   static RequestContext defaultContext(0);
@@ -1237,10 +1506,14 @@ RequestContext::setShallowCopyContextState() {
 }
 
 /* static */ RequestContext* RequestContext::try_get() {
-  if (auto* staticContext = tryGetStaticContext()) {
-    return staticContext->get();
+  return gAsyncSignalSafeRequestContextCache;
+}
+
+RequestContextSaverScopeGuard::~RequestContextSaverScopeGuard() {
+  if (prev_.get() == gAsyncSignalSafeRequestContextCache) {
+    return;
   }
-  return nullptr;
+  RequestContext::setContext(std::move(prev_));
 }
 
 void RequestContextSaverScopeGuard::setContext(
@@ -1248,7 +1521,7 @@ void RequestContextSaverScopeGuard::setContext(
   // Consume the argument even when there is nothing to replace, like
   // RequestContext::setContext() does.
   auto newCtx = std::move(ctx);
-  if (RequestContext::try_get() == newCtx.get()) {
+  if (gAsyncSignalSafeRequestContextCache == newCtx.get()) {
     return; // Nothing to replace.
   }
   // Destruction of the current context happens under prev_ context.
@@ -1257,7 +1530,7 @@ void RequestContextSaverScopeGuard::setContext(
 }
 
 void RequestContextSaverScopeGuard::restoreContext() {
-  if (RequestContext::try_get() == prev_.get()) {
+  if (gAsyncSignalSafeRequestContextCache == prev_.get()) {
     return; // Avoid a shared_ptr copy if there is nothing to do.
   }
   std::ignore = RequestContext::setContext(prev_);

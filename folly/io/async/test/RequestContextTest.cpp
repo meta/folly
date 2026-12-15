@@ -15,8 +15,10 @@
  */
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <new>
 #include <thread>
@@ -1722,4 +1724,426 @@ TEST_F(RequestContextTest, SaverScopeGuardRestoreContext) {
     EXPECT_EQ(RequestContext::try_get(), prev.get());
   }
   EXPECT_EQ(RequestContext::try_get(), prev.get());
+}
+
+TEST_F(
+    RequestContextTest, CreateLocalHandleDoesNotBindTlsAndSupportsInlineData) {
+  auto outer = std::make_shared<RequestContext>();
+  RequestContextScopeGuard outerGuard(outer);
+
+  // createLocal() must not change the active thread binding.
+  auto handle = RequestContextHandle::createLocal();
+  ASSERT_NE(handle.get(), nullptr);
+  EXPECT_EQ(RequestContext::try_get(), outer.get());
+  EXPECT_EQ(getCachedRequestContext(), outer.get());
+
+  // Inline single non-callback entry on a local-only handle: set, get,
+  // setIfAbsent, overwrite, clear, non-clearable enforcement, and promotion.
+  RequestToken tokA("inline_local_a");
+  RequestToken tokB("inline_local_b");
+  const auto v0 = handle->getContextDataVersion();
+  handle->overwriteContextData(
+      tokA, std::make_unique<ImmutableRequestData<int>>(11));
+  EXPECT_NE(handle->getContextDataVersion(), v0);
+  EXPECT_TRUE(handle->hasContextData(tokA));
+  EXPECT_FALSE(handle->hasContextData(tokB));
+  ASSERT_NE(handle->getContextData(tokA), nullptr);
+  EXPECT_EQ(
+      static_cast<ImmutableRequestData<int>*>(handle->getContextData(tokA))
+          ->value(),
+      11);
+  EXPECT_EQ(
+      static_cast<const RequestContext*>(handle.get())->getContextData(tokA),
+      handle->getContextData(tokA));
+
+  EXPECT_FALSE(handle->setContextDataIfAbsent(
+      tokA, std::make_unique<ImmutableRequestData<int>>(22)));
+  EXPECT_EQ(
+      static_cast<ImmutableRequestData<int>*>(handle->getContextData(tokA))
+          ->value(),
+      11);
+
+  handle->overwriteContextData(
+      tokA, std::make_unique<ImmutableRequestData<int>>(33));
+  EXPECT_EQ(
+      static_cast<ImmutableRequestData<int>*>(handle->getContextData(tokA))
+          ->value(),
+      33);
+
+  handle->clearContextData(tokA);
+  EXPECT_FALSE(handle->hasContextData(tokA));
+  EXPECT_EQ(handle->getContextData(tokA), nullptr);
+
+  // Non-clearable data must still throw std::invalid_argument on safe=false
+  // even on a local-only context.
+  struct NonClearableData : public RequestData {
+    explicit NonClearableData(int v) : val(v) {}
+    bool hasCallback() override { return false; }
+    bool clearable() override { return false; }
+    int val;
+  };
+  handle->setContextData(tokA, std::make_unique<NonClearableData>(7));
+  EXPECT_THROW(handle->clearContextData(tokA), std::invalid_argument);
+  EXPECT_THROW(
+      handle->overwriteContextData(
+          tokA, std::make_unique<ImmutableRequestData<int>>(8), false),
+      std::invalid_argument);
+  EXPECT_EQ(
+      static_cast<NonClearableData*>(handle->getContextData(tokA))->val, 7);
+  // safe=true overwrite is allowed and replaces the inline slot.
+  handle->overwriteContextData(
+      tokA, std::make_unique<ImmutableRequestData<int>>(9), true);
+  EXPECT_EQ(
+      static_cast<ImmutableRequestData<int>*>(handle->getContextData(tokA))
+          ->value(),
+      9);
+
+  // Borrowed activation + same-context fast path + inner switch restore.
+  {
+    BorrowedRequestContextScopeGuard guard1(handle);
+    EXPECT_EQ(RequestContext::try_get(), handle.get());
+    {
+      BorrowedRequestContextScopeGuard guard2(handle);
+      EXPECT_EQ(RequestContext::try_get(), handle.get());
+      // Switching away inside the same-context guard must still restore handle.
+      RequestContext::setContext(outer);
+      EXPECT_EQ(RequestContext::try_get(), outer.get());
+    }
+    EXPECT_EQ(RequestContext::try_get(), handle.get());
+  }
+  EXPECT_EQ(RequestContext::try_get(), outer.get());
+
+  // Second distinct token promotes inline -> map cleanly without losing tokA.
+  handle->setContextData(tokB, std::make_unique<ImmutableRequestData<int>>(44));
+  EXPECT_TRUE(handle->hasContextData(tokA));
+  EXPECT_TRUE(handle->hasContextData(tokB));
+  EXPECT_EQ(
+      static_cast<ImmutableRequestData<int>*>(handle->getContextData(tokA))
+          ->value(),
+      9);
+  EXPECT_EQ(
+      static_cast<ImmutableRequestData<int>*>(handle->getContextData(tokB))
+          ->value(),
+      44);
+}
+
+TEST_F(RequestContextTest, InlineStateShallowCopyPromotionAndConcurrentAccess) {
+  RequestToken tokA("inline_shared_a");
+  RequestToken tokB("inline_shared_b");
+
+  // Local context starts inline, shallow-copies inline, and promotes safely
+  // under concurrent readers and writers after capture().
+  auto handle = RequestContextHandle::createLocal();
+  handle->overwriteContextData(
+      tokA, std::make_unique<ImmutableRequestData<int>>(100));
+
+  auto child = RequestContext::copyAsChild(*handle.get());
+  EXPECT_TRUE(child->hasContextData(tokA));
+  EXPECT_EQ(
+      static_cast<ImmutableRequestData<int>*>(child->getContextData(tokA))
+          ->value(),
+      100);
+  // Overwriting child does not mutate parent.
+  child->overwriteContextData(
+      tokA, std::make_unique<ImmutableRequestData<int>>(200));
+  EXPECT_EQ(
+      static_cast<ImmutableRequestData<int>*>(handle->getContextData(tokA))
+          ->value(),
+      100);
+  EXPECT_EQ(
+      static_cast<ImmutableRequestData<int>*>(child->getContextData(tokA))
+          ->value(),
+      200);
+
+  // Promote handle to shared via capture() and exercise concurrent readers +
+  // writers (inline -> map promotion + overwrite + clear).
+  auto shared = handle.capture();
+  handle.reset();
+  ASSERT_NE(shared, nullptr);
+  EXPECT_EQ(
+      static_cast<ImmutableRequestData<int>*>(shared->getContextData(tokA))
+          ->value(),
+      100);
+
+  constexpr int kReaders = 4;
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  std::atomic<bool> stop{false};
+  std::vector<std::thread> readers;
+  readers.reserve(kReaders);
+  for (int i = 0; i < kReaders; ++i) {
+    readers.emplace_back([&] {
+      while (!stop.load(std::memory_order_acquire) &&
+             std::chrono::steady_clock::now() < deadline) {
+        (void)shared->hasContextData(tokA);
+        (void)shared->hasContextData(tokB);
+        (void)shared->getContextData(tokA);
+        (void)shared->getContextData(tokB);
+      }
+    });
+  }
+  shared->overwriteContextData(
+      tokA, std::make_unique<ImmutableRequestData<int>>(101));
+  shared->setContextData(
+      tokB, std::make_unique<ImmutableRequestData<int>>(102));
+  shared->clearContextData(tokA);
+  stop.store(true, std::memory_order_release);
+  for (auto& t : readers) {
+    t.join();
+  }
+  EXPECT_LT(std::chrono::steady_clock::now(), deadline);
+  EXPECT_FALSE(shared->hasContextData(tokA));
+  EXPECT_TRUE(shared->hasContextData(tokB));
+  EXPECT_EQ(
+      static_cast<ImmutableRequestData<int>*>(shared->getContextData(tokB))
+          ->value(),
+      102);
+}
+
+TEST_F(RequestContextTest, CaptureFromOnSetPreservesConcurrentWrite) {
+  struct CaptureOnSet : RequestData {
+    CaptureOnSet(
+        const RequestContextHandle& handle,
+        std::promise<std::shared_ptr<RequestContext>>& captured,
+        const std::future<void>& written)
+        : handle(handle), captured(captured), written(written) {}
+
+    bool hasCallback() override { return true; }
+
+    void onSet() override {
+      captured.set_value(handle.capture());
+      // The other writer cannot commit until this callback returns and the
+      // current writer publishes the map.
+      EXPECT_EQ(
+          written.wait_for(std::chrono::seconds(1)),
+          std::future_status::timeout);
+    }
+
+    const RequestContextHandle& handle;
+    std::promise<std::shared_ptr<RequestContext>>& captured;
+    const std::future<void>& written;
+  };
+
+  const RequestToken inlineToken("capture_on_set_inline");
+  const RequestToken callbackToken("capture_on_set_callback");
+  const RequestToken workerToken("capture_on_set_worker");
+  auto handle = RequestContextHandle::createLocal();
+  handle->setContextData(
+      inlineToken, std::make_unique<ImmutableRequestData<int>>(1));
+
+  std::promise<std::shared_ptr<RequestContext>> captured;
+  auto capturedFuture = captured.get_future();
+  std::promise<void> written;
+  auto writtenFuture = written.get_future();
+  std::thread worker([&] {
+    ASSERT_EQ(
+        capturedFuture.wait_for(std::chrono::seconds(10)),
+        std::future_status::ready);
+    auto shared = capturedFuture.get();
+    shared->setContextData(
+        workerToken, std::make_unique<ImmutableRequestData<int>>(2));
+    written.set_value();
+  });
+
+  handle->setContextData(
+      callbackToken,
+      std::make_unique<CaptureOnSet>(handle, captured, writtenFuture));
+  worker.join();
+  EXPECT_TRUE(handle->hasContextData(inlineToken));
+  EXPECT_TRUE(handle->hasContextData(callbackToken));
+  EXPECT_TRUE(handle->hasContextData(workerToken));
+}
+
+TEST_F(RequestContextTest, StandaloneStaticContextPreservesTlsBinding) {
+  auto shared = std::make_shared<RequestContext>();
+  RequestContextScopeGuard sharedGuard(shared);
+  auto checkBinding = [](RequestContext* active) {
+    {
+      RequestContext::StaticContext standalone;
+    }
+    EXPECT_EQ(getCachedRequestContext(), active);
+    EXPECT_EQ(RequestContext::try_get(), active);
+    EXPECT_EQ(RequestContext::get(), active);
+    EXPECT_EQ(RequestContext::saveContext().get(), active);
+  };
+  checkBinding(shared.get());
+
+  auto handle = RequestContextHandle::createLocal();
+  {
+    BorrowedRequestContextScopeGuard localGuard(handle);
+    checkBinding(handle.get());
+  }
+  EXPECT_EQ(RequestContext::try_get(), shared.get());
+}
+
+TEST_F(RequestContextTest, NullSetContextAndGuardsSafeDuringThreadExit) {
+  // Verify that no-op null RequestContext operations and EventBase queue drain
+  // during another ThreadLocal's thread-exit destructor (when dying() is true)
+  // do not allocate StaticMeta<RequestContext>'s ThreadEntry.
+  struct OnExitRunner {
+    std::promise<bool>* done = nullptr;
+    bool callbackRan = false;
+    std::unique_ptr<EventBase> evb;
+
+    ~OnExitRunner() {
+      const std::shared_ptr<RequestContext> empty;
+      EXPECT_EQ(RequestContext::try_get(), nullptr);
+      EXPECT_EQ(RequestContext::saveContext(), nullptr);
+      EXPECT_EQ(RequestContext::setContext(empty), nullptr);
+      EXPECT_EQ(
+          RequestContext::setContext(std::shared_ptr<RequestContext>{}),
+          nullptr);
+      {
+        RequestContextScopeGuard guard(empty);
+        EXPECT_EQ(RequestContext::try_get(), nullptr);
+      }
+      {
+        RequestContextScopeGuard guard(std::shared_ptr<RequestContext>{});
+        EXPECT_EQ(RequestContext::try_get(), nullptr);
+      }
+      {
+        RequestContextSaverScopeGuard guard;
+        guard.setContext(std::shared_ptr<RequestContext>{});
+        guard.restoreContext();
+      }
+      {
+        RequestContextHandle emptyHandle;
+        BorrowedRequestContextScopeGuard guard(emptyHandle);
+        EXPECT_EQ(RequestContext::try_get(), nullptr);
+      }
+      if (evb) {
+        auto keepAlive = getKeepAliveToken(evb.get());
+        evb->runInEventBaseThread([this, ka = std::move(keepAlive)]() mutable {
+          callbackRan = true;
+          ka.reset();
+        });
+        evb.reset();
+      }
+      if (done) {
+        done->set_value(callbackRan);
+      }
+    }
+  };
+
+  std::promise<bool> done;
+  auto doneFuture = done.get_future();
+  folly::ThreadLocal<OnExitRunner> tl;
+  std::thread t([&] {
+    auto& runner = *tl;
+    runner.done = &done;
+    runner.evb = std::make_unique<EventBase>();
+    // Run a no-op saver guard while alive without binding a RequestContext.
+    RequestContextSaverScopeGuard aliveGuard;
+  });
+
+  ASSERT_EQ(
+      doneFuture.wait_for(std::chrono::seconds(10)), std::future_status::ready);
+  t.join();
+  EXPECT_TRUE(doneFuture.get());
+}
+
+TEST_F(
+    RequestContextTest, LocalContextClearAndOverwriteDeferDeletionViaHazptr) {
+  struct TrackedData : public RequestData {
+    int value;
+    int* clearedCount;
+    int* deletedCount;
+
+    TrackedData(int v, int* cleared, int* deleted)
+        : value(v), clearedCount(cleared), deletedCount(deleted) {}
+    ~TrackedData() override { ++(*deletedCount); }
+    bool hasCallback() override { return false; }
+    void onClear() override { ++(*clearedCount); }
+  };
+
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  const RequestToken tok("local-inline-hazptr-defer-tok");
+
+  // 1. Local inline clearContextData() invokes onClear() synchronously while
+  // deferring destruction via hazptr (matching master clearContextData()).
+  {
+    int cleared = 0;
+    int deleted = 0;
+    {
+      auto handle = RequestContextHandle::createLocal();
+      BorrowedRequestContextScopeGuard guard(handle);
+      auto* ctx = RequestContext::get();
+      ctx->setContextData(
+          tok, std::make_unique<TrackedData>(42, &cleared, &deleted));
+      auto* raw = static_cast<TrackedData*>(ctx->getContextData(tok));
+      ASSERT_NE(raw, nullptr);
+
+      ctx->clearContextData(tok);
+      EXPECT_EQ(ctx->getContextData(tok), nullptr);
+      EXPECT_EQ(cleared, 1);
+      EXPECT_EQ(deleted, 0);
+      EXPECT_EQ(raw->value, 42);
+    }
+    EXPECT_EQ(cleared, 1);
+    EXPECT_EQ(deleted, 1);
+  }
+
+  // 2. Non-safe overwrite and duplicate set on an inline entry retire oldData
+  // through hazptr and run both onClear() and ~RequestData() on reclamation.
+  {
+    int cleared1 = 0;
+    int deleted1 = 0;
+    int cleared2 = 0;
+    int deleted2 = 0;
+    {
+      auto handle = RequestContextHandle::createLocal();
+      auto shared = handle.capture();
+      shared->setContextData(
+          tok, std::make_unique<TrackedData>(10, &cleared1, &deleted1));
+      auto* raw1 = static_cast<TrackedData*>(shared->getContextData(tok));
+      ASSERT_NE(raw1, nullptr);
+
+      shared->overwriteContextData(
+          tok,
+          std::make_unique<TrackedData>(20, &cleared2, &deleted2),
+          /*safe=*/false);
+      EXPECT_EQ(deleted1, 0);
+      EXPECT_EQ(raw1->value, 10);
+      EXPECT_EQ(
+          static_cast<TrackedData*>(shared->getContextData(tok))->value, 20);
+
+      // Duplicate non-safe set resets slot to nullptr and retires oldData.
+      int cleared3 = 0;
+      int deleted3 = 0;
+      shared->setContextData(
+          tok, std::make_unique<TrackedData>(30, &cleared3, &deleted3));
+      EXPECT_EQ(shared->getContextData(tok), nullptr);
+      EXPECT_EQ(cleared3, 0);
+      EXPECT_EQ(deleted3, 1);
+    }
+    EXPECT_EQ(cleared1, 1);
+    EXPECT_EQ(deleted1, 1);
+    EXPECT_EQ(cleared2, 1);
+    EXPECT_EQ(deleted2, 1);
+  }
+
+  // 3. Duplicate non-safe set directly on an inline entry retires oldData and
+  // runs both onClear() and ~RequestData() on reclamation.
+  {
+    int cleared1 = 0;
+    int deleted1 = 0;
+    int cleared2 = 0;
+    int deleted2 = 0;
+    {
+      auto handle = RequestContextHandle::createLocal();
+      auto shared = handle.capture();
+      shared->setContextData(
+          tok, std::make_unique<TrackedData>(50, &cleared1, &deleted1));
+      shared->setContextData(
+          tok, std::make_unique<TrackedData>(60, &cleared2, &deleted2));
+      EXPECT_EQ(shared->getContextData(tok), nullptr);
+      EXPECT_EQ(cleared2, 0);
+      EXPECT_EQ(deleted2, 1);
+    }
+    EXPECT_EQ(cleared1, 1);
+    EXPECT_EQ(deleted1, 1);
+  }
+
+  EXPECT_LT(std::chrono::steady_clock::now(), deadline);
 }
