@@ -44,11 +44,10 @@ memory than needed.
 The initial HP implementation by Stepanov used a
 growth factor of 2; i.e., whenever you'd `push_back` into a vector
 without there being room, it would double the current capacity. This
-was not a good choice: it can be mathematically proven that a growth factor of
-2 is rigorously the <i>worst</i> possible because it never allows the vector
-to reuse any of its previously-allocated memory. Despite other compilers
-reducing the growth factor to 1.5, gcc has staunchly maintained its factor of
-2. This makes `std::vector` cache- unfriendly and memory manager unfriendly.
+is not a good choice: a growth factor of 2 never allows the vector to
+reuse any of its previously-allocated memory, and neither does any factor
+of φ ≈ 1.618 (the golden ratio) or more. MSVC's standard library uses a
+growth factor of 1.5, while libstdc++ (GCC) and libc++ double.
 
 To see why that's the case, consider a large vector of capacity C.
 When there's a request to grow the vector, the vector
@@ -70,17 +69,22 @@ the remarkable equality:
 This means that any new chunk requested will be larger
 than all previously used chunks combined, so the vector must
 crawl forward in memory; it can't move back to its deallocated chunks.
-But any number smaller than 2 guarantees that you'll at some point be
-able to reuse the previous chunks. For instance, choosing 1.5 as the factor
-allows memory reuse after 4 reallocations; 1.45 allows memory reuse after 3
-reallocations; and 1.3 allows reuse after only 2 reallocations.
+But any factor smaller than φ guarantees that you'll at some point be
+able to reuse the previous chunks. The freed space approaches
+C*k^^(n-1)/(k-1), which exceeds the next request of C*k^^n only if
+k^^2 - k - 1 < 0, that is, k < φ. For instance, choosing 1.5 as the factor
+first allows memory reuse on the fifth reallocation, 1.45 on the fourth,
+and 1.3 on the third.
 
 Of course, the above makes a number of simplifying assumptions
-about how the memory allocator works, but definitely you don't
-want to choose the theoretically absolute worst growth factor.
-`fbvector` uses a growth factor of 1.5. That does not impede good
-performance at small sizes because of the way `fbvector`
-cooperates with jemalloc (below).
+about how the memory allocator works: the freed chunks must be adjacent
+and coalesced into one block, and real allocators differ. Still, you
+don't want a growth factor that rules out reuse entirely. An empty
+`fbvector` grows to 64 bytes' worth of elements (at least one). After
+that, it doubles its capacity while the capacity is below 4096 bytes,
+grows it by 1.5 up to 128 KiB (4096 * 32 bytes), and doubles it above
+that. Blocks of 4096 bytes or more can grow in place under jemalloc, and
+`fbvector` tries that before it reallocates (below).
 
 ### The jemalloc Connection
 ***
