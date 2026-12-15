@@ -33,9 +33,15 @@ namespace {
  * DetachedReadCallback
  */
 
+// Bytes received after an error follow a gap in the stream, so the first error
+// ends the collected data. Only recvEOF(), from the request's final completion,
+// completes the callback.
 class DetachedReadCallback : public IoUringRecvCallback {
  public:
   void recvSuccess(std::unique_ptr<IOBuf> data) override {
+    if (data_.err != 0) {
+      return;
+    }
     if (!data_.data) {
       data_.data = std::move(data);
     } else {
@@ -46,16 +52,21 @@ class DetachedReadCallback : public IoUringRecvCallback {
   void recvSuccessWithCmsgs(
       std::unique_ptr<IOBuf> data,
       detail::IoUringRecvmsgControl control) override {
+    if (data_.err != 0) {
+      return;
+    }
     data_.cmsgReads.push_back(
         IoUringRecvHandle::CmsgRead{std::move(data), std::move(control)});
   }
 
   void recvEOF() noexcept override { done(); }
   void recvErr(
-      int /*err*/,
+      int err,
       std::unique_ptr<const AsyncSocketException> /*exception*/) noexcept
       override {
-    done();
+    if (data_.err == 0) {
+      data_.err = err;
+    }
   }
   void recvBuffersScarce(bool /*scarce*/) noexcept override {}
 
@@ -69,7 +80,28 @@ class DetachedReadCallback : public IoUringRecvCallback {
  private:
   IoUringRecvHandle::PendingReadData data_;
 };
+
+AsyncSocketException detachedRecvError(int err) {
+  return AsyncSocketException(
+      AsyncSocketException::INTERNAL_ERROR,
+      "recv() failed while the receive handle was detached",
+      err);
+}
 } // namespace
+
+// Only accessed on the EventBase thread the handle was attached to when the
+// token was created. The handle invalidates it before leaving that thread.
+class IoUringRecvHandle::PendingReadToken {
+ public:
+  explicit PendingReadToken(IoUringRecvHandle* handle) : handle_(handle) {}
+
+  IoUringRecvHandle* getHandle() const noexcept { return handle_; }
+
+  void invalidate() noexcept { handle_ = nullptr; }
+
+ private:
+  IoUringRecvHandle* handle_;
+};
 
 /*
  * RecvRequest
@@ -155,12 +187,24 @@ class IoUringRecvHandle::RecvRequest
 
     if (cqe->res > 0) {
       completeRecv(cqe);
+    } else if (cqe->res < 0 && cqe->res != -ECANCELED && cqe->res != -ENOBUFS) {
+      recvErr(-cqe->res);
     }
 
     if (!(cqe->flags & IORING_CQE_F_MORE)) {
-      handle_->onRecvEOF();
+      recvEOF();
       destroy();
     }
+  }
+
+  // Must be followed by IoUringBackend::cancel(), which routes every later
+  // completion to callbackCancelled(), so callback() never sees a null handle_.
+  void detach(IoUringRecvCallback* callback) {
+    CHECK(handle_);
+    CHECK(callback);
+    detachedCallback_ = callback;
+    handle_ = nullptr;
+    handleGuard_ = nullptr;
   }
 
  protected:
@@ -199,11 +243,59 @@ class IoUringRecvHandle::RecvRequest
     if (bufferPool_) {
       const auto* rcqe = (struct io_uring_zcrx_cqe*)(cqe + 1);
       auto result = bufferPool_->getIoBuf(cqe, rcqe);
-      handle_->onBuffersScarce(result.isScarce);
-      handle_->onRecvComplete(std::move(result.buffer));
+      recvBuffersScarce(result.isScarce);
+      recvSuccess(std::move(result.buffer));
       return;
     }
-    handle_->onRecvComplete(getData(cqe));
+    recvSuccess(getData(cqe));
+  }
+
+  void recvSuccess(std::unique_ptr<IOBuf> data) {
+    if (handle_) {
+      handle_->onRecvComplete(std::move(data));
+    } else {
+      CHECK(detachedCallback_);
+      detachedCallback_->recvSuccess(std::move(data));
+    }
+  }
+
+  void recvEOF() {
+    if (handle_) {
+      handle_->onRecvEOF();
+    } else {
+      auto* callback = std::exchange(detachedCallback_, nullptr);
+      CHECK(callback);
+      callback->recvEOF();
+    }
+  }
+
+  void recvBuffersScarce(bool scarce) {
+    if (handle_) {
+      handle_->onBuffersScarce(scarce);
+    } else {
+      CHECK(detachedCallback_);
+      detachedCallback_->recvBuffersScarce(scarce);
+    }
+  }
+
+  void recvSuccessWithCmsgs(
+      std::unique_ptr<IOBuf> data, detail::IoUringRecvmsgControl control) {
+    if (handle_) {
+      handle_->onRecvCompleteWithCmsgs(std::move(data), std::move(control));
+    } else {
+      CHECK(detachedCallback_);
+      detachedCallback_->recvSuccessWithCmsgs(
+          std::move(data), std::move(control));
+    }
+  }
+
+  void recvErr(int err) {
+    if (handle_) {
+      handle_->onRecvErr(err);
+    } else {
+      CHECK(detachedCallback_);
+      detachedCallback_->recvErr(err, nullptr);
+    }
   }
 
   NetworkSocket fd_;
@@ -228,6 +320,7 @@ class IoUringRecvHandle::RecvRequest
   }
 
   DestructorGuard handleGuard_;
+  IoUringRecvCallback* detachedCallback_{nullptr};
   bool useBundles_{false};
   IoUringZeroCopyBufferPool* bufferPool_{nullptr};
 };
@@ -281,14 +374,14 @@ class IoUringRecvHandle::RecvRequest::RecvmsgRequest final
   void deliverFallbackRecvmsg(const struct io_uring_cqe* cqe) {
     if (cqe->res < 0) {
       fallbackBuffer_.reset();
-      handle_->onRecvErr(-cqe->res);
+      recvErr(-cqe->res);
       return;
     }
 
     if (static_cast<size_t>(cqe->res) > fallbackBuffer_->tailroom() ||
         (fallbackMsgh_.msg_flags & (MSG_TRUNC | MSG_CTRUNC))) {
       fallbackBuffer_.reset();
-      handle_->onRecvErr(EBADMSG);
+      recvErr(EBADMSG);
       return;
     }
 
@@ -299,35 +392,34 @@ class IoUringRecvHandle::RecvRequest::RecvmsgRequest final
             fallbackMsgh_.msg_flags,
             control)) {
       fallbackBuffer_.reset();
-      handle_->onRecvErr(EBADMSG);
+      recvErr(EBADMSG);
       return;
     }
 
     fallbackBuffer_->append(cqe->res);
-    handle_->onRecvCompleteWithCmsgs(
-        std::move(fallbackBuffer_), std::move(control));
+    recvSuccessWithCmsgs(std::move(fallbackBuffer_), std::move(control));
   }
 
   void deliverRecvmsg(const struct io_uring_cqe* cqe) {
     if (!(cqe->flags & IORING_CQE_F_BUFFER)) {
-      handle_->onRecvErr(EBADMSG);
+      recvErr(EBADMSG);
       return;
     }
 
     auto buf = bufferRing_->getIoBuf(cqe);
     if (!buf) {
-      handle_->onRecvErr(EBADMSG);
+      recvErr(EBADMSG);
       return;
     }
 
     detail::IoUringRecvmsgControl control;
     if (!detail::parseIoUringRecvmsg(
             buf, cqe->res, msgh_.msg_namelen, msgh_.msg_controllen, control)) {
-      handle_->onRecvErr(EBADMSG);
+      recvErr(EBADMSG);
       return;
     }
 
-    handle_->onRecvCompleteWithCmsgs(std::move(buf), std::move(control));
+    recvSuccessWithCmsgs(std::move(buf), std::move(control));
   }
 
   static constexpr size_t kDefaultControlLength = CMSG_SPACE(sizeof(uint8_t));
@@ -436,10 +528,16 @@ IoUringRecvHandle::IoUringRecvHandle(
               backend, fd, addr, this, useRecvmsg, recvmsgControlLength)),
       queuedReceivedData_(std::move(other->queuedReceivedData_)),
       queuedCmsgReads_(std::move(other->queuedCmsgReads_)),
-      queuedCmsgReadOffset_(std::exchange(other->queuedCmsgReadOffset_, 0)) {
+      queuedCmsgReadOffset_(std::exchange(other->queuedCmsgReadOffset_, 0)),
+      recvErr_(std::exchange(other->recvErr_, 0)),
+      recvErrDelivered_(std::exchange(other->recvErrDelivered_, false)) {
   if (other->pendingRead_.has_value()) {
     setPendingRead(evb, std::move(*other->pendingRead_));
   }
+}
+
+IoUringRecvHandle::~IoUringRecvHandle() {
+  invalidatePendingReadToken();
 }
 
 bool IoUringRecvHandle::update(uint16_t eventFlags) {
@@ -481,10 +579,17 @@ void IoUringRecvHandle::drainCompletedReads() {
       queuedCmsgReads_.begin(),
       queuedCmsgReads_.begin() + queuedCmsgReadOffset_);
   queuedCmsgReadOffset_ = 0;
+
+  if (recvErr_ != 0 && !recvErrDelivered_ && readEnabled_ && recvCallback_ &&
+      queuedCmsgReads_.empty()) {
+    recvErrDelivered_ = true;
+    recvCallback_->recvErr(recvErr_, nullptr);
+  }
 }
 
 void IoUringRecvHandle::detachEventBase() {
   CHECK_NE(backend_, nullptr);
+  invalidatePendingReadToken();
 
   if (request_->inFlight()) {
     auto* drc = new DetachedReadCallback();
@@ -498,6 +603,9 @@ void IoUringRecvHandle::detachEventBase() {
                 return std::move(currRead).deferValue(
                     [data = std::move(prevData)](
                         PendingReadData&& currData) mutable {
+                      if (data.err != 0) {
+                        return std::move(data);
+                      }
                       if (!data.data) {
                         data.data = std::move(currData.data);
                       } else if (currData.data) {
@@ -507,6 +615,7 @@ void IoUringRecvHandle::detachEventBase() {
                           data.cmsgReads.end(),
                           std::make_move_iterator(currData.cmsgReads.begin()),
                           std::make_move_iterator(currData.cmsgReads.end()));
+                      data.err = currData.err;
                       return std::move(data);
                     });
               });
@@ -514,13 +623,13 @@ void IoUringRecvHandle::detachEventBase() {
       pendingRead_ = std::move(thisPendingRead);
     }
 
+    request_->detach(drc);
     backend_->cancel(request_.release());
-    recvCallback_ = drc;
   } else {
     request_.reset();
-    recvCallback_ = nullptr;
   }
 
+  recvCallback_ = nullptr;
   backend_ = nullptr;
 }
 
@@ -536,6 +645,9 @@ IoUringRecvHandle::PendingRead IoUringRecvHandle::takeDetachedData() {
         AsyncSocketException::INVALID_STATE,
         "switching a receive with ancillary data to EventHandler mode is "
         "unsupported"));
+  }
+  if (recvErr_ != 0) {
+    return makeSemiFuture<std::unique_ptr<IOBuf>>(detachedRecvError(recvErr_));
   }
   auto queuedData = std::move(queuedReceivedData_);
   if (!pendingRead_) {
@@ -553,6 +665,9 @@ IoUringRecvHandle::PendingRead IoUringRecvHandle::takeDetachedData() {
               "switching a receive with ancillary data to EventHandler mode "
               "is unsupported");
         }
+        if (pendingData.err != 0) {
+          throw detachedRecvError(pendingData.err);
+        }
         if (!queuedData) {
           return std::move(pendingData.data);
         }
@@ -564,7 +679,8 @@ IoUringRecvHandle::PendingRead IoUringRecvHandle::takeDetachedData() {
 }
 
 void IoUringRecvHandle::cancel() {
-  if (request_->inFlight()) {
+  invalidatePendingReadToken();
+  if (request_ && request_->inFlight()) {
     request_->setEventBase(nullptr);
     backend_->cancel(request_.release());
   } else {
@@ -577,15 +693,24 @@ void IoUringRecvHandle::cancel() {
 
 void IoUringRecvHandle::setPendingRead(
     EventBase* evb, PendingReadDataFuture&& prevRead) {
+  CHECK(!pendingReadToken_);
+  pendingReadToken_ = std::make_shared<PendingReadToken>(this);
   pendingRead_ = std::move(prevRead).via(evb).thenValue(
-      [this, evb, dg = DestructorGuard(this)](auto&& prevData) {
-        if (backend_) {
-          evb->add([this, dg = DestructorGuard(this)] {
-            processPendingRead();
-          });
-        }
+      [evb, token = pendingReadToken_](auto&& prevData) {
+        evb->add([token] {
+          if (auto* handle = token->getHandle()) {
+            handle->processPendingRead();
+          }
+        });
         return std::move(prevData);
       });
+}
+
+void IoUringRecvHandle::invalidatePendingReadToken() {
+  if (pendingReadToken_) {
+    pendingReadToken_->invalidate();
+    pendingReadToken_.reset();
+  }
 }
 
 void IoUringRecvHandle::processPendingRead() {
@@ -595,6 +720,7 @@ void IoUringRecvHandle::processPendingRead() {
 
   DestructorGuard dg(this);
   if (pendingRead_->isReady()) {
+    invalidatePendingReadToken();
     auto data = std::move(*pendingRead_).get();
     pendingRead_.reset();
 
@@ -603,6 +729,7 @@ void IoUringRecvHandle::processPendingRead() {
         queuedCmsgReads_.end(),
         std::make_move_iterator(data.cmsgReads.begin()),
         std::make_move_iterator(data.cmsgReads.end()));
+    recvErr_ = data.err;
     drainCompletedReads();
     ensureRecvArmed();
   }
@@ -634,7 +761,7 @@ void IoUringRecvHandle::ensureRecvArmed() {
   }
   CHECK(request_);
 
-  if (!readEnabled_ || pendingRead_ || request_->inFlight()) {
+  if (!readEnabled_ || pendingRead_ || recvErr_ != 0 || request_->inFlight()) {
     return;
   }
 
@@ -652,10 +779,6 @@ void IoUringRecvHandle::onRecvComplete(std::unique_ptr<IOBuf> data) {
   DestructorGuard dg(this);
   if (backend_ == nullptr) {
     CHECK(!request_);
-    if (recvCallback_) {
-      // DetachedReadCallback
-      recvCallback_->recvSuccess(std::move(data));
-    }
     return;
   }
 
@@ -667,10 +790,7 @@ void IoUringRecvHandle::onRecvCompleteWithCmsgs(
     std::unique_ptr<IOBuf> data, detail::IoUringRecvmsgControl control) {
   DestructorGuard dg(this);
   if (backend_ == nullptr) {
-    if (recvCallback_) {
-      // DetachedReadCallback preserves the cmsgs until the handle is cloned.
-      recvCallback_->recvSuccessWithCmsgs(std::move(data), std::move(control));
-    }
+    CHECK(!request_);
     return;
   }
 
@@ -700,6 +820,8 @@ void IoUringRecvHandle::onRecvErr(int err) {
 #else
 
 class IoUringRecvHandle::RecvRequest : public DelayedDestruction {};
+
+IoUringRecvHandle::~IoUringRecvHandle() = default;
 
 IoUringRecvHandle::UniquePtr IoUringRecvHandle::create(
     EventBase* /*evb*/,
@@ -735,6 +857,9 @@ IoUringRecvHandle::IoUringRecvHandle(
   (void)queuedReceivedData_;
   (void)readEnabled_;
   (void)pendingRead_;
+  (void)pendingReadToken_;
+  (void)recvErr_;
+  (void)recvErrDelivered_;
 }
 
 IoUringRecvHandle::IoUringRecvHandle(
@@ -752,6 +877,9 @@ IoUringRecvHandle::IoUringRecvHandle(
   (void)queuedReceivedData_;
   (void)readEnabled_;
   (void)pendingRead_;
+  (void)pendingReadToken_;
+  (void)recvErr_;
+  (void)recvErrDelivered_;
 }
 
 bool IoUringRecvHandle::update(uint16_t /*eventFlags*/) {

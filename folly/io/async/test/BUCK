@@ -137,6 +137,7 @@ fb_dirsync_cpp_unittest(
         "//folly/io:socket_option_map",
         "//folly/io/async:async_base",
         "//folly/io/async:async_socket",
+        "//folly/io/async:io_uring_recv",
         "//folly/io/async:scoped_event_base_thread",
         "//folly/io/async:server_socket",
         "//folly/io/async/testing:async_socket_test_callbacks",

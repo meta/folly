@@ -20,9 +20,13 @@
 #include <sys/types.h>
 
 #include <time.h>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <iostream>
 #include <memory>
+#include <mutex>
+#include <string_view>
 #include <thread>
 
 #include <folly/ExceptionWrapper.h>
@@ -33,6 +37,7 @@
 #include <folly/io/async/AsyncTimeout.h>
 #include <folly/io/async/EventBase.h>
 #include <folly/io/async/IoUringBackend.h>
+#include <folly/io/async/IoUringRecv.h>
 #include <folly/io/async/ScopedEventBaseThread.h>
 #include <folly/io/async/test/AsyncSocketTest.h>
 #include <folly/io/async/test/ConnCallback.h>
@@ -11214,6 +11219,10 @@ TEST_P(
   acceptedSocket->write(
       reinterpret_cast<const uint8_t*>(payload.data()), payload.size());
 
+  // Leave a completed receive in the CQ so detaching must route its bytes
+  // through DetachedReadCallback rather than the original socket callback.
+  ASSERT_TRUE(waitForUnprocessedCqes(evb, 1));
+
   const auto fd = socket->getNetworkSocket();
   const auto originalFlags = fcntl(fd.toFd(), F_GETFL, 0);
   ASSERT_NE(originalFlags, -1);
@@ -11225,9 +11234,9 @@ TEST_P(
   EXPECT_EQ(fcntl(fd.toFd(), F_GETFL, 0), originalFlags);
   ASSERT_EQ(netops::set_socket_non_blocking(fd), 0);
   EXPECT_EQ(nativeCallback.dataRead(), 0);
-  if (drained) {
-    socket->setPreReceivedData(std::move(drained));
-  }
+  ASSERT_NE(drained, nullptr);
+  EXPECT_GT(drained->computeChainDataLength(), 0);
+  socket->setPreReceivedData(std::move(drained));
 
   ReadCallback readinessCallback;
   readinessCallback.dataAvailableCallback = [&] {
@@ -12696,6 +12705,305 @@ TEST_P(AsyncSocketTest, MoveEventBaseWithActiveRead) {
   serverSock->attachEventBase(&evb);
   serverSock->close();
   socket->close();
+}
+
+class EventBaseMoveReadCallback final : public AsyncTransport::ReadCallback {
+ public:
+  void getReadBuffer(void** bufReturn, size_t* lenReturn) override {
+    *bufReturn = buffer_;
+    *lenReturn = sizeof(buffer_);
+  }
+
+  void readDataAvailable(size_t len) noexcept override {
+    recordRead(std::string_view(buffer_, len));
+  }
+
+  bool isBufferMovable() noexcept override { return true; }
+
+  void readBufferAvailable(std::unique_ptr<IOBuf> data) noexcept override {
+    recordRead(data->toString());
+  }
+
+  void readEOF() noexcept override { recordFailure(); }
+
+  void readErr(const AsyncSocketException&) noexcept override {
+    recordFailure();
+  }
+
+  bool waitForBytes(size_t expected) {
+    std::unique_lock lock(mutex_);
+    return cv_.wait_for(
+               lock,
+               std::chrono::seconds(5),
+               [&] { return failed_ || received_.size() >= expected; }) &&
+        !failed_;
+  }
+
+  std::string received() const {
+    std::lock_guard lock(mutex_);
+    return received_;
+  }
+
+ private:
+  void recordRead(std::string_view data) {
+    {
+      std::lock_guard lock(mutex_);
+      received_.append(data);
+    }
+    cv_.notify_all();
+  }
+
+  void recordFailure() {
+    {
+      std::lock_guard lock(mutex_);
+      failed_ = true;
+    }
+    cv_.notify_all();
+  }
+
+  char buffer_[4096]{};
+  mutable std::mutex mutex_;
+  std::condition_variable cv_;
+  std::string received_;
+  bool failed_{false};
+};
+
+TEST(AsyncSocketTest, MoveActiveIoUringReadAcrossEventBaseThreads) {
+  if (!IoUringBackend::isAvailable()) {
+    GTEST_SKIP() << "IoUringBackend not available";
+  }
+  std::unique_ptr<ScopedEventBaseThread> eventBaseThreads[3];
+  eventBaseThreads[0] = std::make_unique<ScopedEventBaseThread>(
+      ioUringEventBaseOptions(ioUringOptionsWithProvidedBuffers),
+      nullptr,
+      "iou_move_0");
+  eventBaseThreads[1] = std::make_unique<ScopedEventBaseThread>(
+      ioUringEventBaseOptions(ioUringOptionsWithProvidedBuffers),
+      nullptr,
+      "iou_move_1");
+  eventBaseThreads[2] = std::make_unique<ScopedEventBaseThread>(
+      ioUringEventBaseOptions(ioUringOptionsWithProvidedBuffers),
+      nullptr,
+      "iou_move_2");
+
+  NetworkSocket fds[2];
+  ASSERT_EQ(netops::socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+
+  EventBaseMoveReadCallback readCallback;
+  AsyncSocket::UniquePtr socket;
+  auto* currentEvb = eventBaseThreads[0]->getEventBase();
+  currentEvb->runInEventBaseThreadAndWait([&] {
+    socket = AsyncSocket::UniquePtr(new AsyncSocket(currentEvb, fds[0]));
+    socket->setReadCB(&readCallback);
+  });
+
+  SCOPE_EXIT {
+    if (socket) {
+      currentEvb->runInEventBaseThreadAndWait([&] {
+        socket->setReadCB(nullptr);
+        socket->closeNow();
+        socket.reset();
+      });
+    }
+    netops::close(fds[1]);
+  };
+
+  std::string sent;
+  auto sendByte = [&] {
+    const char byte = static_cast<char>('a' + sent.size() % 26);
+    if (netops::send(fds[1], &byte, sizeof(byte), 0) != 1) {
+      return false;
+    }
+    sent.push_back(byte);
+    return true;
+  };
+
+  ASSERT_TRUE(sendByte());
+  ASSERT_TRUE(readCallback.waitForBytes(sent.size()));
+
+  // The byte sent just before detaching lands in the receive being cancelled,
+  // in one still pending from an earlier move, or in the socket for the next
+  // EventBase. Every path must keep the stream in order.
+  size_t currentIndex = 0;
+  auto moveToNextEventBase = [&] {
+    bool detached = false;
+    currentEvb->runInEventBaseThreadAndWait([&] {
+      socket->setReadCB(nullptr);
+      if (sendByte() && socket->isDetachable()) {
+        socket->detachEventBase();
+        detached = true;
+      }
+    });
+    if (!detached) {
+      return false;
+    }
+
+    currentIndex = (currentIndex + 1) % 3;
+    currentEvb = eventBaseThreads[currentIndex]->getEventBase();
+    currentEvb->runInEventBaseThreadAndWait([&] {
+      socket->attachEventBase(currentEvb);
+      socket->setReadCB(&readCallback);
+    });
+    return true;
+  };
+
+  constexpr size_t kNumMoveCycles = 500;
+  for (size_t i = 0; i < kNumMoveCycles; ++i) {
+    ASSERT_TRUE(moveToNextEventBase());
+    ASSERT_TRUE(moveToNextEventBase());
+    ASSERT_TRUE(sendByte());
+    ASSERT_TRUE(readCallback.waitForBytes(sent.size()))
+        << "failed after EventBase move cycle " << i;
+  }
+  EXPECT_EQ(sent, readCallback.received());
+}
+
+TEST(
+    AsyncSocketTest,
+    MoveIoUringReadWithCompletedReceiveAcrossEventBaseThreads) {
+  if (!IoUringBackend::isAvailable()) {
+    GTEST_SKIP() << "IoUringBackend not available";
+  }
+  ScopedEventBaseThread sourceThread(
+      ioUringEventBaseOptions(ioUringOptionsWithProvidedBuffers),
+      nullptr,
+      "iou_source");
+  ScopedEventBaseThread targetThread(
+      ioUringEventBaseOptions(ioUringOptionsWithProvidedBuffers),
+      nullptr,
+      "iou_target");
+
+  NetworkSocket fds[2];
+  ASSERT_EQ(netops::socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+
+  EventBaseMoveReadCallback readCallback;
+  AsyncSocket::UniquePtr socket;
+  auto* currentEvb = sourceThread.getEventBase();
+  currentEvb->runInEventBaseThreadAndWait([&] {
+    socket = AsyncSocket::UniquePtr(new AsyncSocket(currentEvb, fds[0]));
+    socket->setReadCB(&readCallback);
+  });
+
+  SCOPE_EXIT {
+    currentEvb->runInEventBaseThreadAndWait([&] {
+      socket->setReadCB(nullptr);
+      socket->closeNow();
+      socket.reset();
+    });
+    netops::close(fds[1]);
+  };
+
+  std::string sent = "a";
+  ASSERT_EQ(
+      netops::send(fds[1], sent.data(), sent.size(), 0),
+      static_cast<ssize_t>(sent.size()));
+  ASSERT_TRUE(readCallback.waitForBytes(sent.size()));
+
+  // Leave the completion in the source CQ so that only the detached request
+  // can deliver these bytes, from the source thread, after the socket moved.
+  constexpr std::string_view kCompletedBeforeDetach = "completed before detach";
+  bool detached = false;
+  currentEvb->runInEventBaseThreadAndWait([&] {
+    socket->setReadCB(nullptr);
+    if (netops::send(
+            fds[1],
+            kCompletedBeforeDetach.data(),
+            kCompletedBeforeDetach.size(),
+            0) == static_cast<ssize_t>(kCompletedBeforeDetach.size()) &&
+        waitForUnprocessedCqes(*currentEvb, 1) && socket->isDetachable()) {
+      socket->detachEventBase();
+      detached = true;
+    }
+  });
+  ASSERT_TRUE(detached);
+  sent.append(kCompletedBeforeDetach);
+
+  currentEvb = targetThread.getEventBase();
+  currentEvb->runInEventBaseThreadAndWait([&] {
+    socket->attachEventBase(currentEvb);
+    socket->setReadCB(&readCallback);
+  });
+
+  ASSERT_TRUE(readCallback.waitForBytes(sent.size()));
+  EXPECT_EQ(sent, readCallback.received());
+}
+
+TEST_P(
+    AsyncSocketIoUringTest,
+    AsyncDetachFdFailsWhenCancelledReceiveEndsWithError) {
+  NetworkSocket fds[2];
+  ASSERT_EQ(netops::socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+
+  EventBase& evb = getEventBase();
+  auto socket = AsyncSocket::newSocket(&evb, fds[0]);
+  TrackingMovableReadCallback nativeCallback;
+  socket->setReadCB(&nativeCallback);
+  evb.loopOnce(EVLOOP_NONBLOCK);
+
+  // Closing a peer that has unread data resets the socket after it reads what
+  // the peer sent. Leave both completions unprocessed so that the receive
+  // cancelled by asyncDetachFd() delivers them.
+  constexpr std::string_view kPayload = "sent before the reset";
+  ASSERT_EQ(netops::send(fds[0], "x", 1, 0), 1);
+  ASSERT_EQ(
+      netops::send(fds[1], kPayload.data(), kPayload.size(), 0),
+      static_cast<ssize_t>(kPayload.size()));
+  ASSERT_EQ(netops::close(fds[1]), 0);
+  ASSERT_TRUE(waitForUnprocessedCqes(evb, 2));
+
+  TestAsyncDetachFdCallback detachCallback(&evb);
+  socket->asyncDetachFd(&detachCallback);
+  if (!detachCallback.called) {
+    evb.loop();
+  }
+
+  ASSERT_TRUE(detachCallback.called);
+  ASSERT_NE(detachCallback.error, nullptr);
+  EXPECT_EQ(detachCallback.error->getErrno(), ECONNRESET);
+  EXPECT_EQ(nativeCallback.dataRead(), 0);
+  EXPECT_EQ(fcntl(fds[0].toFd(), F_GETFD), -1);
+}
+
+class MockIoUringRecvCallback : public IoUringRecvCallback {
+ public:
+  MOCK_METHOD(void, recvSuccess, (std::unique_ptr<IOBuf>), (override));
+  MOCK_METHOD(void, recvEOF, (), (noexcept, override));
+  MOCK_METHOD(
+      void,
+      recvErr,
+      (int, std::unique_ptr<const AsyncSocketException>),
+      (noexcept, override));
+  MOCK_METHOD(void, recvBuffersScarce, (bool), (noexcept, override));
+};
+
+TEST_P(AsyncSocketIoUringTest, CancelDetachedIoUringRecvHandleWithReadArmed) {
+  NetworkSocket sockets[2];
+  ASSERT_EQ(netops::socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), 0);
+  SCOPE_EXIT {
+    netops::close(sockets[0]);
+    netops::close(sockets[1]);
+  };
+
+  auto& eventBase = getEventBase();
+  StrictMock<MockIoUringRecvCallback> callback;
+  auto handle = IoUringRecvHandle::create(
+      &eventBase, sockets[0], SocketAddress{}, &callback);
+  ASSERT_NE(handle, nullptr);
+  ASSERT_TRUE(handle->update(EventHandler::READ));
+  handle->submit();
+  eventBase.loopOnce(EVLOOP_NONBLOCK);
+
+  handle->detachEventBase();
+  handle->cancel();
+  auto pendingRead = handle->takeDetachedData();
+  handle.reset();
+
+  EXPECT_EQ(
+      std::move(pendingRead)
+          .via(&eventBase)
+          .within(std::chrono::seconds(5))
+          .getVia(&eventBase),
+      nullptr);
 }
 
 TEST_P(AsyncSocketTest, MoveEventBaseWithReadCallbackCleared) {

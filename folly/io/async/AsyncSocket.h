@@ -635,6 +635,10 @@ class AsyncSocket
    *
    * Fails with INVALID_STATE if the socket is not established. On failure the
    * socket is left unchanged.
+   *
+   * Fails after the descriptor is detached if the cancelled receive returned
+   * ancillary data or ended with an error, since the unread bytes can no
+   * longer be handed over intact. The descriptor is closed in that case.
    */
   void asyncDetachFd(AsyncDetachFdCallback* callback);
 

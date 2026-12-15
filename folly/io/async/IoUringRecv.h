@@ -65,6 +65,8 @@ class IoUringRecvHandle : public DelayedDestruction {
   struct PendingReadData {
     std::unique_ptr<IOBuf> data;
     std::vector<CmsgRead> cmsgReads;
+    // errno of the receive error that followed `data` and `cmsgReads`, or 0.
+    int err{0};
   };
 
   using UniquePtr = std::unique_ptr<IoUringRecvHandle, Destructor>;
@@ -99,6 +101,12 @@ class IoUringRecvHandle : public DelayedDestruction {
   using PendingReadDataFuture = SemiFuture<PendingReadData>;
   using PendingReadDataFutureMaybe = Optional<PendingReadDataFuture>;
 
+  ~IoUringRecvHandle() override;
+  IoUringRecvHandle(const IoUringRecvHandle&) = delete;
+  IoUringRecvHandle& operator=(const IoUringRecvHandle&) = delete;
+  IoUringRecvHandle(IoUringRecvHandle&&) = delete;
+  IoUringRecvHandle& operator=(IoUringRecvHandle&&) = delete;
+
   explicit IoUringRecvHandle(
       IoUringBackend* backend,
       NetworkSocket fd,
@@ -118,6 +126,7 @@ class IoUringRecvHandle : public DelayedDestruction {
       size_t recvmsgControlLength);
 
   void setPendingRead(EventBase* evb, PendingReadDataFuture&& future);
+  void invalidatePendingReadToken();
   void processPendingRead();
   void appendQueuedData(std::unique_ptr<IOBuf> data);
   void appendQueuedCmsgData(
@@ -126,6 +135,7 @@ class IoUringRecvHandle : public DelayedDestruction {
   void ensureRecvArmed();
 
   class RecvRequest;
+  class PendingReadToken;
 
   void onRecvComplete(std::unique_ptr<IOBuf> data);
   void onRecvCompleteWithCmsgs(
@@ -142,8 +152,13 @@ class IoUringRecvHandle : public DelayedDestruction {
   std::unique_ptr<IOBuf> queuedReceivedData_;
   std::vector<CmsgRead> queuedCmsgReads_;
   size_t queuedCmsgReadOffset_{0};
+  // Error that ended a detached read. It is delivered after the data queued
+  // before it, and the handle never arms another receive.
+  int recvErr_{0};
+  bool recvErrDelivered_{false};
   bool readEnabled_{false};
   PendingReadDataFutureMaybe pendingRead_{folly::none};
+  std::shared_ptr<PendingReadToken> pendingReadToken_;
 };
 
 } // namespace folly

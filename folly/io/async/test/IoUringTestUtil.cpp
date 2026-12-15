@@ -54,6 +54,27 @@ std::unique_ptr<EventBase> makeIoUringEventBase(
       });
 }
 
+EventBase::Options ioUringEventBaseOptions(
+    IoUringBackend::Options (*makeOptions)()) {
+  return EventBase::Options{}.setBackendFactory(
+      [makeOptions]() -> std::unique_ptr<EventBaseBackendBase> {
+        return detail::retryTransientIoUringSetup<IoUringBackend::OutOfMemory>(
+            [makeOptions] {
+              return std::make_unique<IoUringBackend>(makeOptions());
+            });
+      });
+}
+
+bool waitForUnprocessedCqes(EventBase& evb, unsigned count) {
+  auto* backend =
+      CHECK_NOTNULL(dynamic_cast<IoUringBackend*>(evb.getBackend()));
+  io_uring_cqe* cqe = nullptr;
+  struct __kernel_timespec timeout{};
+  timeout.tv_sec = 5;
+  return ::io_uring_wait_cqes(
+             backend->ioRingPtr(), &cqe, count, &timeout, nullptr) == 0;
+}
+
 IoUringBackend::IoUringStats ioUringStats(EventBase& evb) {
   return CHECK_NOTNULL(dynamic_cast<IoUringBackend*>(evb.getBackend()))
       ->getAndResetStats();

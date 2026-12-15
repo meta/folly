@@ -922,20 +922,30 @@ void AsyncSocket::asyncDetachFd(AsyncDetachFdCallback* callback) {
   folly::futures::detachOn(
       eventBase_,
       std::move(pendingData)
-          .deferValue(
-              [callback,
-               fd,
-               unread = std::move(unread),
-               recvHandle = std::move(recvHandle)](
-                  std::unique_ptr<IOBuf> received) mutable {
-                static_cast<void>(recvHandle);
-                if (!unread) {
-                  unread = std::move(received);
-                } else if (received) {
-                  unread->appendToChain(std::move(received));
-                }
-                callback->fdDetached(fd, std::move(unread));
-              }));
+          .defer([callback,
+                  fd,
+                  unread = std::move(unread),
+                  recvHandle = std::move(recvHandle)](
+                     Try<std::unique_ptr<IOBuf>>&& received) mutable {
+            static_cast<void>(recvHandle);
+            if (received.hasException()) {
+              netops::close(fd);
+              const auto* ex =
+                  received.exception().get_exception<AsyncSocketException>();
+              callback->fdDetachFail(
+                  ex ? *ex
+                     : AsyncSocketException(
+                           AsyncSocketException::UNKNOWN,
+                           received.exception().what().toStdString()));
+              return;
+            }
+            if (!unread) {
+              unread = std::move(*received);
+            } else if (*received) {
+              unread->appendToChain(std::move(*received));
+            }
+            callback->fdDetached(fd, std::move(unread));
+          }));
 }
 
 SemiFuture<std::unique_ptr<IOBuf>>

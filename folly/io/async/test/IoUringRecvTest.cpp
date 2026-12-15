@@ -18,6 +18,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <folly/ScopeGuard.h>
@@ -61,7 +62,10 @@ class RecordingRecvCallback final : public IoUringRecvCallback {
       detail::IoUringRecvmsgControl /*control*/) override {
     recordData(std::move(data));
   }
-  void recvEOF() noexcept override { evb_->terminateLoopSoon(); }
+  void recvEOF() noexcept override {
+    eof = true;
+    evb_->terminateLoopSoon();
+  }
   void recvErr(
       int err,
       std::unique_ptr<const AsyncSocketException> /*exception*/) noexcept
@@ -73,6 +77,7 @@ class RecordingRecvCallback final : public IoUringRecvCallback {
 
   std::vector<std::unique_ptr<IOBuf>> receivedData;
   int recvError{0};
+  bool eof{false};
 
  private:
   void recordData(std::unique_ptr<IOBuf> data) {
@@ -191,6 +196,75 @@ TEST_F(IoUringRecvTest, CloneRejectsBufferlessBackend) {
           std::move(other),
           true));
 }
+
+class IoUringRecvDetachedTest
+    : public test::IoUringTest,
+      public ::testing::WithParamInterface<bool> {};
+
+TEST_P(IoUringRecvDetachedTest, CloneDeliversErrorAfterDataReceivedDetached) {
+  const bool useRecvmsg = GetParam();
+  auto evb =
+      test::makeIoUringEventBase(test::ioUringOptionsWithProvidedBuffers);
+  NetworkSocket sockets[2];
+  ASSERT_EQ(0, netops::socketpair(AF_UNIX, SOCK_STREAM, 0, sockets));
+  SCOPE_EXIT {
+    if (sockets[0] != NetworkSocket()) {
+      netops::close(sockets[0]);
+    }
+    netops::close(sockets[1]);
+  };
+
+  RecordingRecvCallback sourceCallback(evb.get());
+  auto source = IoUringRecvHandle::create(
+      evb.get(), sockets[1], SocketAddress{}, &sourceCallback, useRecvmsg);
+  ASSERT_NE(nullptr, source);
+  ASSERT_TRUE(source->update(EventHandler::READ));
+  source->submit();
+  evb->loopOnce(EVLOOP_NONBLOCK);
+
+  // Closing a peer that has unread data resets the receiver after it reads
+  // what the peer sent. Leave both completions unprocessed so that the
+  // detached request delivers them.
+  constexpr std::string_view kPayload = "sent before the reset";
+  ASSERT_EQ(1, netops::send(sockets[1], "x", 1, 0));
+  ASSERT_EQ(
+      static_cast<ssize_t>(kPayload.size()),
+      netops::send(sockets[0], kPayload.data(), kPayload.size(), 0));
+  ASSERT_EQ(0, netops::close(std::exchange(sockets[0], NetworkSocket())));
+  ASSERT_TRUE(test::waitForUnprocessedCqes(*evb, 2));
+
+  source->detachEventBase();
+  RecordingRecvCallback targetCallback(evb.get());
+  auto target = IoUringRecvHandle::clone(
+      evb.get(),
+      sockets[1],
+      SocketAddress{},
+      &targetCallback,
+      std::move(source),
+      useRecvmsg);
+  ASSERT_NE(nullptr, target);
+  ASSERT_TRUE(target->update(EventHandler::READ));
+  evb->loop();
+
+  EXPECT_TRUE(sourceCallback.receivedData.empty());
+  ASSERT_EQ(1, targetCallback.receivedData.size());
+  EXPECT_EQ(kPayload, targetCallback.receivedData[0]->toString());
+  EXPECT_EQ(ECONNRESET, targetCallback.recvError);
+
+  // A receive armed after the error would complete on the reset socket.
+  evb->loopOnce(EVLOOP_NONBLOCK);
+  EXPECT_EQ(1, targetCallback.receivedData.size());
+  EXPECT_FALSE(targetCallback.eof);
+  target->cancel();
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    RecvModes,
+    IoUringRecvDetachedTest,
+    ::testing::Bool(),
+    [](const ::testing::TestParamInfo<bool>& info) {
+      return info.param ? "Recvmsg" : "Recv";
+    });
 
 } // namespace
 #endif

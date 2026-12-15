@@ -41,6 +41,15 @@ IoUringBackend::Options ioUringOptionsWithProvidedBuffers();
 std::unique_ptr<EventBase> makeIoUringEventBase(
     IoUringBackend::Options (*makeOptions)());
 
+// The same, for an EventBase that ScopedEventBaseThread creates on its thread.
+EventBase::Options ioUringEventBaseOptions(
+    IoUringBackend::Options (*makeOptions)());
+
+// Waits up to five seconds until the ring of `evb` holds at least `count`
+// completions that the backend has not processed yet. Must be called on the
+// thread that runs `evb`.
+bool waitForUnprocessedCqes(EventBase& evb, unsigned count);
+
 IoUringBackend::IoUringStats ioUringStats(EventBase& evb);
 
 std::string makePayload(size_t len);
