@@ -106,8 +106,8 @@ static uint32_t gf_multiply_crc32_hw(uint64_t crc1, uint64_t crc2, uint32_t) {
   return _mm_cvtsi128_si32(_mm_srli_si128(_mm_xor_si128(res3, res1), 4));
 }
 
-#elif FOLLY_NEON && FOLLY_ARM_FEATURE_CRC32 && FOLLY_ARM_FEATURE_AES && \
-    FOLLY_ARM_FEATURE_SHA2
+#elif FOLLY_AARCH64 && FOLLY_NEON && FOLLY_ARM_FEATURE_CRC32 && \
+    FOLLY_ARM_FEATURE_AES && FOLLY_ARM_FEATURE_SHA2
 
 // gf_multiply_crc32c_hw and fg_multiply_crc32_hw are defined in
 // external/nvidia/hash/detail/Crc32cCombineDetail-inl.h

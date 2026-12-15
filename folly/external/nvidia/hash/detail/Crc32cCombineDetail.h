@@ -17,8 +17,10 @@
 
 #include <folly/Portability.h>
 
-#if FOLLY_NEON && FOLLY_ARM_FEATURE_CRC32 && FOLLY_ARM_FEATURE_AES && \
-    FOLLY_ARM_FEATURE_SHA2
+// poly128_t and vmull_p64 are AArch64-only, even when AArch32 reports the
+// crypto extensions.
+#if FOLLY_AARCH64 && FOLLY_NEON && FOLLY_ARM_FEATURE_CRC32 && \
+    FOLLY_ARM_FEATURE_AES && FOLLY_ARM_FEATURE_SHA2
 
 #include <arm_acle.h>
 #include <arm_neon.h>
