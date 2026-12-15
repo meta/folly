@@ -17,8 +17,8 @@
 // Lookup throughput of sorted_vector_map / sorted_vector_set.  In the first
 // rows each iteration is one independent lookup of a pseudo-random key.  Hits
 // look up stored keys; misses look up keys that sort between stored keys.  The
-// last rows compare find(key) with find(sorted_vector_branching, key), the
-// branching search, on the same maps and access patterns.
+// last rows compare find(key) with find(sorted_vector_branch_free, key) on the
+// same maps and access patterns.
 
 #include <folly/container/sorted_vector_types.h>
 
@@ -137,12 +137,10 @@ void mapFindStringMiss(size_t iters, size_t size) {
   mapFind<std::string>(iters, size, false, stringKey);
 }
 
-// Default search vs find(sorted_vector_branching, key), the branching search.
+// Default branching `find` vs `find(sorted_vector_branch_free, key)`.
 //
-// Each pair of rows runs identical lookups on the same map objects: first with
-// find(key), which takes the branch-free search for these scalar keys, then
-// with find(sorted_vector_branching, key).  The relative column is the speed of
-// the branching search: above 100% means it is faster.
+// Each pair uses the same maps and lookup sequence. Above 100% in the relative
+// column means the branch-free search is faster.
 //
 // - hotRandomKey: one map in cache, uniformly random keys.
 // - hotSameKey: one map in cache with 512-byte values, looked up with the same
@@ -159,16 +157,16 @@ void mapFindStringMiss(size_t iters, size_t size) {
 // Run with --bm_slice_usec=200000 (or --bm_mode=adaptive --bm_max_secs=20) so
 // that each trial averages many lookups.
 
-template <bool kBranching, typename Map, typename Key>
+template <bool kBranchFree, typename Map, typename Key>
 typename Map::const_iterator lookup(const Map& map, const Key& key) {
-  if constexpr (kBranching) {
-    return map.find(folly::sorted_vector_branching, key);
+  if constexpr (kBranchFree) {
+    return map.find(folly::sorted_vector_branch_free, key);
   } else {
     return map.find(key);
   }
 }
 
-template <bool kBranching>
+template <bool kBranchFree>
 void hotRandomKey(size_t iters, size_t size) {
   folly::BenchmarkSuspender suspender;
   folly::sorted_vector_map<uint32_t, uint32_t> map;
@@ -179,7 +177,7 @@ void hotRandomKey(size_t iters, size_t size) {
   auto const keys = lookupKeys<uint32_t>(size, true, intKey);
   suspender.dismiss();
   runLookups(iters, map, keys, [](const auto& m, uint32_t key) {
-    auto it = lookup<kBranching>(m, key);
+    auto it = lookup<kBranchFree>(m, key);
     return it == m.end() ? 0 : it->second;
   });
 }
@@ -190,7 +188,7 @@ struct LargeValue {
 };
 static_assert(sizeof(LargeValue) == 512);
 
-template <bool kBranching, bool kDependent>
+template <bool kBranchFree, bool kDependent>
 void hotSameKey(size_t iters, size_t size) {
   folly::BenchmarkSuspender suspender;
   folly::sorted_vector_map<uint32_t, LargeValue> map;
@@ -205,7 +203,7 @@ void hotSameKey(size_t iters, size_t size) {
   size_t sum = 0;
   size_t pos = 0;
   for (size_t i = 0; i < iters; ++i) {
-    auto it = lookup<kBranching>(map, keys[pos]);
+    auto it = lookup<kBranchFree>(map, keys[pos]);
     size_t const value = it == map.end() ? 0 : it->second.value;
     sum += value + 1;
     pos = (pos + 1 + (kDependent ? value : 0)) % kLookups;
@@ -276,7 +274,7 @@ const ColdMaps& coldMaps(size_t size) {
   return *pools.back().second;
 }
 
-template <bool kBranching, bool kRandomKey, bool kDependent>
+template <bool kBranchFree, bool kRandomKey, bool kDependent>
 void coldMapLookups(size_t iters, size_t size) {
   folly::BenchmarkSuspender suspender;
   auto const& pool = coldMaps(size);
@@ -285,7 +283,7 @@ void coldMapLookups(size_t iters, size_t size) {
   size_t pos = 0;
   for (size_t i = 0; i < iters; ++i) {
     auto const& map = pool.maps[pool.order[pos]];
-    auto it = lookup<kBranching>(
+    auto it = lookup<kBranchFree>(
         map, kRandomKey ? pool.randomKeys[pos] : pool.sameKey);
     bool const hit = it != map.end();
     // Records are zero, so `next` is 0, but it depends on the result.
@@ -299,37 +297,37 @@ void coldMapLookups(size_t iters, size_t size) {
 void hotRandomKeyDefault(size_t iters, size_t size) {
   hotRandomKey<false>(iters, size);
 }
-void hotRandomKeyBranching(size_t iters, size_t size) {
+void hotRandomKeyBranchFree(size_t iters, size_t size) {
   hotRandomKey<true>(iters, size);
 }
 void hotSameKeyDefault(size_t iters, size_t size) {
   hotSameKey<false, false>(iters, size);
 }
-void hotSameKeyBranching(size_t iters, size_t size) {
+void hotSameKeyBranchFree(size_t iters, size_t size) {
   hotSameKey<true, false>(iters, size);
 }
 void hotSameKeyDependentDefault(size_t iters, size_t size) {
   hotSameKey<false, true>(iters, size);
 }
-void hotSameKeyDependentBranching(size_t iters, size_t size) {
+void hotSameKeyDependentBranchFree(size_t iters, size_t size) {
   hotSameKey<true, true>(iters, size);
 }
 void coldMapsDefault(size_t iters, size_t size) {
   coldMapLookups<false, false, false>(iters, size);
 }
-void coldMapsBranching(size_t iters, size_t size) {
+void coldMapsBranchFree(size_t iters, size_t size) {
   coldMapLookups<true, false, false>(iters, size);
 }
 void coldMapsDependentDefault(size_t iters, size_t size) {
   coldMapLookups<false, false, true>(iters, size);
 }
-void coldMapsDependentBranching(size_t iters, size_t size) {
+void coldMapsDependentBranchFree(size_t iters, size_t size) {
   coldMapLookups<true, false, true>(iters, size);
 }
 void coldMapsRandomKeyDefault(size_t iters, size_t size) {
   coldMapLookups<false, true, false>(iters, size);
 }
-void coldMapsRandomKeyBranching(size_t iters, size_t size) {
+void coldMapsRandomKeyBranchFree(size_t iters, size_t size) {
   coldMapLookups<true, true, false>(iters, size);
 }
 
@@ -382,25 +380,25 @@ BENCHMARK_PARAM(setEqualRange, 65536)
 BENCHMARK_PARAM(setEqualRange, 1048576)
 BENCHMARK_DRAW_LINE();
 BENCHMARK_PARAM(hotRandomKeyDefault, 16)
-BENCHMARK_RELATIVE_PARAM(hotRandomKeyBranching, 16)
+BENCHMARK_RELATIVE_PARAM(hotRandomKeyBranchFree, 16)
 BENCHMARK_PARAM(hotRandomKeyDefault, 2048)
-BENCHMARK_RELATIVE_PARAM(hotRandomKeyBranching, 2048)
+BENCHMARK_RELATIVE_PARAM(hotRandomKeyBranchFree, 2048)
 BENCHMARK_PARAM(hotRandomKeyDefault, 65536)
-BENCHMARK_RELATIVE_PARAM(hotRandomKeyBranching, 65536)
+BENCHMARK_RELATIVE_PARAM(hotRandomKeyBranchFree, 65536)
 BENCHMARK_DRAW_LINE();
 BENCHMARK_PARAM(hotSameKeyDefault, 128)
-BENCHMARK_RELATIVE_PARAM(hotSameKeyBranching, 128)
+BENCHMARK_RELATIVE_PARAM(hotSameKeyBranchFree, 128)
 BENCHMARK_PARAM(hotSameKeyDefault, 1530)
-BENCHMARK_RELATIVE_PARAM(hotSameKeyBranching, 1530)
+BENCHMARK_RELATIVE_PARAM(hotSameKeyBranchFree, 1530)
 BENCHMARK_PARAM(hotSameKeyDependentDefault, 1530)
-BENCHMARK_RELATIVE_PARAM(hotSameKeyDependentBranching, 1530)
+BENCHMARK_RELATIVE_PARAM(hotSameKeyDependentBranchFree, 1530)
 BENCHMARK_DRAW_LINE();
 BENCHMARK_PARAM(coldMapsDefault, 79)
-BENCHMARK_RELATIVE_PARAM(coldMapsBranching, 79)
+BENCHMARK_RELATIVE_PARAM(coldMapsBranchFree, 79)
 BENCHMARK_PARAM(coldMapsDependentDefault, 79)
-BENCHMARK_RELATIVE_PARAM(coldMapsDependentBranching, 79)
+BENCHMARK_RELATIVE_PARAM(coldMapsDependentBranchFree, 79)
 BENCHMARK_PARAM(coldMapsRandomKeyDefault, 79)
-BENCHMARK_RELATIVE_PARAM(coldMapsRandomKeyBranching, 79)
+BENCHMARK_RELATIVE_PARAM(coldMapsRandomKeyBranchFree, 79)
 
 int main(int argc, char** argv) {
   folly::Init init(&argc, &argv);

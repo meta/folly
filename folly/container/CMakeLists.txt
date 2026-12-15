@@ -350,6 +350,7 @@ folly_add_library(
     folly_lang_builtin
     folly_lang_exception
     folly_memory_memory_resource
+    folly_portability
     folly_scope_guard
     folly_small_vector
     folly_traits

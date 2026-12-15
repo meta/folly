@@ -64,7 +64,9 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
+#include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <iterator>
@@ -76,6 +78,7 @@
 #include <vector>
 
 #include <folly/CppAttributes.h>
+#include <folly/Portability.h>
 #include <folly/ScopeGuard.h>
 #include <folly/Traits.h>
 #include <folly/Utility.h>
@@ -88,9 +91,59 @@
 
 namespace folly {
 
+/// sorted_vector_branch_free
+///
+/// Request a branch-free probe decision for `find`, `lower_bound`,
+/// `upper_bound`, and `equal_range` on x86-64 and AArch64 with GNU-style
+/// compilers, for cheap scalar comparisons on contiguous storage. The
+/// emitted instructions depend on the compiler. Unsupported cases use
+/// the standard algorithms.
+struct sorted_vector_branch_free_t {};
+inline constexpr sorted_vector_branch_free_t sorted_vector_branch_free{};
+
+/// sorted_vector_branch_full
+///
+/// Request a data-dependent branch for each probe of the same search as
+/// `sorted_vector_branch_free`, with the same eligibility and fallback.
+struct sorted_vector_branch_full_t {};
+inline constexpr sorted_vector_branch_full_t sorted_vector_branch_full{};
+
+// compatibility spelling for the standard search
+struct sorted_vector_branching_t {};
+inline constexpr sorted_vector_branching_t sorted_vector_branching{};
+
 //////////////////////////////////////////////////////////////////////
 
 namespace detail {
+
+enum class sorted_vector_search { Std, BranchFull, BranchFree };
+
+template <typename Tag>
+struct sorted_vector_lookup_tag_traits;
+
+template <>
+struct sorted_vector_lookup_tag_traits<void> {
+  static constexpr auto search = sorted_vector_search::Std;
+};
+
+template <>
+struct sorted_vector_lookup_tag_traits<sorted_vector_branching_t>
+    : sorted_vector_lookup_tag_traits<void> {};
+
+template <>
+struct sorted_vector_lookup_tag_traits<sorted_vector_branch_full_t> {
+  static constexpr auto search = sorted_vector_search::BranchFull;
+};
+
+template <>
+struct sorted_vector_lookup_tag_traits<sorted_vector_branch_free_t> {
+  static constexpr auto search = sorted_vector_search::BranchFree;
+};
+
+template <typename Tag>
+concept sorted_vector_lookup_tag = requires {
+  sorted_vector_lookup_tag_traits<Tag>::search;
+};
 
 // This wrapper goes around a GrowthPolicy and provides iterator
 // preservation semantics, but only if the growth policy is not the
@@ -257,11 +310,8 @@ struct sorted_vector_map_key {
   }
 };
 
-// The branch-free search wins only when each probe is one inline load and one
-// cheap comparison.  Custom comparators may be arbitrarily expensive, keys
-// like std::string load out-of-line data, and non-contiguous containers may
-// add an indirection per probe; in those cases the branching search is faster
-// because the CPU speculatively loads ahead along the predicted path.
+// only contiguous storage and cheap scalar comparisons use the explicit probe
+// loop
 template <
     typename Iter,
     typename K,
@@ -275,46 +325,89 @@ inline constexpr bool sorted_vector_branch_free_search_v =
     (std::is_same_v<Compare, std::less<Key>> ||
      std::is_same_v<Compare, std::less<>>);
 
-// Returns {lower_bound, upper_bound} of key in one downward pass over
-// [first, last), with no data-dependent branches: each step advances both
-// bounds with conditional moves, so lookups of unpredictable keys do not pay
-// a branch misprediction per step.  The unpredictable hint keeps the compiler
-// from turning the conditional moves back into branches.  The two bounds are
-// independent, so when a caller uses only one, optimized builds drop the
-// other.
+inline constexpr bool sorted_vector_has_explicit_search = folly::kGnuc != 0 &&
+    folly::kMscVer == 0 && (folly::kIsArchAmd64 || folly::kIsArchAArch64);
+
+inline uint64_t sorted_vector_probe_advance_free(
+    uint64_t step, bool take) noexcept {
+  if constexpr (folly::kIsArchAArch64) {
+    // avoid select-to-branch conversion; a positive iterator distance on
+    // this target has a clear top bit
+    return step >> (static_cast<unsigned>(!take) * 63);
+  } else {
+    return FOLLY_BUILTIN_UNPREDICTABLE(take) ? step : 0;
+  }
+}
+
+inline uint64_t sorted_vector_probe_advance_full(
+    uint64_t step, bool take) noexcept {
+  if (take) {
+    // HACK: inhibit if-conversion without emitting a CPU fence
+    std::atomic_signal_fence(std::memory_order_acquire);
+    return step;
+  }
+  return 0;
+}
+
+template <sorted_vector_search Search>
+uint64_t sorted_vector_probe_advance(uint64_t step, bool take) noexcept {
+  static_assert(Search != sorted_vector_search::Std);
+  if constexpr (Search == sorted_vector_search::BranchFree) {
+    return sorted_vector_probe_advance_free(step, take);
+  } else {
+    return sorted_vector_probe_advance_full(step, take);
+  }
+}
+
+enum class sorted_vector_bounds { Lower, Upper, Both };
+
+// shared probe loop; instantiate only the requested chains because the
+// optimizer cannot always remove an unused chain across opaque assembly
 // https://mhdm.dev/posts/sb_lower_bound/
-template <typename Iter, typename K, typename Compare, typename Proj>
-std::pair<Iter, Iter> sorted_vector_branch_free_bounds(
+template <
+    sorted_vector_search Search,
+    sorted_vector_bounds Bounds,
+    typename Iter,
+    typename K,
+    typename Compare,
+    typename Proj>
+std::pair<Iter, Iter> sorted_vector_explicit_bounds(
     Iter first, Iter last, const K& key, Compare comp, Proj proj) {
   auto lower = first;
   auto upper = first;
   auto len = last - first;
   while (len > 0) {
     auto const half = len / 2;
-    auto const step = len - half;
-    lower += FOLLY_BUILTIN_UNPREDICTABLE(comp(proj(lower[half]), key))
-        ? step
-        : decltype(len){0};
-    upper += FOLLY_BUILTIN_UNPREDICTABLE(!comp(key, proj(upper[half])))
-        ? step
-        : decltype(len){0};
+    auto const step = static_cast<uint64_t>(len - half);
+    if constexpr (Bounds != sorted_vector_bounds::Upper) {
+      lower += static_cast<decltype(len)>(sorted_vector_probe_advance<Search>(
+          step, comp(proj(lower[half]), key)));
+    }
+    if constexpr (Bounds != sorted_vector_bounds::Lower) {
+      upper += static_cast<decltype(len)>(sorted_vector_probe_advance<Search>(
+          step, !comp(key, proj(upper[half]))));
+    }
     len = half;
   }
   return {lower, upper};
 }
 
 template <
-    bool kBranchFree = true,
+    sorted_vector_lookup_tag Tag = void,
     typename Iter,
     typename K,
     typename Compare,
     typename Proj>
 Iter sorted_vector_lower_bound(
     Iter first, Iter last, const K& key, Compare comp, Proj proj) {
+  constexpr auto search = sorted_vector_lookup_tag_traits<Tag>::search;
   if constexpr (
-      kBranchFree &&
+      sorted_vector_has_explicit_search &&
+      search != sorted_vector_search::Std &&
       sorted_vector_branch_free_search_v<Iter, K, Compare, Proj>) {
-    return sorted_vector_branch_free_bounds(first, last, key, comp, proj).first;
+    return sorted_vector_explicit_bounds<search, sorted_vector_bounds::Lower>(
+               first, last, key, comp, proj)
+        .first;
   } else {
     return std::lower_bound(
         first, last, key, [&](const auto& element, const K& k) {
@@ -323,11 +416,21 @@ Iter sorted_vector_lower_bound(
   }
 }
 
-template <typename Iter, typename K, typename Compare, typename Proj>
+template <
+    sorted_vector_lookup_tag Tag = void,
+    typename Iter,
+    typename K,
+    typename Compare,
+    typename Proj>
 Iter sorted_vector_upper_bound(
     Iter first, Iter last, const K& key, Compare comp, Proj proj) {
-  if constexpr (sorted_vector_branch_free_search_v<Iter, K, Compare, Proj>) {
-    return sorted_vector_branch_free_bounds(first, last, key, comp, proj)
+  constexpr auto search = sorted_vector_lookup_tag_traits<Tag>::search;
+  if constexpr (
+      sorted_vector_has_explicit_search &&
+      search != sorted_vector_search::Std &&
+      sorted_vector_branch_free_search_v<Iter, K, Compare, Proj>) {
+    return sorted_vector_explicit_bounds<search, sorted_vector_bounds::Upper>(
+               first, last, key, comp, proj)
         .second;
   } else {
     return std::upper_bound(
@@ -337,11 +440,21 @@ Iter sorted_vector_upper_bound(
   }
 }
 
-template <typename Iter, typename K, typename Compare, typename Proj>
+template <
+    sorted_vector_lookup_tag Tag = void,
+    typename Iter,
+    typename K,
+    typename Compare,
+    typename Proj>
 std::pair<Iter, Iter> sorted_vector_equal_range(
     Iter first, Iter last, const K& key, Compare comp, Proj proj) {
-  if constexpr (sorted_vector_branch_free_search_v<Iter, K, Compare, Proj>) {
-    return sorted_vector_branch_free_bounds(first, last, key, comp, proj);
+  constexpr auto search = sorted_vector_lookup_tag_traits<Tag>::search;
+  if constexpr (
+      sorted_vector_has_explicit_search &&
+      search != sorted_vector_search::Std &&
+      sorted_vector_branch_free_search_v<Iter, K, Compare, Proj>) {
+    return sorted_vector_explicit_bounds<search, sorted_vector_bounds::Both>(
+        first, last, key, comp, proj);
   } else if constexpr (std::is_same_v<Proj, sorted_vector_set_key>) {
     return std::equal_range(first, last, key, comp);
   } else {
@@ -355,12 +468,6 @@ std::pair<Iter, Iter> sorted_vector_equal_range(
 }
 
 } // namespace detail
-
-// Tag for find(sorted_vector_branching, key): search with std::lower_bound,
-// whose branches the CPU predicts, instead of the branch-free search. The
-// result is the same.
-struct sorted_vector_branching_t {};
-inline constexpr sorted_vector_branching_t sorted_vector_branching{};
 
 //////////////////////////////////////////////////////////////////////
 
@@ -794,28 +901,29 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
     return find_(*this, key);
   }
 
-  iterator find(sorted_vector_branching_t, const key_type& key)
+  iterator find(detail::sorted_vector_lookup_tag auto tag, const key_type& key)
       [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return find_</*kBranchFree=*/false>(*this, key);
+    return find_<decltype(tag)>(*this, key);
   }
 
-  const_iterator find(sorted_vector_branching_t, const key_type& key) const
+  const_iterator find(
+      detail::sorted_vector_lookup_tag auto tag, const key_type& key) const
       [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return find_</*kBranchFree=*/false>(*this, key);
-  }
-
-  template <typename K>
-    requires is_transparent_v<Compare>
-  iterator find(sorted_vector_branching_t, const K& key)
-      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return find_</*kBranchFree=*/false>(*this, key);
+    return find_<decltype(tag)>(*this, key);
   }
 
   template <typename K>
     requires is_transparent_v<Compare>
-  const_iterator find(sorted_vector_branching_t, const K& key) const
+  iterator find(detail::sorted_vector_lookup_tag auto tag, const K& key)
       [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return find_</*kBranchFree=*/false>(*this, key);
+    return find_<decltype(tag)>(*this, key);
+  }
+
+  template <typename K>
+    requires is_transparent_v<Compare>
+  const_iterator find(detail::sorted_vector_lookup_tag auto tag, const K& key)
+      const [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return find_<decltype(tag)>(*this, key);
   }
 
   size_type count(const key_type& key) const {
@@ -965,6 +1073,100 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
         begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
   }
 
+  iterator lower_bound(
+      detail::sorted_vector_lookup_tag auto tag, const key_type& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return detail::sorted_vector_lower_bound<decltype(tag)>(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
+  }
+
+  const_iterator lower_bound(
+      detail::sorted_vector_lookup_tag auto tag, const key_type& key) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return detail::sorted_vector_lower_bound<decltype(tag)>(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
+  }
+
+  template <typename K>
+    requires is_transparent_v<Compare>
+  iterator lower_bound(detail::sorted_vector_lookup_tag auto tag, const K& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return detail::sorted_vector_lower_bound<decltype(tag)>(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
+  }
+
+  template <typename K>
+    requires is_transparent_v<Compare>
+  const_iterator lower_bound(
+      detail::sorted_vector_lookup_tag auto tag, const K& key) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return detail::sorted_vector_lower_bound<decltype(tag)>(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
+  }
+
+  iterator upper_bound(
+      detail::sorted_vector_lookup_tag auto tag, const key_type& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return detail::sorted_vector_upper_bound<decltype(tag)>(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
+  }
+
+  const_iterator upper_bound(
+      detail::sorted_vector_lookup_tag auto tag, const key_type& key) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return detail::sorted_vector_upper_bound<decltype(tag)>(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
+  }
+
+  template <typename K>
+    requires is_transparent_v<Compare>
+  iterator upper_bound(detail::sorted_vector_lookup_tag auto tag, const K& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return detail::sorted_vector_upper_bound<decltype(tag)>(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
+  }
+
+  template <typename K>
+    requires is_transparent_v<Compare>
+  const_iterator upper_bound(
+      detail::sorted_vector_lookup_tag auto tag, const K& key) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return detail::sorted_vector_upper_bound<decltype(tag)>(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
+  }
+
+  std::pair<iterator, iterator> equal_range(
+      detail::sorted_vector_lookup_tag auto tag, const key_type& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return detail::sorted_vector_equal_range<decltype(tag)>(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
+  }
+
+  std::pair<const_iterator, const_iterator> equal_range(
+      detail::sorted_vector_lookup_tag auto tag, const key_type& key) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return detail::sorted_vector_equal_range<decltype(tag)>(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
+  }
+
+  template <typename K>
+    requires is_transparent_v<Compare>
+  std::pair<iterator, iterator> equal_range(
+      detail::sorted_vector_lookup_tag auto tag, const K& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return detail::sorted_vector_equal_range<decltype(tag)>(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
+  }
+
+  template <typename K>
+    requires is_transparent_v<Compare>
+  std::pair<const_iterator, const_iterator> equal_range(
+      detail::sorted_vector_lookup_tag auto tag, const K& key) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return detail::sorted_vector_equal_range<decltype(tag)>(
+        begin(), end(), key, key_comp(), detail::sorted_vector_set_key{});
+  }
+
   void swap(sorted_vector_set& o) noexcept(
       std::is_nothrow_swappable_v<Compare> &&
       noexcept(std::declval<Container&>().swap(o.m_.cont_))) {
@@ -1041,10 +1243,13 @@ class sorted_vector_set : detail::growth_policy_wrapper<GrowthPolicy> {
   using self_iterator_t = _t<
       std::conditional<std::is_const<Self>::value, const_iterator, iterator>>;
 
-  template <bool kBranchFree = true, typename Self, typename K>
+  template <
+      detail::sorted_vector_lookup_tag Tag = void,
+      typename Self,
+      typename K>
   static self_iterator_t<Self> find_(Self& self, K const& key) {
     auto end = self.end();
-    auto it = detail::sorted_vector_lower_bound<kBranchFree>(
+    auto it = detail::sorted_vector_lower_bound<Tag>(
         self.begin(),
         end,
         key,
@@ -1655,28 +1860,29 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
     return find_(*this, key);
   }
 
-  iterator find(sorted_vector_branching_t, const key_type& key)
+  iterator find(detail::sorted_vector_lookup_tag auto tag, const key_type& key)
       [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return find_</*kBranchFree=*/false>(*this, key);
+    return find_<decltype(tag)>(*this, key);
   }
 
-  const_iterator find(sorted_vector_branching_t, const key_type& key) const
+  const_iterator find(
+      detail::sorted_vector_lookup_tag auto tag, const key_type& key) const
       [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return find_</*kBranchFree=*/false>(*this, key);
-  }
-
-  template <typename K>
-    requires is_transparent_v<Compare>
-  iterator find(sorted_vector_branching_t, const K& key)
-      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return find_</*kBranchFree=*/false>(*this, key);
+    return find_<decltype(tag)>(*this, key);
   }
 
   template <typename K>
     requires is_transparent_v<Compare>
-  const_iterator find(sorted_vector_branching_t, const K& key) const
+  iterator find(detail::sorted_vector_lookup_tag auto tag, const K& key)
       [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return find_</*kBranchFree=*/false>(*this, key);
+    return find_<decltype(tag)>(*this, key);
+  }
+
+  template <typename K>
+    requires is_transparent_v<Compare>
+  const_iterator find(detail::sorted_vector_lookup_tag auto tag, const K& key)
+      const [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return find_<decltype(tag)>(*this, key);
   }
 
   std::pair<iterator, iterator> find(const key_type& key1, const key_type& key2)
@@ -1764,71 +1970,153 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
   }
 
   iterator lower_bound(const key_type& key) [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return lower_bound(*this, key);
+    return lower_bound_(*this, key);
   }
 
   const_iterator lower_bound(const key_type& key) const
       [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return lower_bound(*this, key);
+    return lower_bound_(*this, key);
   }
 
   template <typename K>
     requires is_transparent_v<Compare>
   iterator lower_bound(const K& key) [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return lower_bound(*this, key);
+    return lower_bound_(*this, key);
   }
 
   template <typename K>
     requires is_transparent_v<Compare>
   const_iterator lower_bound(const K& key) const
       [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return lower_bound(*this, key);
+    return lower_bound_(*this, key);
   }
 
   iterator upper_bound(const key_type& key) [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return upper_bound(*this, key);
+    return upper_bound_(*this, key);
   }
 
   const_iterator upper_bound(const key_type& key) const
       [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return upper_bound(*this, key);
+    return upper_bound_(*this, key);
   }
 
   template <typename K>
     requires is_transparent_v<Compare>
   iterator upper_bound(const K& key) [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return upper_bound(*this, key);
+    return upper_bound_(*this, key);
   }
 
   template <typename K>
     requires is_transparent_v<Compare>
   const_iterator upper_bound(const K& key) const
       [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return upper_bound(*this, key);
+    return upper_bound_(*this, key);
   }
 
   std::pair<iterator, iterator> equal_range(const key_type& key)
       [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return equal_range(*this, key);
+    return equal_range_(*this, key);
   }
 
   std::pair<const_iterator, const_iterator> equal_range(
       const key_type& key) const [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return equal_range(*this, key);
+    return equal_range_(*this, key);
   }
 
   template <typename K>
     requires is_transparent_v<Compare>
   std::pair<iterator, iterator> equal_range(const K& key)
       [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return equal_range(*this, key);
+    return equal_range_(*this, key);
   }
 
   template <typename K>
     requires is_transparent_v<Compare>
   std::pair<const_iterator, const_iterator> equal_range(const K& key) const
       [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return equal_range(*this, key);
+    return equal_range_(*this, key);
+  }
+
+  iterator lower_bound(
+      detail::sorted_vector_lookup_tag auto tag, const key_type& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return lower_bound_<decltype(tag)>(*this, key);
+  }
+
+  const_iterator lower_bound(
+      detail::sorted_vector_lookup_tag auto tag, const key_type& key) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return lower_bound_<decltype(tag)>(*this, key);
+  }
+
+  template <typename K>
+    requires is_transparent_v<Compare>
+  iterator lower_bound(detail::sorted_vector_lookup_tag auto tag, const K& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return lower_bound_<decltype(tag)>(*this, key);
+  }
+
+  template <typename K>
+    requires is_transparent_v<Compare>
+  const_iterator lower_bound(
+      detail::sorted_vector_lookup_tag auto tag, const K& key) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return lower_bound_<decltype(tag)>(*this, key);
+  }
+
+  iterator upper_bound(
+      detail::sorted_vector_lookup_tag auto tag, const key_type& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return upper_bound_<decltype(tag)>(*this, key);
+  }
+
+  const_iterator upper_bound(
+      detail::sorted_vector_lookup_tag auto tag, const key_type& key) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return upper_bound_<decltype(tag)>(*this, key);
+  }
+
+  template <typename K>
+    requires is_transparent_v<Compare>
+  iterator upper_bound(detail::sorted_vector_lookup_tag auto tag, const K& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return upper_bound_<decltype(tag)>(*this, key);
+  }
+
+  template <typename K>
+    requires is_transparent_v<Compare>
+  const_iterator upper_bound(
+      detail::sorted_vector_lookup_tag auto tag, const K& key) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return upper_bound_<decltype(tag)>(*this, key);
+  }
+
+  std::pair<iterator, iterator> equal_range(
+      detail::sorted_vector_lookup_tag auto tag, const key_type& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return equal_range_<decltype(tag)>(*this, key);
+  }
+
+  std::pair<const_iterator, const_iterator> equal_range(
+      detail::sorted_vector_lookup_tag auto tag, const key_type& key) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return equal_range_<decltype(tag)>(*this, key);
+  }
+
+  template <typename K>
+    requires is_transparent_v<Compare>
+  std::pair<iterator, iterator> equal_range(
+      detail::sorted_vector_lookup_tag auto tag, const K& key)
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return equal_range_<decltype(tag)>(*this, key);
+  }
+
+  template <typename K>
+    requires is_transparent_v<Compare>
+  std::pair<const_iterator, const_iterator> equal_range(
+      detail::sorted_vector_lookup_tag auto tag, const K& key) const
+      [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
+    return equal_range_<decltype(tag)>(*this, key);
   }
 
   // Nothrow as long as swap() on the Compare type is nothrow.
@@ -1911,10 +2199,13 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
   using self_iterator_t = _t<
       std::conditional<std::is_const<Self>::value, const_iterator, iterator>>;
 
-  template <bool kBranchFree = true, typename Self, typename K>
+  template <
+      detail::sorted_vector_lookup_tag Tag = void,
+      typename Self,
+      typename K>
   static self_iterator_t<Self> find_(Self& self, K const& key) {
     auto end = self.end();
-    auto it = detail::sorted_vector_lower_bound<kBranchFree>(
+    auto it = detail::sorted_vector_lower_bound<Tag>(
         self.begin(),
         end,
         key,
@@ -1926,9 +2217,12 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
     return end;
   }
 
-  template <typename Self, typename K>
-  static self_iterator_t<Self> lower_bound(Self& self, K const& key) {
-    return detail::sorted_vector_lower_bound(
+  template <
+      detail::sorted_vector_lookup_tag Tag = void,
+      typename Self,
+      typename K>
+  static self_iterator_t<Self> lower_bound_(Self& self, K const& key) {
+    return detail::sorted_vector_lower_bound<Tag>(
         self.begin(),
         self.end(),
         key,
@@ -1936,9 +2230,12 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
         detail::sorted_vector_map_key{});
   }
 
-  template <typename Self, typename K>
-  static self_iterator_t<Self> upper_bound(Self& self, K const& key) {
-    return detail::sorted_vector_upper_bound(
+  template <
+      detail::sorted_vector_lookup_tag Tag = void,
+      typename Self,
+      typename K>
+  static self_iterator_t<Self> upper_bound_(Self& self, K const& key) {
+    return detail::sorted_vector_upper_bound<Tag>(
         self.begin(),
         self.end(),
         key,
@@ -1946,10 +2243,13 @@ class sorted_vector_map : detail::growth_policy_wrapper<GrowthPolicy> {
         detail::sorted_vector_map_key{});
   }
 
-  template <typename Self, typename K>
-  static std::pair<self_iterator_t<Self>, self_iterator_t<Self>> equal_range(
+  template <
+      detail::sorted_vector_lookup_tag Tag = void,
+      typename Self,
+      typename K>
+  static std::pair<self_iterator_t<Self>, self_iterator_t<Self>> equal_range_(
       Self& self, K const& key) {
-    return detail::sorted_vector_equal_range(
+    return detail::sorted_vector_equal_range<Tag>(
         self.begin(),
         self.end(),
         key,

@@ -382,6 +382,7 @@ fb_dirsync_cpp_library(
     exported_deps = [
         ":range_traits",
         "//folly:cpp_attributes",
+        "//folly:portability",
         "//folly:scope_guard",
         "//folly:small_vector",
         "//folly:traits",
