@@ -24,6 +24,8 @@
 
 #include <chrono>
 
+#if !FOLLY_HAVE_CLOCK_GETTIME || FOLLY_FORCE_CLOCK_GETTIME_DEFINITION
+
 template <typename _Rep, typename _Period>
 static void duration_to_ts(
     std::chrono::duration<_Rep, _Period> d, struct timespec* ts) {
@@ -35,7 +37,6 @@ static void duration_to_ts(
           .count());
 }
 
-#if !FOLLY_HAVE_CLOCK_GETTIME || FOLLY_FORCE_CLOCK_GETTIME_DEFINITION
 #if defined(__MACH__) && __MACH__
 #include <errno.h>
 #include <mach/mach_init.h> // @manual
