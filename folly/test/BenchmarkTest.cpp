@@ -19,7 +19,7 @@
 #include <folly/portability/GFlags.h>
 #include <folly/portability/GMock.h>
 #include <folly/portability/GTest.h>
-#include <folly/test/TestUtils.h>
+#include <folly/testing/TestUtils.h>
 
 #include <algorithm>
 #include <filesystem>

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include <folly/test/TestUtils.h>
+#include <folly/testing/TestUtils.h>
 
 #include <folly/portability/GMock.h>
 #include <folly/portability/GTest.h>

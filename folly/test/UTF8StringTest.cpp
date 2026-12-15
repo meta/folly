@@ -24,7 +24,7 @@
 #include <type_traits>
 
 #include <folly/portability/GTest.h>
-#include <folly/test/TestUtils.h>
+#include <folly/testing/TestUtils.h>
 
 using namespace folly;
 

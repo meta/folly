@@ -158,12 +158,12 @@ fb_dirsync_cpp_unittest(
     srcs = ["BenchmarkTest.cpp"],
     labels = ["not_a_folly_benchmark"],
     deps = [
-        ":test_utils",
         "//folly:benchmark",
         "//folly/detail:perf_scoped",
         "//folly/portability:gflags",
         "//folly/portability:gmock",
         "//folly/portability:gtest",
+        "//folly/testing:test_utils",
     ],
 )
 
@@ -237,9 +237,9 @@ fb_dirsync_cpp_unittest(
     name = "clock_gettime_wrappers_test",
     srcs = ["ClockGettimeWrappersTest.cpp"],
     deps = [
-        ":test_utils",
         "//folly:clock_gettime_wrappers",
         "//folly/portability:gtest",
+        "//folly/testing:test_utils",
     ],
 )
 
@@ -554,7 +554,6 @@ fb_dirsync_cpp_unittest(
     allocator = "jemalloc",
     deps = [
         "fbsource//third-party/glog:glog",
-        ":test_utils",
         "//folly:conv",
         "//folly:fbstring",
         "//folly:portability",
@@ -565,6 +564,7 @@ fb_dirsync_cpp_unittest(
         "//folly/memory:uninitialized_memory_hacks",
         "//folly/portability:gmock",
         "//folly/portability:gtest",
+        "//folly/testing:test_utils",
     ],
 )
 
@@ -1303,7 +1303,6 @@ fb_dirsync_cpp_unittest(
     }),
     labels = [tpx_labels.heavyweight],
     deps = [
-        ":test_utils",
         "//folly:benchmark",
         "//folly:mpmc_queue",
         "//folly:shared_mutex",
@@ -1315,6 +1314,7 @@ fb_dirsync_cpp_unittest(
         "//folly/synchronization:rw_spin_lock",
         "//folly/synchronization/testing:deterministic_schedule",
         "//folly/system:hardware_concurrency",
+        "//folly/testing:test_utils",
     ],
 )
 
@@ -1339,7 +1339,6 @@ fb_dirsync_cpp_unittest(
     deps = [
         "fbsource//third-party/glog:glog",
         ":singleton_test_structs",
-        ":test_utils",
         "//folly:singleton",
         "//folly/io/async:async_base",
         "//folly/portability:gmock",
@@ -1347,6 +1346,7 @@ fb_dirsync_cpp_unittest(
         "//folly/portability:sys_resource",
         "//folly/portability:unistd",
         "//folly/synchronization/test:barrier",
+        "//folly/testing:test_utils",
     ],
 )
 
@@ -1476,12 +1476,12 @@ fb_dirsync_cpp_unittest(
     srcs = ["StringTest.cpp"],
     deps = [
         "fbsource//third-party/glog:glog",
-        ":test_utils",
         "//folly:fbvector",
         "//folly:string",
         "//folly/container:array",
         "//folly/portability:gmock",
         "//folly/portability:gtest",
+        "//folly/testing:test_utils",
     ],
 )
 
@@ -1830,9 +1830,9 @@ fb_dirsync_cpp_unittest(
     name = "utf8_string_test",
     srcs = ["UTF8StringTest.cpp"],
     deps = [
-        ":test_utils",
         "//folly:utf8_string",
         "//folly/portability:gtest",
+        "//folly/testing:test_utils",
     ],
 )
 
@@ -1862,9 +1862,9 @@ fb_dirsync_cpp_unittest(
     name = "test_utils_test",
     srcs = ["TestUtilsTest.cpp"],
     deps = [
-        ":test_utils",
         "//folly/portability:gmock",
         "//folly/portability:gtest",
+        "//folly/testing:test_utils",
     ],
 )
 

@@ -19,7 +19,7 @@
 #include <chrono>
 
 #include <folly/portability/GTest.h>
-#include <folly/test/TestUtils.h>
+#include <folly/testing/TestUtils.h>
 
 static constexpr auto kAcceptableDeltaSecs = std::chrono::seconds(120);
 

@@ -36,7 +36,7 @@
 #include <folly/memory/UninitializedMemoryHacks.h>
 #include <folly/portability/GMock.h>
 #include <folly/portability/GTest.h>
-#include <folly/test/TestUtils.h>
+#include <folly/testing/TestUtils.h>
 
 // Reading a string's characters cannot throw, so generic code (such as F14's
 // choice of rehash) can rely on it.

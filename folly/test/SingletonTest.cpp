@@ -39,7 +39,7 @@
 #include <folly/portability/SysResource.h>
 #include <folly/portability/Unistd.h>
 #include <folly/test/SingletonTestStructs.h>
-#include <folly/test/TestUtils.h>
+#include <folly/testing/TestUtils.h>
 
 FOLLY_GNU_DISABLE_WARNING("-Wdeprecated-declarations")
 
