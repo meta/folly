@@ -51,7 +51,7 @@ fb_dirsync_cpp_binary(
         # @fb-only[end= ]: "fbcode//third-party-buck/projects/mpfr:mpfr[soname-lib]",
         # @fb-only[end= ]: "fbcode//third-party-buck/projects/zlib:z[soname-lib]",
     # @fb-only[end= ]: ],
-    # @fb-only[end= ]: modifiers = ["ovr_config//third-party/zlib/constraints:1.3.1"],
+    # @fb-only[end= ]: modifiers = ["ovr_config//third-party/zlib/constraints:1.4"],
     # @fb-only[end= ]: remote_execution = "disabled",
     # @fb-only[end= ]: script = "runtest.gdb",
     # @fb-only[end= ]: skip_modes = [
