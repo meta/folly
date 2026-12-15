@@ -17,8 +17,8 @@
 // Lookup throughput of sorted_vector_map / sorted_vector_set.  In the first
 // rows each iteration is one independent lookup of a pseudo-random key.  Hits
 // look up stored keys; misses look up keys that sort between stored keys.  The
-// last rows compare find(key) with find(sorted_vector_branch_free, key) on the
-// same maps and access patterns.
+// last rows compare the untagged, branch_full, and branch_free searches
+// on the same maps and access patterns.
 
 #include <folly/container/sorted_vector_types.h>
 
@@ -137,10 +137,10 @@ void mapFindStringMiss(size_t iters, size_t size) {
   mapFind<std::string>(iters, size, false, stringKey);
 }
 
-// Default branching `find` vs `find(sorted_vector_branch_free, key)`.
-//
-// Each pair uses the same maps and lookup sequence. Above 100% in the relative
-// column means the branch-free search is faster.
+// `find(key)` is the standard-library baseline. The tagged rows use the same
+// maps and lookup sequence. Above 100% in the relative column means faster
+// than the untagged search. Check the emitted probe decisions before comparing
+// tagged rows; on unsupported targets the tags use the standard algorithms.
 //
 // - hotRandomKey: one map in cache, uniformly random keys.
 // - hotSameKey: one map in cache with 512-byte values, looked up with the same
@@ -157,16 +157,20 @@ void mapFindStringMiss(size_t iters, size_t size) {
 // Run with --bm_slice_usec=200000 (or --bm_mode=adaptive --bm_max_secs=20) so
 // that each trial averages many lookups.
 
-template <bool kBranchFree, typename Map, typename Key>
+enum class LookupMode { Std, BranchFull, BranchFree };
+
+template <LookupMode Mode, typename Map, typename Key>
 typename Map::const_iterator lookup(const Map& map, const Key& key) {
-  if constexpr (kBranchFree) {
+  if constexpr (Mode == LookupMode::BranchFree) {
     return map.find(folly::sorted_vector_branch_free, key);
+  } else if constexpr (Mode == LookupMode::BranchFull) {
+    return map.find(folly::sorted_vector_branch_full, key);
   } else {
     return map.find(key);
   }
 }
 
-template <bool kBranchFree>
+template <LookupMode Mode>
 void hotRandomKey(size_t iters, size_t size) {
   folly::BenchmarkSuspender suspender;
   folly::sorted_vector_map<uint32_t, uint32_t> map;
@@ -177,7 +181,7 @@ void hotRandomKey(size_t iters, size_t size) {
   auto const keys = lookupKeys<uint32_t>(size, true, intKey);
   suspender.dismiss();
   runLookups(iters, map, keys, [](const auto& m, uint32_t key) {
-    auto it = lookup<kBranchFree>(m, key);
+    auto it = lookup<Mode>(m, key);
     return it == m.end() ? 0 : it->second;
   });
 }
@@ -188,7 +192,7 @@ struct LargeValue {
 };
 static_assert(sizeof(LargeValue) == 512);
 
-template <bool kBranchFree, bool kDependent>
+template <LookupMode Mode, bool kDependent>
 void hotSameKey(size_t iters, size_t size) {
   folly::BenchmarkSuspender suspender;
   folly::sorted_vector_map<uint32_t, LargeValue> map;
@@ -203,7 +207,7 @@ void hotSameKey(size_t iters, size_t size) {
   size_t sum = 0;
   size_t pos = 0;
   for (size_t i = 0; i < iters; ++i) {
-    auto it = lookup<kBranchFree>(map, keys[pos]);
+    auto it = lookup<Mode>(map, keys[pos]);
     size_t const value = it == map.end() ? 0 : it->second.value;
     sum += value + 1;
     pos = (pos + 1 + (kDependent ? value : 0)) % kLookups;
@@ -274,7 +278,7 @@ const ColdMaps& coldMaps(size_t size) {
   return *pools.back().second;
 }
 
-template <bool kBranchFree, bool kRandomKey, bool kDependent>
+template <LookupMode Mode, bool kRandomKey, bool kDependent>
 void coldMapLookups(size_t iters, size_t size) {
   folly::BenchmarkSuspender suspender;
   auto const& pool = coldMaps(size);
@@ -283,8 +287,8 @@ void coldMapLookups(size_t iters, size_t size) {
   size_t pos = 0;
   for (size_t i = 0; i < iters; ++i) {
     auto const& map = pool.maps[pool.order[pos]];
-    auto it = lookup<kBranchFree>(
-        map, kRandomKey ? pool.randomKeys[pos] : pool.sameKey);
+    auto it =
+        lookup<Mode>(map, kRandomKey ? pool.randomKeys[pos] : pool.sameKey);
     bool const hit = it != map.end();
     // Records are zero, so `next` is 0, but it depends on the result.
     size_t const next = hit ? static_cast<unsigned char>(it->second[0]) : 0;
@@ -294,41 +298,309 @@ void coldMapLookups(size_t iters, size_t size) {
   folly::doNotOptimizeAway(sum);
 }
 
-void hotRandomKeyDefault(size_t iters, size_t size) {
-  hotRandomKey<false>(iters, size);
+void hot_random_key_std_bench(size_t iters, size_t size) {
+  hotRandomKey<LookupMode::Std>(iters, size);
 }
-void hotRandomKeyBranchFree(size_t iters, size_t size) {
-  hotRandomKey<true>(iters, size);
+void hot_random_key_branch_full_bench(size_t iters, size_t size) {
+  hotRandomKey<LookupMode::BranchFull>(iters, size);
 }
-void hotSameKeyDefault(size_t iters, size_t size) {
-  hotSameKey<false, false>(iters, size);
+void hot_random_key_branch_free_bench(size_t iters, size_t size) {
+  hotRandomKey<LookupMode::BranchFree>(iters, size);
 }
-void hotSameKeyBranchFree(size_t iters, size_t size) {
-  hotSameKey<true, false>(iters, size);
+void hot_same_key_std_bench(size_t iters, size_t size) {
+  hotSameKey<LookupMode::Std, false>(iters, size);
 }
-void hotSameKeyDependentDefault(size_t iters, size_t size) {
-  hotSameKey<false, true>(iters, size);
+void hot_same_key_branch_full_bench(size_t iters, size_t size) {
+  hotSameKey<LookupMode::BranchFull, false>(iters, size);
 }
-void hotSameKeyDependentBranchFree(size_t iters, size_t size) {
-  hotSameKey<true, true>(iters, size);
+void hot_same_key_branch_free_bench(size_t iters, size_t size) {
+  hotSameKey<LookupMode::BranchFree, false>(iters, size);
 }
-void coldMapsDefault(size_t iters, size_t size) {
-  coldMapLookups<false, false, false>(iters, size);
+void hot_same_key_dependent_std_bench(size_t iters, size_t size) {
+  hotSameKey<LookupMode::Std, true>(iters, size);
 }
-void coldMapsBranchFree(size_t iters, size_t size) {
-  coldMapLookups<true, false, false>(iters, size);
+void hot_same_key_dependent_branch_full_bench(size_t iters, size_t size) {
+  hotSameKey<LookupMode::BranchFull, true>(iters, size);
 }
-void coldMapsDependentDefault(size_t iters, size_t size) {
-  coldMapLookups<false, false, true>(iters, size);
+void hot_same_key_dependent_branch_free_bench(size_t iters, size_t size) {
+  hotSameKey<LookupMode::BranchFree, true>(iters, size);
 }
-void coldMapsDependentBranchFree(size_t iters, size_t size) {
-  coldMapLookups<true, false, true>(iters, size);
+void cold_maps_std_bench(size_t iters, size_t size) {
+  coldMapLookups<LookupMode::Std, false, false>(iters, size);
 }
-void coldMapsRandomKeyDefault(size_t iters, size_t size) {
-  coldMapLookups<false, true, false>(iters, size);
+void cold_maps_branch_full_bench(size_t iters, size_t size) {
+  coldMapLookups<LookupMode::BranchFull, false, false>(iters, size);
 }
-void coldMapsRandomKeyBranchFree(size_t iters, size_t size) {
-  coldMapLookups<true, true, false>(iters, size);
+void cold_maps_branch_free_bench(size_t iters, size_t size) {
+  coldMapLookups<LookupMode::BranchFree, false, false>(iters, size);
+}
+void cold_maps_dependent_std_bench(size_t iters, size_t size) {
+  coldMapLookups<LookupMode::Std, false, true>(iters, size);
+}
+void cold_maps_dependent_branch_full_bench(size_t iters, size_t size) {
+  coldMapLookups<LookupMode::BranchFull, false, true>(iters, size);
+}
+void cold_maps_dependent_branch_free_bench(size_t iters, size_t size) {
+  coldMapLookups<LookupMode::BranchFree, false, true>(iters, size);
+}
+void cold_maps_random_key_std_bench(size_t iters, size_t size) {
+  coldMapLookups<LookupMode::Std, true, false>(iters, size);
+}
+void cold_maps_random_key_branch_full_bench(size_t iters, size_t size) {
+  coldMapLookups<LookupMode::BranchFull, true, false>(iters, size);
+}
+void cold_maps_random_key_branch_free_bench(size_t iters, size_t size) {
+  coldMapLookups<LookupMode::BranchFree, true, false>(iters, size);
+}
+
+// Timed for both search policies with identical maps, key order and results.
+struct LookupStep {
+  uint32_t map_index;
+  int32_t key;
+  uint32_t expected;
+};
+
+template <LookupMode Mode, bool kDependent, typename GetMap>
+FOLLY_NOINLINE void run_lookup_trace(
+    size_t iters, const std::vector<LookupStep>& steps, GetMap get_map) {
+  size_t sum = 0;
+  size_t pos = 0;
+  for (size_t i = 0; i < iters; ++i) {
+    auto const& step = steps[pos];
+    auto const& map = get_map(step.map_index);
+    auto const it = lookup<Mode>(map, step.key);
+    uint32_t const value = it == map.end() ? 0 : it->second.value;
+    sum += value;
+    if constexpr (kDependent) {
+      // Keep the same order, but make the next address depend on the result.
+      pos += value ^ step.expected;
+    }
+    pos = (pos + 1) & (steps.size() - 1);
+  }
+  folly::doNotOptimizeAway(sum);
+}
+
+template <LookupMode Mode, typename GetMap>
+void lookup_trace_bench(
+    size_t iters,
+    const std::vector<LookupStep>& steps,
+    GetMap get_map,
+    bool dependent,
+    folly::BenchmarkSuspender& suspender) {
+  if (dependent) {
+    suspender.dismissing([&] {
+      run_lookup_trace<Mode, true>(iters, steps, get_map);
+    });
+  } else {
+    suspender.dismissing([&] {
+      run_lookup_trace<Mode, false>(iters, steps, get_map);
+    });
+  }
+}
+
+constexpr size_t kRequestLookups = 32;
+constexpr uint32_t kSettingsSize = 1530;
+enum class HotTrace {
+  Fixed,
+  RequestIds,
+  RequestIdsShuffled,
+  Window,
+  WindowShuffled,
+  Uniform
+};
+
+std::vector<LookupStep> make_hot_trace(HotTrace trace) {
+  std::mt19937_64 rng(42);
+  std::vector<LookupStep> steps;
+  steps.reserve(kLookups);
+  std::array<uint32_t, 4> request_ids{};
+  uint32_t window_start = 0;
+  constexpr uint32_t window_size = kSettingsSize / 16;
+  for (size_t i = 0; i < kLookups; ++i) {
+    uint32_t rank = kSettingsSize / 3;
+    bool const hit = trace == HotTrace::Fixed || rng() % 4 != 0;
+    switch (trace) {
+      case HotTrace::Fixed:
+        break;
+      case HotTrace::RequestIds:
+      case HotTrace::RequestIdsShuffled:
+        if (i % kRequestLookups == 0) {
+          for (auto& id : request_ids) {
+            id = static_cast<uint32_t>(rng() % kSettingsSize);
+          }
+        }
+        rank = request_ids[i % request_ids.size()];
+        break;
+      case HotTrace::Window:
+      case HotTrace::WindowShuffled:
+        if (i % kRequestLookups == 0) {
+          window_start =
+              static_cast<uint32_t>(rng() % (kSettingsSize - window_size + 1));
+        }
+        rank = window_start + static_cast<uint32_t>(rng() % window_size);
+        break;
+      case HotTrace::Uniform:
+        rank = static_cast<uint32_t>(rng() % kSettingsSize);
+        break;
+    }
+    steps.push_back(
+        {0, static_cast<int32_t>(intKey(rank, hit)), hit ? rank + 1 : 0});
+  }
+  if (trace == HotTrace::RequestIdsShuffled ||
+      trace == HotTrace::WindowShuffled) {
+    std::shuffle(steps.begin(), steps.end(), rng);
+  }
+  return steps;
+}
+
+using SettingsMap = folly::sorted_vector_map<int32_t, LargeValue>;
+
+const SettingsMap& settings_map() {
+  static const auto map = [] {
+    SettingsMap map;
+    map.reserve(kSettingsSize);
+    for (uint32_t rank = 0; rank < kSettingsSize; ++rank) {
+      map.emplace_hint(
+          map.end(),
+          static_cast<int32_t>(intKey(rank, true)),
+          LargeValue{rank + 1});
+    }
+    return map;
+  }();
+  return map;
+}
+
+template <LookupMode Mode>
+void hot_trace_bench(size_t iters, HotTrace trace, bool dependent) {
+  folly::BenchmarkSuspender suspender;
+  auto const& map = settings_map();
+  auto const steps = make_hot_trace(trace);
+  lookup_trace_bench<Mode>(
+      iters,
+      steps,
+      [&](uint32_t) -> const SettingsMap& { return map; },
+      dependent,
+      suspender);
+}
+
+struct TraceRecord {
+  uint32_t value;
+  std::array<char, 12> payload{};
+};
+using TraceMap = folly::sorted_vector_map<int32_t, TraceRecord>;
+static_assert(sizeof(TraceMap::value_type) == 20);
+
+struct MapTracePool {
+  std::vector<TraceMap> maps;
+  std::vector<LookupStep> narrow;
+  std::vector<LookupStep> varied;
+  std::vector<LookupStep> uniform;
+};
+
+MapTracePool make_map_trace_pool(size_t map_count) {
+  constexpr int32_t size = 79;
+  std::mt19937_64 rng(42);
+  MapTracePool pool;
+  pool.maps.resize(map_count);
+  std::vector<int32_t> shifts(map_count);
+  std::vector<uint32_t> order(map_count);
+  for (size_t i = 0; i < map_count; ++i) {
+    order[i] = static_cast<uint32_t>(i);
+    shifts[i] = 8 + static_cast<int32_t>(rng() % (size - 16));
+    auto& map = pool.maps[i];
+    map.reserve(size);
+    for (int32_t rank = 0; rank < size; ++rank) {
+      map.emplace_hint(
+          map.end(),
+          2 * (rank - shifts[i]),
+          TraceRecord{static_cast<uint32_t>(rank + 1)});
+    }
+  }
+  std::shuffle(order.begin(), order.end(), rng);
+
+  size_t const steps = std::bit_ceil(std::max(map_count, kLookups));
+  pool.narrow.reserve(steps);
+  pool.varied.reserve(steps);
+  pool.uniform.reserve(steps);
+  int32_t request_id = 0;
+  for (size_t i = 0; i < steps; ++i) {
+    if (i % kRequestLookups == 0) {
+      request_id = static_cast<int32_t>(rng() % 5) - 2;
+    }
+    uint32_t const index = order[i % map_count];
+    int32_t const id = request_id + static_cast<int32_t>(i % 2);
+    bool const hit = rng() % 4 != 0;
+    auto const step = [&](int32_t rank) {
+      return LookupStep{
+          index,
+          2 * (rank - shifts[index]) + (hit ? 0 : 1),
+          hit ? static_cast<uint32_t>(rank + 1) : 0};
+    };
+    // Same map order and hits/misses. Translate the narrow probes to hold
+    // ranks steady; use literal request IDs for the varied-rank probes.
+    pool.narrow.push_back(step(size / 3 + id));
+    pool.varied.push_back(step(shifts[index] + id));
+    pool.uniform.push_back(step(static_cast<int32_t>(rng() % size)));
+  }
+  return pool;
+}
+
+const MapTracePool& map_trace_pool(size_t map_count) {
+  static std::vector<std::pair<size_t, std::unique_ptr<MapTracePool>>> pools;
+  for (auto const& [count, pool] : pools) {
+    if (count == map_count) {
+      return *pool;
+    }
+  }
+  auto pool = std::make_unique<MapTracePool>(make_map_trace_pool(map_count));
+  return *pools.emplace_back(map_count, std::move(pool)).second;
+}
+
+template <LookupMode Mode>
+void pool_trace_bench(
+    size_t iters,
+    size_t map_count,
+    std::vector<LookupStep> MapTracePool::* trace,
+    bool dependent) {
+  folly::BenchmarkSuspender suspender;
+  auto const& pool = map_trace_pool(map_count);
+  lookup_trace_bench<Mode>(
+      iters,
+      pool.*trace,
+      [&](uint32_t index) -> const TraceMap& { return pool.maps[index]; },
+      dependent,
+      suspender);
+}
+
+void hot_trace_std_bench(size_t iters, HotTrace trace, bool dependent) {
+  hot_trace_bench<LookupMode::Std>(iters, trace, dependent);
+}
+void hot_trace_branch_full_bench(size_t iters, HotTrace trace, bool dependent) {
+  hot_trace_bench<LookupMode::BranchFull>(iters, trace, dependent);
+}
+void hot_trace_branch_free_bench(size_t iters, HotTrace trace, bool dependent) {
+  hot_trace_bench<LookupMode::BranchFree>(iters, trace, dependent);
+}
+void pool_trace_std_bench(
+    size_t iters,
+    size_t count,
+    std::vector<LookupStep> MapTracePool::* trace,
+    bool dependent) {
+  pool_trace_bench<LookupMode::Std>(iters, count, trace, dependent);
+}
+void pool_trace_branch_full_bench(
+    size_t iters,
+    size_t count,
+    std::vector<LookupStep> MapTracePool::* trace,
+    bool dependent) {
+  pool_trace_bench<LookupMode::BranchFull>(iters, count, trace, dependent);
+}
+void pool_trace_branch_free_bench(
+    size_t iters,
+    size_t count,
+    std::vector<LookupStep> MapTracePool::* trace,
+    bool dependent) {
+  pool_trace_bench<LookupMode::BranchFree>(iters, count, trace, dependent);
 }
 
 } // namespace
@@ -379,26 +651,77 @@ BENCHMARK_PARAM(setEqualRange, 4096)
 BENCHMARK_PARAM(setEqualRange, 65536)
 BENCHMARK_PARAM(setEqualRange, 1048576)
 BENCHMARK_DRAW_LINE();
-BENCHMARK_PARAM(hotRandomKeyDefault, 16)
-BENCHMARK_RELATIVE_PARAM(hotRandomKeyBranchFree, 16)
-BENCHMARK_PARAM(hotRandomKeyDefault, 2048)
-BENCHMARK_RELATIVE_PARAM(hotRandomKeyBranchFree, 2048)
-BENCHMARK_PARAM(hotRandomKeyDefault, 65536)
-BENCHMARK_RELATIVE_PARAM(hotRandomKeyBranchFree, 65536)
+BENCHMARK_PARAM(hot_random_key_std_bench, 16)
+BENCHMARK_RELATIVE_PARAM(hot_random_key_branch_full_bench, 16)
+BENCHMARK_RELATIVE_PARAM(hot_random_key_branch_free_bench, 16)
+BENCHMARK_PARAM(hot_random_key_std_bench, 2048)
+BENCHMARK_RELATIVE_PARAM(hot_random_key_branch_full_bench, 2048)
+BENCHMARK_RELATIVE_PARAM(hot_random_key_branch_free_bench, 2048)
+BENCHMARK_PARAM(hot_random_key_std_bench, 65536)
+BENCHMARK_RELATIVE_PARAM(hot_random_key_branch_full_bench, 65536)
+BENCHMARK_RELATIVE_PARAM(hot_random_key_branch_free_bench, 65536)
 BENCHMARK_DRAW_LINE();
-BENCHMARK_PARAM(hotSameKeyDefault, 128)
-BENCHMARK_RELATIVE_PARAM(hotSameKeyBranchFree, 128)
-BENCHMARK_PARAM(hotSameKeyDefault, 1530)
-BENCHMARK_RELATIVE_PARAM(hotSameKeyBranchFree, 1530)
-BENCHMARK_PARAM(hotSameKeyDependentDefault, 1530)
-BENCHMARK_RELATIVE_PARAM(hotSameKeyDependentBranchFree, 1530)
+BENCHMARK_PARAM(hot_same_key_std_bench, 128)
+BENCHMARK_RELATIVE_PARAM(hot_same_key_branch_full_bench, 128)
+BENCHMARK_RELATIVE_PARAM(hot_same_key_branch_free_bench, 128)
+BENCHMARK_PARAM(hot_same_key_std_bench, 1530)
+BENCHMARK_RELATIVE_PARAM(hot_same_key_branch_full_bench, 1530)
+BENCHMARK_RELATIVE_PARAM(hot_same_key_branch_free_bench, 1530)
+BENCHMARK_PARAM(hot_same_key_dependent_std_bench, 1530)
+BENCHMARK_RELATIVE_PARAM(hot_same_key_dependent_branch_full_bench, 1530)
+BENCHMARK_RELATIVE_PARAM(hot_same_key_dependent_branch_free_bench, 1530)
 BENCHMARK_DRAW_LINE();
-BENCHMARK_PARAM(coldMapsDefault, 79)
-BENCHMARK_RELATIVE_PARAM(coldMapsBranchFree, 79)
-BENCHMARK_PARAM(coldMapsDependentDefault, 79)
-BENCHMARK_RELATIVE_PARAM(coldMapsDependentBranchFree, 79)
-BENCHMARK_PARAM(coldMapsRandomKeyDefault, 79)
-BENCHMARK_RELATIVE_PARAM(coldMapsRandomKeyBranchFree, 79)
+BENCHMARK_PARAM(cold_maps_std_bench, 79)
+BENCHMARK_RELATIVE_PARAM(cold_maps_branch_full_bench, 79)
+BENCHMARK_RELATIVE_PARAM(cold_maps_branch_free_bench, 79)
+BENCHMARK_PARAM(cold_maps_dependent_std_bench, 79)
+BENCHMARK_RELATIVE_PARAM(cold_maps_dependent_branch_full_bench, 79)
+BENCHMARK_RELATIVE_PARAM(cold_maps_dependent_branch_free_bench, 79)
+BENCHMARK_PARAM(cold_maps_random_key_std_bench, 79)
+BENCHMARK_RELATIVE_PARAM(cold_maps_random_key_branch_full_bench, 79)
+BENCHMARK_RELATIVE_PARAM(cold_maps_random_key_branch_free_bench, 79)
+
+#define SORTED_VECTOR_TRACE_CASE(family, label, ...)                    \
+  BENCHMARK_NAMED_PARAM(family##_std_bench, label, __VA_ARGS__, false)  \
+  BENCHMARK_RELATIVE_NAMED_PARAM(                                       \
+      family##_branch_full_bench, label, __VA_ARGS__, false)            \
+  BENCHMARK_RELATIVE_NAMED_PARAM(                                       \
+      family##_branch_free_bench, label, __VA_ARGS__, false)            \
+  BENCHMARK_NAMED_PARAM(                                                \
+      family##_std_bench, label##_dependent, __VA_ARGS__, true)         \
+  BENCHMARK_RELATIVE_NAMED_PARAM(                                       \
+      family##_branch_full_bench, label##_dependent, __VA_ARGS__, true) \
+  BENCHMARK_RELATIVE_NAMED_PARAM(                                       \
+      family##_branch_free_bench, label##_dependent, __VA_ARGS__, true)
+
+// Synthetic settings table: 1,530 entries with 512-byte values. The shuffled
+// cases change order only; all but the fixed-key control mix hits and misses.
+BENCHMARK_DRAW_LINE();
+SORTED_VECTOR_TRACE_CASE(hot_trace, fixed, HotTrace::Fixed)
+SORTED_VECTOR_TRACE_CASE(hot_trace, request_ids, HotTrace::RequestIds)
+SORTED_VECTOR_TRACE_CASE(
+    hot_trace, request_ids_shuffled, HotTrace::RequestIdsShuffled)
+SORTED_VECTOR_TRACE_CASE(hot_trace, window, HotTrace::Window)
+SORTED_VECTOR_TRACE_CASE(hot_trace, window_shuffled, HotTrace::WindowShuffled)
+SORTED_VECTOR_TRACE_CASE(hot_trace, uniform, HotTrace::Uniform)
+
+// Synthetic per-object maps: 79 20-byte entries per map, about 0.2 MiB,
+// 12 MiB and 1.5 GiB of entries. Actual cache residency is machine-dependent.
+BENCHMARK_DRAW_LINE();
+SORTED_VECTOR_TRACE_CASE(pool_trace, narrow_128, 128, &MapTracePool::narrow)
+SORTED_VECTOR_TRACE_CASE(pool_trace, varied_128, 128, &MapTracePool::varied)
+SORTED_VECTOR_TRACE_CASE(pool_trace, uniform_128, 128, &MapTracePool::uniform)
+SORTED_VECTOR_TRACE_CASE(pool_trace, narrow_8192, 8192, &MapTracePool::narrow)
+SORTED_VECTOR_TRACE_CASE(pool_trace, varied_8192, 8192, &MapTracePool::varied)
+SORTED_VECTOR_TRACE_CASE(pool_trace, uniform_8192, 8192, &MapTracePool::uniform)
+SORTED_VECTOR_TRACE_CASE(
+    pool_trace, narrow_1m, size_t{1} << 20, &MapTracePool::narrow)
+SORTED_VECTOR_TRACE_CASE(
+    pool_trace, varied_1m, size_t{1} << 20, &MapTracePool::varied)
+SORTED_VECTOR_TRACE_CASE(
+    pool_trace, uniform_1m, size_t{1} << 20, &MapTracePool::uniform)
+
+#undef SORTED_VECTOR_TRACE_CASE
 
 int main(int argc, char** argv) {
   folly::Init init(&argc, &argv);
