@@ -24,6 +24,7 @@
 #include <folly/portability/SysFile.h>
 #include <folly/portability/Unistd.h>
 
+#if !FOLLY_HAVE_PREADV || !FOLLY_HAVE_PWRITEV
 template <class F, class... Args>
 static int wrapPositional(F f, int fd, off_t offset, Args... args) {
   off_t origLoc = lseek(fd, 0, SEEK_CUR);
@@ -47,6 +48,7 @@ static int wrapPositional(F f, int fd, off_t offset, Args... args) {
 
   return res;
 }
+#endif
 
 namespace {
 #if !FOLLY_HAVE_PREADV
