@@ -1596,12 +1596,7 @@ fb_dirsync_cpp_library(
     name = "test_utils",
     headers = ["TestUtils.h"],
     exported_deps = [
-        "//folly:conv",
-        "//folly:exception_string",
-        "//folly:fbstring",
-        "//folly:fixed_string",
-        "//folly:range",
-        "//folly/portability:gtest",
+        "//folly/testing:test_utils",  # @shim
     ],
 )
 

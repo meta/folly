@@ -1259,12 +1259,7 @@ folly_add_library(
 folly_add_library(
   NAME test_test_utils
   HEADERS test/TestUtils.h
-  EXPORTED_DEPS
-    folly_conv
-    folly_exception_string
-    folly_fbstring
-    folly_fixed_string
-    folly_range
+  EXPORTED_DEPS folly_testing_test_utils
 )
 
 folly_add_library(

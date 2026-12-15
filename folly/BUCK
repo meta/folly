@@ -1247,12 +1247,7 @@ fb_dirsync_cpp_library(
     use_raw_headers = True,
     xplat_impl = folly_xplat_library,
     exported_deps = [
-        "fbsource//xplat/folly/portability:gtest",
-        "//folly:conv",
-        "//folly:exception_string",
-        "//folly:fbstring",
-        "//folly:fixed_string",
-        "//folly:range",
+        "//folly/testing:test_utils",  # @shim
     ],
 )
 

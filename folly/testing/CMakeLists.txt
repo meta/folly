@@ -39,3 +39,15 @@ folly_add_library(
     folly_range
     folly_scope_guard
 )
+
+folly_add_library(
+  NAME test_utils
+  HEADERS TestUtils.h
+  EXPORTED_DEPS
+    folly_conv
+    folly_exception_string
+    folly_fbstring
+    folly_fixed_string
+    folly_portability_gtest
+    folly_range
+)
