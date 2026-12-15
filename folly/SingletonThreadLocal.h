@@ -16,12 +16,12 @@
 
 #pragma once
 
+#include <optional>
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 
-#include <folly/ScopeGuard.h>
 #include <folly/ThreadLocal.h>
 #include <folly/detail/Iterators.h>
 #include <folly/detail/Singleton.h>
@@ -61,6 +61,114 @@ struct SingletonThreadLocalState {
     void destroy(Tracking& tracking) noexcept;
     void track(LocalCache& cache, Tracking& tracking, void* object) noexcept;
   };
+};
+
+struct SingletonThreadLocalReusedSite {
+  char const* name;
+  char const* file;
+  unsigned int line;
+};
+
+// a null site queries whether the check is enabled in the linked library
+[[FOLLY_ATTR_GNU_COLD]] bool singleton_thread_local_reused_check(
+    SingletonThreadLocalReusedSite const* site) noexcept;
+
+enum class SingletonThreadLocalReusedState : unsigned char {
+  empty,
+  active,
+  idle,
+};
+
+class SingletonThreadLocalReusedRollback {
+ public:
+  explicit SingletonThreadLocalReusedRollback(
+      SingletonThreadLocalReusedState& state) noexcept
+      : state_(&state) {}
+
+  ~SingletonThreadLocalReusedRollback() noexcept {
+    if (state_) {
+      *state_ = SingletonThreadLocalReusedState::empty;
+    }
+  }
+
+  SingletonThreadLocalReusedRollback(
+      SingletonThreadLocalReusedRollback const&) = delete;
+  SingletonThreadLocalReusedRollback(SingletonThreadLocalReusedRollback&&) =
+      delete;
+  SingletonThreadLocalReusedRollback& operator=(
+      SingletonThreadLocalReusedRollback const&) = delete;
+  SingletonThreadLocalReusedRollback& operator=(
+      SingletonThreadLocalReusedRollback&&) = delete;
+
+  void dismiss() noexcept { state_ = nullptr; }
+
+ private:
+  SingletonThreadLocalReusedState* state_;
+};
+
+template <typename T>
+class SingletonThreadLocalReused {
+ public:
+  SingletonThreadLocalReused() {
+    // retain eager construction when constructor reentry is unchecked
+    if (!singleton_thread_local_reused_check(nullptr)) {
+      object_.emplace();
+      state_ = State::idle;
+    }
+  }
+
+  class Guard : private unsafe_for_async_usage {
+   public:
+    FOLLY_ALWAYS_INLINE constexpr explicit Guard(
+        SingletonThreadLocalReused& storage)
+        : storage_(storage) {
+      if (storage_.state_ == State::idle) [[likely]] {
+        storage_.state_ = State::active;
+      } else {
+        storage_.acquireSlow();
+      }
+    }
+
+    constexpr ~Guard() noexcept {
+      storage_.object_->clear();
+      storage_.state_ = State::idle;
+    }
+
+    Guard(Guard const&) = delete;
+    Guard(Guard&&) = delete;
+    Guard& operator=(Guard const&) = delete;
+    Guard& operator=(Guard&&) = delete;
+
+    FOLLY_ALWAYS_INLINE auto& get() const noexcept {
+      return storage_.object_->object;
+    }
+
+   private:
+    SingletonThreadLocalReused& storage_;
+  };
+
+  FOLLY_ALWAYS_INLINE Guard guard() { return Guard(*this); }
+
+ private:
+  using State = SingletonThreadLocalReusedState;
+  static constexpr auto site_ = T::getSite();
+
+  FOLLY_NOINLINE void acquireSlow() {
+    if (state_ == State::active) {
+      singleton_thread_local_reused_check(&site_);
+      return;
+    }
+    state_ = State::active;
+    SingletonThreadLocalReusedRollback rollback(state_);
+    object_.emplace();
+    rollback.dismiss();
+  }
+
+  // when checking constructor reentry, defer constructing T until after
+  // ThreadLocal installs the holder so reentry sees the active state
+  // instead of starting a second construction
+  std::optional<T> object_;
+  State state_ = State::empty;
 };
 
 } // namespace detail
@@ -250,6 +358,9 @@ FOLLY_POP_WARNING
 /// container will always be cleared between invocations; it is only the backing
 /// memory allocation which is reused.
 ///
+/// Do not reenter the same declaration on the same thread, including during
+/// construction or clearing. Debug and sanitizer builds abort on reentry.
+///
 /// Example:
 ///
 ///   void traverse_perform(int root);
@@ -276,9 +387,15 @@ FOLLY_POP_WARNING
 #define FOLLY_DECLARE_REUSED(name, ...)                                        \
   struct __folly_reused_type_##name {                                          \
     __VA_ARGS__ object;                                                        \
+    FOLLY_ALWAYS_INLINE void clear() { object.clear(); }                       \
+    static constexpr ::folly::detail::SingletonThreadLocalReusedSite           \
+    getSite() noexcept {                                                       \
+      return {#name, __FILE__, __LINE__};                                      \
+    }                                                                          \
   };                                                                           \
-  [[maybe_unused]] ::folly::unsafe_for_async_usage                             \
-      __folly_reused_g_prevent_async_##name;                                   \
-  auto& name =                                                                 \
-      ::folly::SingletonThreadLocal<__folly_reused_type_##name>::get().object; \
-  auto __folly_reused_g_##name = ::folly::makeGuard([&] { name.clear(); })
+  using __folly_reused_storage_type_##name =                                   \
+      ::folly::detail::SingletonThreadLocalReused<__folly_reused_type_##name>; \
+  auto __folly_reused_g_##name =                                               \
+      ::folly::SingletonThreadLocal<__folly_reused_storage_type_##name>::get() \
+          .guard();                                                            \
+  [[maybe_unused]] auto& name = __folly_reused_g_##name.get()

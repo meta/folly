@@ -16,9 +16,26 @@
 
 #include <folly/SingletonThreadLocal.h>
 
+#include <folly/lang/SafeAssert.h>
+
 namespace folly {
 
 namespace detail {
+
+bool singleton_thread_local_reused_check(
+    SingletonThreadLocalReusedSite const* site) noexcept {
+  if (site != nullptr) {
+    FOLLY_SAFE_DCHECK(
+        false,
+        "reentrant FOLLY_DECLARE_REUSED: ",
+        site->name,
+        " at ",
+        site->file,
+        ":",
+        site->line);
+  }
+  return kIsDebug || kIsSanitize;
+}
 
 FOLLY_NOINLINE SingletonThreadLocalState::Tracking::Tracking() noexcept {}
 

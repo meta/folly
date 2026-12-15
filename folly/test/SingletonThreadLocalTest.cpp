@@ -18,8 +18,10 @@
 #include <dlfcn.h>
 #endif
 
+#include <stdexcept>
 #include <thread>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <folly/synchronization/test/Barrier.h>
@@ -178,6 +180,116 @@ TEST(SingletonThreadLocalTest, Reused) {
     }
     EXPECT_EQ(i == 0u ? "hello" : "", data);
   }
+}
+
+TEST(SingletonThreadLocalTest, ReusedWithPrivateClear) {
+  struct Data {
+    static int use() {
+      FOLLY_DECLARE_REUSED(data, Data);
+      return ++data.value;
+    }
+
+   private:
+    void clear() { value = 0; }
+
+    int value = 0;
+  };
+  EXPECT_EQ(1, Data::use());
+  EXPECT_EQ(1, Data::use());
+}
+
+TEST(SingletonThreadLocalTest, ReusedInConstexprFunction) {
+  struct Data {
+    int value = 0;
+    void clear() { value = 0; }
+  };
+  constexpr auto use = [](bool reuse) {
+    if (!reuse) {
+      return 0;
+    }
+    FOLLY_DECLARE_REUSED(data, Data);
+    return ++data.value;
+  };
+  static_assert(use(false) == 0);
+  EXPECT_EQ(1, use(true));
+}
+
+#if !defined(NDEBUG) || defined(FOLLY_SANITIZE)
+TEST(SingletonThreadLocalDeathTest, ReusedReentrancy) {
+  auto use = [](auto& self, bool reenter) -> void {
+    FOLLY_DECLARE_REUSED(data, std::string);
+    if (reenter) {
+      self(self, false);
+    }
+  };
+  EXPECT_DEATH(use(use, true), "reentrant FOLLY_DECLARE_REUSED: data");
+}
+
+TEST(SingletonThreadLocalDeathTest, ReusedReentrancyDuringConstruction) {
+  static void (*on_construct)() = nullptr;
+  struct Data {
+    Data() {
+      if (auto* callback = std::exchange(on_construct, nullptr)) {
+        callback();
+      }
+    }
+    void clear() {}
+  };
+  auto use = [] { FOLLY_DECLARE_REUSED(data, Data); };
+  EXPECT_DEATH(
+      {
+        on_construct = use;
+        use();
+      },
+      "reentrant FOLLY_DECLARE_REUSED: data");
+}
+
+TEST(SingletonThreadLocalDeathTest, ReusedReentrancyDuringClear) {
+  struct Data {
+    void (*on_clear)() = nullptr;
+    void clear() {
+      if (auto* callback = std::exchange(on_clear, nullptr)) {
+        callback();
+      }
+    }
+  };
+  static constexpr auto use = [](void (*callback)()) {
+    FOLLY_DECLARE_REUSED(data, Data);
+    data.on_clear = callback;
+  };
+  EXPECT_DEATH(
+      use([] { use(nullptr); }), "reentrant FOLLY_DECLARE_REUSED: data");
+}
+#endif
+
+TEST(SingletonThreadLocalTest, ReusedOnAnotherThread) {
+  auto use = [](auto& self, bool outer) -> void {
+    FOLLY_DECLARE_REUSED(data, std::string);
+    EXPECT_TRUE(data.empty());
+    data = outer ? "outer" : "inner";
+    if (outer) {
+      std::thread([&] { self(self, false); }).join();
+      EXPECT_EQ("outer", data);
+    }
+  };
+  use(use, true);
+}
+
+TEST(SingletonThreadLocalTest, ReusedAfterThrowingConstructor) {
+  static thread_local bool fail = true;
+  struct Data {
+    Data() {
+      if (std::exchange(fail, false)) {
+        throw std::runtime_error("construction failed");
+      }
+    }
+    void clear() {}
+  };
+  auto use = [] { FOLLY_DECLARE_REUSED(data, Data); };
+  std::thread([&] {
+    EXPECT_THROW(use(), std::runtime_error);
+    EXPECT_NO_THROW(use());
+  }).join();
 }
 
 TEST(SingletonThreadLocalTest, AccessAllThreads) {

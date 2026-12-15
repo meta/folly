@@ -1141,13 +1141,13 @@ folly_add_library(
   NAME singleton_thread_local
   SRCS SingletonThreadLocal.cpp
   HEADERS SingletonThreadLocal.h
+  DEPS folly_lang_safe_assert
   EXPORTED_DEPS
     folly_detail_iterators
     folly_detail_singleton
     folly_detail_unique_instance
     folly_functional_invoke
     folly_lang_hint
-    folly_scope_guard
     folly_thread_local
 )
 

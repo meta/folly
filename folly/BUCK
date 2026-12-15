@@ -204,8 +204,10 @@ fb_dirsync_cpp_library(
     headers = ["SingletonThreadLocal.h"],
     apple_sdks = (IOS, APPLETVOS, MACOSX, WATCHOS),
     use_raw_headers = True,
+    deps = [
+        "//folly/lang:safe_assert",
+    ],
     exported_deps = [
-        ":scope_guard",
         ":thread_local",
         "//folly/detail:iterators",
         "//folly/detail:singleton",
