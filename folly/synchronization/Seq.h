@@ -33,6 +33,7 @@
 #include <folly/CPortability.h>
 #include <folly/Chrono.h>
 #include <folly/CppAttributes.h>
+#include <folly/Portability.h>
 #include <folly/Traits.h>
 #include <folly/lang/SafeAssert.h>
 #include <folly/portability/Asm.h>
@@ -747,6 +748,19 @@ class seq_synchronized {
   };
 
  private:
+  // Word-sized acquire loads and release stores compile to ordinary accesses
+  // on x86 and can use dedicated instructions on ARMv8-A. On ARMv7-A, each
+  // ordered access needs a barrier. Barrier instructions tend to be expensive,
+  // so use relaxed payload accesses and the paired fences documented by
+  // seq_count to minimize the number of barriers in each batch.
+  static constexpr bool uses_payload_fences = kIsArchArmV7A &&
+      !kIsSanitizeThread && Policy.mm == seq_sync_mm::thread &&
+      slot_words > 1 && std::is_same_v<Atom<word>, std::atomic<word>>;
+  static constexpr auto payload_load_order =
+      uses_payload_fences ? relaxed : count_type::data_load_order;
+  static constexpr auto payload_store_order =
+      uses_payload_fences ? relaxed : count_type::data_store_order;
+
   struct empty_words {};
   using words_type = std::conditional_t< //
       has_empty_value, empty_words, std::array<word, slot_words>>;
@@ -1016,8 +1030,10 @@ class seq_synchronized {
 
   FOLLY_ALWAYS_INLINE void store_locked(
       value_type const& value, stamp_type begin, word n) noexcept {
-    store_words<count_type::data_store_order>(
-        write_slot(begin), to_words(value));
+    if constexpr (uses_payload_fences) {
+      std::atomic_thread_fence(std::memory_order_release);
+    }
+    store_words<payload_store_order>(write_slot(begin), to_words(value));
     if constexpr (uses_arbitrary_steps) {
       seq_.write_end(begin, n);
     } else {
@@ -1058,14 +1074,19 @@ class seq_synchronized {
 
   FOLLY_ALWAYS_INLINE std::optional<raw_snapshot> read_attempt()
       const noexcept {
-    auto const begin = seq_.read_begin();
+    auto const begin = uses_payload_fences ? seq_.load() : seq_.read_begin();
     if constexpr (!uses_twin_storage) {
       if (begin.busy()) {
         return std::nullopt;
       }
     }
-    auto const words =
-        load_words<count_type::data_load_order>(read_slot(begin));
+    if constexpr (uses_payload_fences) {
+      std::atomic_thread_fence(std::memory_order_acquire);
+    }
+    auto const words = load_words<payload_load_order>(read_slot(begin));
+    if constexpr (uses_payload_fences) {
+      std::atomic_thread_fence(std::memory_order_acquire);
+    }
     if (seq_.read_retry(begin)) {
       return std::nullopt;
     }

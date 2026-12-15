@@ -365,6 +365,7 @@ folly_add_library(
     folly_chrono
     folly_cpp_attributes
     folly_lang_safe_assert
+    folly_portability
     folly_portability_asm
     folly_synchronization_asymmetric_thread_fence
     folly_synchronization_atomic_notification

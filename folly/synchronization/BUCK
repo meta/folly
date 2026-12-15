@@ -390,6 +390,7 @@ fb_dirsync_cpp_library(
         "//folly:c_portability",
         "//folly:chrono",
         "//folly:cpp_attributes",
+        "//folly:portability",
         "//folly:traits",
         "//folly/lang:safe_assert",
         "//folly/portability:asm",
