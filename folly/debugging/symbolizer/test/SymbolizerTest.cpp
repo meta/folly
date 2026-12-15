@@ -32,7 +32,7 @@
 #include <folly/portability/GTest.h>
 #include <folly/portability/Unistd.h>
 #include <folly/synchronization/Baton.h>
-#include <folly/test/TestUtils.h>
+#include <folly/testing/TestUtils.h>
 
 #if FOLLY_HAVE_ELF && FOLLY_HAVE_DWARF
 

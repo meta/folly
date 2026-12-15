@@ -22,7 +22,7 @@
 #include <folly/debugging/symbolizer/test/OmitFramePointerFunc.h>
 #include <folly/lang/Hint.h>
 #include <folly/portability/GTest.h>
-#include <folly/test/TestUtils.h>
+#include <folly/testing/TestUtils.h>
 
 #if FOLLY_HAVE_ELF && FOLLY_HAVE_DWARF
 

@@ -8,6 +8,6 @@ fb_dirsync_cpp_unittest(
     headers = [],
     deps = [
         "//folly/portability:gtest",
-        "//folly/test:test_utils",
+        "//folly/testing:test_utils",
     ],
 )

@@ -23,7 +23,7 @@
 #include <folly/logging/testing/TestLogHandler.h>
 #include <folly/logging/xlog.h>
 #include <folly/portability/GTest.h>
-#include <folly/test/TestUtils.h>
+#include <folly/testing/TestUtils.h>
 
 using namespace folly;
 using std::make_shared;

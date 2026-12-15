@@ -51,7 +51,7 @@ fb_dirsync_cpp_unittest(
         "//folly/debugging/symbolizer:symbolized_frame",
         "//folly/debugging/symbolizer:symbolizer",
         "//folly/portability:gtest",
-        "//folly/test:test_utils",
+        "//folly/testing:test_utils",
         "//folly/tracing:async_stack",
     ],
 )

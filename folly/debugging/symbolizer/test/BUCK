@@ -402,8 +402,8 @@ fb_dirsync_cpp_unittest(
         "//folly/lang:hint",
         "//folly/portability:gtest",
         "//folly/portability:sys_mman",
-        "//folly/test:test_utils",
         "//folly/testing:test_util",
+        "//folly/testing:test_utils",
         "//folly/tracing:async_stack",
         "//folly/tracing/testing:async_stack_test_utils",
     ],
@@ -584,7 +584,7 @@ fb_dirsync_cpp_unittest(
         "//folly/debugging/symbolizer:symbolizer",
         "//folly/lang:hint",
         "//folly/portability:gtest",
-        "//folly/test:test_utils",
+        "//folly/testing:test_utils",
     ],
 )
 

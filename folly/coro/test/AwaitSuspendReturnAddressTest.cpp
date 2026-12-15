@@ -42,7 +42,7 @@
 #include <string>
 
 #include <folly/portability/GTest.h>
-#include <folly/test/TestUtils.h>
+#include <folly/testing/TestUtils.h>
 
 #if FOLLY_HAS_COROUTINES
 

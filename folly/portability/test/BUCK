@@ -90,7 +90,7 @@ fb_dirsync_cpp_unittest(
     deps = [
         "//folly/portability:gtest",
         "//folly/portability:time",
-        "//folly/test:test_utils",
+        "//folly/testing:test_utils",
     ],
 )
 

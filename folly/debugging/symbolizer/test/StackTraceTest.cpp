@@ -34,8 +34,8 @@
 #include <folly/debugging/symbolizer/Symbolizer.h>
 #include <folly/lang/Hint.h>
 #include <folly/portability/SysMman.h>
-#include <folly/test/TestUtils.h>
 #include <folly/testing/TestUtil.h>
+#include <folly/testing/TestUtils.h>
 #include <folly/tracing/AsyncStack.h>
 #include <folly/tracing/testing/AsyncStackTestUtils.h>
 

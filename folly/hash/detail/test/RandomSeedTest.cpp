@@ -18,7 +18,7 @@
 
 #include <folly/Portability.h>
 #include <folly/portability/GTest.h>
-#include <folly/test/TestUtils.h>
+#include <folly/testing/TestUtils.h>
 
 TEST(RandomSeedTest, Seed) {
   const uint64_t seed = folly::hash::detail::RandomSeed::seed();

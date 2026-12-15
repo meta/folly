@@ -29,8 +29,8 @@
 #include <folly/portability/Unistd.h>
 #include <folly/system/ThreadId.h>
 #include <folly/system/os/linux/glibc/rseq.h>
-#include <folly/test/TestUtils.h>
 #include <folly/testing/TestUtil.h>
+#include <folly/testing/TestUtils.h>
 
 #include <glog/logging.h>
 

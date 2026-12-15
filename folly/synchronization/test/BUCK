@@ -165,7 +165,7 @@ fb_dirsync_cpp_unittest(
         "//folly/synchronization:distributed_mutex",
         "//folly/synchronization/testing:deterministic_schedule",
         "//folly/system:hardware_concurrency",
-        "//folly/test:test_utils",
+        "//folly/testing:test_utils",
     ],
 )
 
@@ -459,7 +459,7 @@ fb_dirsync_cpp_unittest(
         "//folly/portability:unistd",
         "//folly/synchronization:small_locks",
         "//folly/system:hardware_concurrency",
-        "//folly/test:test_utils",
+        "//folly/testing:test_utils",
     ],
 )
 

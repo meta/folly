@@ -34,7 +34,7 @@
 #include <folly/portability/GTest.h>
 #include <folly/portability/Sockets.h>
 #include <folly/portability/Unistd.h>
-#include <folly/test/TestUtils.h>
+#include <folly/testing/TestUtils.h>
 
 #include <folly/io/async/AsyncBase.h>
 #include <folly/testing/TestUtil.h>

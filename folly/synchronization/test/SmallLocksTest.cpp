@@ -35,7 +35,7 @@
 #include <folly/portability/PThread.h>
 #include <folly/portability/Unistd.h>
 #include <folly/system/HardwareConcurrency.h>
-#include <folly/test/TestUtils.h>
+#include <folly/testing/TestUtils.h>
 
 using folly::MicroLock;
 using folly::MicroSpinLock;

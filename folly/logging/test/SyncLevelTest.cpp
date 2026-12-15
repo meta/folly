@@ -24,7 +24,7 @@
 #include <folly/logging/StandardLogHandler.h>
 #include <folly/logging/StandardLogHandlerFactory.h>
 #include <folly/logging/xlog.h>
-#include <folly/test/TestUtils.h>
+#include <folly/testing/TestUtils.h>
 
 namespace folly {
 

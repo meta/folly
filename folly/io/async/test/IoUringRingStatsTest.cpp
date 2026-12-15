@@ -22,7 +22,7 @@
 #include <folly/io/async/IoUringOptions.h>
 #include <folly/io/async/test/IoUringTestFixture.h>
 #include <folly/portability/GTest.h>
-#include <folly/test/TestUtils.h>
+#include <folly/testing/TestUtils.h>
 
 namespace {
 

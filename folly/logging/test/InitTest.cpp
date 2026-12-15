@@ -21,7 +21,7 @@
 #include <folly/logging/test/ConfigHelpers.h>
 #include <folly/portability/GFlags.h>
 #include <folly/portability/GTest.h>
-#include <folly/test/TestUtils.h>
+#include <folly/testing/TestUtils.h>
 
 using folly::initLogging;
 using folly::LoggerDB;

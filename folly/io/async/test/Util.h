@@ -18,7 +18,7 @@
 
 #include <folly/io/async/test/TimeUtil.h>
 #include <folly/portability/GTest.h>
-#include <folly/test/TestUtils.h>
+#include <folly/testing/TestUtils.h>
 
 /**
  * Check how long a timeout took to fire.

@@ -120,7 +120,7 @@ def customized_unittest(available_dwarf_versions = [], avilable_split_dwarf_keys
                                 "fbsource//xplat/folly/portability:gtest",
                                 "fbsource//xplat/folly/portability:unistd",
                                 "fbsource//xplat/folly/synchronization:baton",
-                                "fbsource//xplat/folly/test:test_utils",
+                                "fbsource//xplat/folly/testing:test_utils",
                                 "fbsource//third-party/glog:glog",
                             ],
                         )

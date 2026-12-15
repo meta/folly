@@ -23,8 +23,8 @@
 #include <folly/logging/StandardLogHandler.h>
 #include <folly/logging/StreamHandlerFactory.h>
 #include <folly/portability/GTest.h>
-#include <folly/test/TestUtils.h>
 #include <folly/testing/TestUtil.h>
+#include <folly/testing/TestUtils.h>
 
 using namespace folly;
 using folly::test::TemporaryFile;
