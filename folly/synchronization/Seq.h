@@ -669,6 +669,14 @@ class seq_count {
   mutable Atom<value_type> seq_{0};
 };
 
+/// seq_spin_only
+///
+/// Requests a snapshot load that retries without yielding or parking.
+struct seq_spin_only_t {
+  explicit constexpr seq_spin_only_t(std::in_place_t) noexcept {}
+};
+inline constexpr seq_spin_only_t seq_spin_only{std::in_place};
+
 /// seq_synchronized
 ///
 /// Owns a trivially copyable value protected by a sequence counter. Readers
@@ -917,6 +925,19 @@ class seq_synchronized {
   /// same-thread handler that interrupts a writer can read the other slot.
   [[nodiscard]] FOLLY_ALWAYS_INLINE snapshot load() const noexcept
     requires(uses_twin_storage)
+  {
+    return load(seq_spin_only);
+  }
+
+  /// load
+  ///
+  /// Retries immediately until a snapshot validates, without yielding or
+  /// parking. A heavy asymmetric fence may still call into the operating
+  /// system. For solo storage, the writer must be able to run independently
+  /// of the reader. Signal/solo callers must use try_load() instead.
+  [[nodiscard]] FOLLY_ALWAYS_INLINE snapshot
+  load(seq_spin_only_t) const noexcept
+    requires(uses_twin_storage || !uses_signal_fences)
   {
     while (true) {
       if (auto const result = read_attempt()) {

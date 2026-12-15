@@ -1140,7 +1140,29 @@ struct misleading_copy {
 template <typename Sync>
 concept has_try_load = requires(Sync const& sync) { sync.try_load(); };
 
+template <typename Sync>
+concept has_spin_only_load = requires(Sync const& sync) {
+  sync.load(folly::seq_spin_only);
+};
+
 static_assert(!has_try_load<seq_synchronized<misleading_copy>>);
+static_assert(!has_spin_only_load<seq_synchronized<int, signal_solo_policy>>);
+static_assert(requires(uint64_sync const& sync) { sync.load({}); });
+
+template <typename T>
+struct busy_observing_atomic : std::atomic<T> {
+  using std::atomic<T>::atomic;
+  static inline thread_local std::latch* observed_busy = nullptr;
+
+  T load(std::memory_order order) const noexcept {
+    auto const raw = std::atomic<T>::load(order);
+    if (observed_busy && seq_count_stamp<T>::from_raw(raw).busy()) {
+      observed_busy->count_down();
+      observed_busy = nullptr;
+    }
+    return raw;
+  }
+};
 
 /// Stores uniform values and checks that each load() sees one as of its
 /// stamp's count.
@@ -1368,6 +1390,27 @@ TEST(AtomicSeqCountSyncTest, UnitTwinReadsWhileWriterIsPaused) {
   auto const after = sync.load();
   EXPECT_EQ(updated, after.value);
   EXPECT_EQ(1u, after.stamp.count());
+}
+
+TEST(AtomicSeqCountSyncTest, SpinOnlyLoadRetriesABusySoloStamp) {
+  constexpr three_halves updated{4, 5, 6};
+  seq_synchronized<three_halves, {}, busy_observing_atomic> sync;
+  std::latch entered{1};
+  std::latch observed_busy{1};
+  std::thread writer([&] {
+    sync.update([&](three_halves& value) noexcept {
+      value = updated;
+      entered.count_down();
+      observed_busy.wait();
+    });
+  });
+
+  entered.wait();
+  busy_observing_atomic<std::uintptr_t>::observed_busy = &observed_busy;
+  auto const loaded = sync.load(folly::seq_spin_only);
+  writer.join();
+  EXPECT_EQ(updated, loaded.value);
+  EXPECT_EQ(1u, loaded.stamp.count());
 }
 
 TEST(AtomicSeqCountSyncTest, TimedStoreAndLoadTryBeforeWaiting) {
