@@ -32,6 +32,7 @@
 
 #include <folly/CPortability.h>
 #include <folly/Chrono.h>
+#include <folly/CppAttributes.h>
 #include <folly/Traits.h>
 #include <folly/lang/SafeAssert.h>
 #include <folly/portability/Asm.h>
@@ -683,10 +684,11 @@ class seq_count {
 /// timeout bounds the wait after that attempt; a nonpositive timeout does not
 /// retry.
 ///
-/// Shared payload accesses use aligned register-sized atomic words. T must
-/// have unique object representations: copying indeterminate padding into a
-/// word and evaluating that word would be invalid. Use explicit initialized
-/// fields in place of padding when adapting a payload type.
+/// Empty values have no payload words. Otherwise, shared payload accesses
+/// use aligned register-sized atomic words and T must have unique object
+/// representations: copying indeterminate padding into a word and evaluating
+/// that word would be invalid. Use explicit initialized fields in place of
+/// padding when adapting a payload type.
 ///
 /// Twin readers can use the last completed slot of a paused writer, but can
 /// starve under continuous writes. Signal mode is same-thread only; every
@@ -699,12 +701,14 @@ template <
     seq_count_policy Policy = {},
     template <typename> class Atom = std::atomic>
 class seq_synchronized {
+  static constexpr bool has_empty_value = std::is_empty_v<T>;
+
   static_assert(
       std::is_same_v<T, std::remove_cv_t<T>> && !std::is_array_v<T> &&
           std::is_trivially_copyable_v<T> &&
-          std::has_unique_object_representations_v<T>,
+          (has_empty_value || std::has_unique_object_representations_v<T>),
       "seq_synchronized requires a trivially copyable, unqualified "
-      "non-array value with unique object representations");
+      "non-array value that is empty or has unique object representations");
 
   using word = std::uintptr_t;
   using count_type = seq_count<word, Policy, Atom>;
@@ -724,18 +728,25 @@ class seq_synchronized {
   using stamp_type = typename count_type::stamp_type;
   static constexpr seq_count_policy policy = Policy;
   static constexpr std::size_t slot_words =
-      (sizeof(T) + sizeof(word) - 1) / sizeof(word);
+      has_empty_value ? 0 : (sizeof(T) + sizeof(word) - 1) / sizeof(word);
 
   /// snapshot
   ///
   /// A value and the completed stamp that published it.
   struct snapshot {
-    value_type value;
+    [[FOLLY_ATTR_NO_UNIQUE_ADDRESS]] value_type value;
     stamp_type stamp;
   };
 
  private:
-  using words_type = std::array<word, slot_words>;
+  struct empty_words {};
+  using words_type = std::conditional_t< //
+      has_empty_value, empty_words, std::array<word, slot_words>>;
+  using atomic_slot = std::array<Atom<word>, slot_words>;
+  using atomic_words_type = std::conditional_t<
+      has_empty_value,
+      empty_words,
+      std::array<atomic_slot, uses_twin_storage ? 2 : 1>>;
   static constexpr bool has_trivial_snapshot_move =
       std::is_trivially_move_constructible_v<snapshot>;
   template <typename F>
@@ -744,7 +755,7 @@ class seq_synchronized {
   };
 
   struct raw_snapshot {
-    words_type words;
+    [[FOLLY_ATTR_NO_UNIQUE_ADDRESS]] words_type words;
     stamp_type stamp;
   };
 
@@ -959,7 +970,7 @@ class seq_synchronized {
   FOLLY_ALWAYS_INLINE value_type unsynchronized_load() const noexcept
     requires(!serialize_writers)
   {
-    if constexpr (uses_twin_storage) {
+    if constexpr (!has_empty_value && uses_twin_storage) {
       return from_words(load_words<relaxed>(seq_.load().slot()));
     }
     return from_words(load_words<relaxed>(0));
@@ -1067,7 +1078,9 @@ class seq_synchronized {
   FOLLY_ALWAYS_INLINE static words_type to_words(
       value_type const& value) noexcept {
     words_type words{};
-    std::memcpy(words.data(), std::addressof(value), sizeof(value_type));
+    if constexpr (!has_empty_value) {
+      std::memcpy(words.data(), std::addressof(value), sizeof(value_type));
+    }
     return words;
   }
 
@@ -1075,7 +1088,12 @@ class seq_synchronized {
   FOLLY_ALWAYS_INLINE static value_type from_words(
       words_type const& words) noexcept {
     std::array<unsigned char, sizeof(value_type)> bytes;
-    std::memcpy(bytes.data(), words.data(), sizeof(value_type));
+    if constexpr (has_empty_value) {
+      // An empty value has no value bits and need not be default constructible.
+      bytes = {};
+    } else {
+      std::memcpy(bytes.data(), words.data(), sizeof(value_type));
+    }
     return std::bit_cast<value_type>(bytes);
   }
 
@@ -1087,15 +1105,19 @@ class seq_synchronized {
       words_type const& words,
       std::index_sequence<I...>) noexcept {
     // List initialization keeps stores ordered without a deep fold expression.
+    // The last entry keeps the array nonempty for an empty pack.
     [[maybe_unused]] bool const stored[] = {
         (words_[slot][I].store(words[I], Order), false)...,
+        false,
     };
   }
 
   template <std::memory_order Order>
   FOLLY_ALWAYS_INLINE void store_words(
       std::size_t slot, words_type const& words) noexcept {
-    store_words<Order>(slot, words, std::make_index_sequence<slot_words>{});
+    if constexpr (!has_empty_value) {
+      store_words<Order>(slot, words, std::make_index_sequence<slot_words>{});
+    }
   }
 
   template <std::memory_order Order, std::size_t... I>
@@ -1106,10 +1128,14 @@ class seq_synchronized {
 
   template <std::memory_order Order>
   FOLLY_ALWAYS_INLINE words_type load_words(std::size_t slot) const noexcept {
-    return load_words<Order>(slot, std::make_index_sequence<slot_words>{});
+    if constexpr (has_empty_value) {
+      return {};
+    } else {
+      return load_words<Order>(slot, std::make_index_sequence<slot_words>{});
+    }
   }
 
-  Atom<word> words_[uses_twin_storage ? 2 : 1][slot_words];
+  [[FOLLY_ATTR_NO_UNIQUE_ADDRESS]] atomic_words_type words_;
   count_type seq_;
 };
 

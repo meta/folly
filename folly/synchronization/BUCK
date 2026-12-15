@@ -389,6 +389,7 @@ fb_dirsync_cpp_library(
         ":wait_options",
         "//folly:c_portability",
         "//folly:chrono",
+        "//folly:cpp_attributes",
         "//folly:traits",
         "//folly/lang:safe_assert",
         "//folly/portability:asm",

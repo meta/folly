@@ -1077,6 +1077,27 @@ constexpr auto payload_words =
 static_assert(sizeof(uint64_sync) == (payload_words + 1) * word_size);
 static_assert(alignof(uint64_sync) == alignof(std::uintptr_t));
 
+struct empty_value {
+  explicit constexpr empty_value(int) noexcept {}
+
+  friend bool operator==(empty_value, empty_value) = default;
+};
+
+constexpr folly::seq_count_policy empty_twin_policy{
+    .storage = folly::seq_value_storage::twin,
+};
+using empty_sync = seq_synchronized<empty_value>;
+using empty_twin_sync = seq_synchronized<empty_value, empty_twin_policy>;
+static_assert(empty_sync::slot_words == 0 && empty_twin_sync::slot_words == 0);
+#if __has_cpp_attribute(no_unique_address) || \
+    __has_cpp_attribute(msvc::no_unique_address)
+static_assert(sizeof(empty_sync) == sizeof(seq_count<std::uintptr_t>));
+static_assert(
+    sizeof(empty_twin_sync) ==
+    sizeof(seq_count<std::uintptr_t, empty_twin_policy>));
+static_assert(sizeof(empty_sync::snapshot) == sizeof(empty_sync::stamp_type));
+#endif
+
 /// Four words with one value.
 struct uniform {
   std::uint64_t field[4]{};
@@ -1224,6 +1245,38 @@ TEST(AtomicSeqCountSyncTest, ConstructWithValue) {
   auto const [value, stamp] = sync.load();
   EXPECT_EQ(expected_value, value);
   EXPECT_EQ(0, stamp.count());
+}
+
+TEST(AtomicSeqCountSyncTest, EmptyValuePublishesWithoutPayload) {
+  constexpr empty_value value{0};
+  empty_sync sync{value};
+  EXPECT_EQ(0u, sync.load().stamp.count());
+
+  sync.store(value);
+  auto const stored = sync.try_load();
+  ASSERT_TRUE(stored);
+  EXPECT_EQ(value, stored->value);
+  EXPECT_EQ(1u, stored->stamp.count());
+
+  bool called = false;
+  sync.update([&](empty_value&) noexcept { called = true; });
+  EXPECT_TRUE(called);
+  EXPECT_EQ(value, sync.unsynchronized_load());
+  EXPECT_EQ(2u, sync.load().stamp.count());
+}
+
+TEST(AtomicSeqCountSyncTest, EmptyTwinValuePublishesWithoutPayload) {
+  constexpr empty_value value{0};
+  empty_twin_sync sync{value};
+  auto const initial = sync.stamp();
+
+  sync.store(value);
+  auto const stored = sync.try_load();
+  ASSERT_TRUE(stored);
+  EXPECT_EQ(value, stored->value);
+  EXPECT_EQ(1u, stored->stamp.count_since(initial));
+  EXPECT_NE(initial.slot(), stored->stamp.slot());
+  EXPECT_EQ(value, sync.unsynchronized_load());
 }
 
 TEST(AtomicSeqCountSyncTest, Loads) {
