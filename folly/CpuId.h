@@ -25,13 +25,34 @@
 namespace folly {
 
 /**
- * Identification of an Intel CPU.
- * Supports CPUID feature flags (EAX=1) and extended features (EAX=7, ECX=0).
+ * Identification of an x86 CPU (Intel and AMD): CPUID feature flags (leaf 1,
+ * leaf 7 subleaf 0), the processor signature (leaf 1 EAX), per-level data
+ * cache sizes (leaf 4 on Intel, 0x8000001D on AMD) and whether the OS enables
+ * the AVX-512 state (XCR0).
  * Values from
  * http://www.intel.com/content/www/us/en/processors/processor-identification-cpuid-instruction-note.html
  */
 class CpuId {
  public:
+  // Display family, model and stepping from CPUID leaf 1 EAX, as the Intel SDM
+  // (CPUID, "Processor Version Information") and the AMD APM (CPUID
+  // Fn0000_0001_EAX) define them. The extended family counts only when the
+  // base family is 0xF. The extended model counts when the base family is 6
+  // or 0xF; AMD defines it only for base family 0xF and reports 0 below.
+  static constexpr uint32_t decode_family(uint32_t eax) noexcept {
+    const uint32_t baseFamily = (eax >> 8) & 0xf;
+    return baseFamily == 0xf ? baseFamily + ((eax >> 20) & 0xff) : baseFamily;
+  }
+  static constexpr uint32_t decode_model(uint32_t eax) noexcept {
+    const uint32_t baseFamily = (eax >> 8) & 0xf;
+    const uint32_t extendedModel =
+        (baseFamily == 6 || baseFamily == 0xf) ? (eax >> 12) & 0xf0 : 0;
+    return ((eax >> 4) & 0xf) | extendedModel;
+  }
+  static constexpr uint32_t decode_stepping(uint32_t eax) noexcept {
+    return eax & 0xf;
+  }
+
   // Always inline in order for this to be usable from a __ifunc__.
   // In shared library mode, a __ifunc__ runs at relocation time, while the
   // PLT hasn't been fully populated yet; thus, ifuncs cannot use symbols
@@ -47,6 +68,7 @@ class CpuId {
     const int n = reg[0];
     if (n >= 1) {
       x86_cpuid(reg, 1);
+      f1a_ = reg[0];
       f1c_ = reg[2];
       f1d_ = reg[3];
     }
@@ -189,8 +211,76 @@ class CpuId {
 
 #undef FOLLY_DETAIL_VENDOR
 
+  FOLLY_ALWAYS_INLINE uint32_t family() const { return decode_family(f1a_); }
+  FOLLY_ALWAYS_INLINE uint32_t model() const { return decode_model(f1a_); }
+  FOLLY_ALWAYS_INLINE uint32_t stepping() const {
+    return decode_stepping(f1a_);
+  }
+
+  // Whether the OS saves and restores the AVX-512 state: OSXSAVE, and XCR0
+  // enables the SSE, AVX, opmask, ZMM_Hi256 and Hi16_ZMM state. avx512f() and
+  // the other feature bits report the CPU only; using AVX-512 needs both.
+  FOLLY_ALWAYS_INLINE bool avx512_os_enabled() const {
+    constexpr uint64_t kAvx512State = 0xe6;
+    return osxsave() && (xcr0() & kAvx512State) == kAvx512State;
+  }
+
+  // Size in bytes of one data or unified cache at `level` (1 for L1d, 2, 3),
+  // from CPUID leaf 4 on Intel and leaf 0x8000001D on AMD; 0 when unknown.
+  // On AMD the leaf is defined only with TopologyExtensions (CPUID
+  // 0x80000001 ECX bit 22). Runs CPUID on every call.
+  FOLLY_ALWAYS_INLINE size_t data_cache_size(unsigned int level) const {
+    unsigned int reg[4];
+    unsigned int leaf = 0;
+    if (vendor_intel()) {
+      leaf = 4;
+      x86_cpuid(reg, 0);
+    } else if (vendor_amd()) {
+      x86_cpuid(reg, 0x80000001);
+      if (((reg[2] >> 22) & 1) == 0) {
+        return 0;
+      }
+      leaf = 0x8000001d;
+      x86_cpuid(reg, 0x80000000);
+    }
+    if (leaf == 0 || reg[0] < leaf) {
+      return 0;
+    }
+    for (unsigned int i = 0; i < 32; ++i) {
+      x86_cpuid(reg, leaf, i);
+      const unsigned int type = reg[0] & 0x1f; // 1 data, 2 instruction, 3 both
+      if (type == 0) {
+        break;
+      }
+      if (((reg[0] >> 5) & 7) == level && (type & 1) != 0) {
+        const size_t ways = (reg[1] >> 22) + 1;
+        const size_t partitions = ((reg[1] >> 12) & 0x3ff) + 1;
+        const size_t lineSize = (reg[1] & 0xfff) + 1;
+        const size_t sets = size_t(reg[2]) + 1;
+        return ways * partitions * lineSize * sets;
+      }
+    }
+    return 0;
+  }
+
  private:
+  FOLLY_ALWAYS_INLINE uint64_t xcr0() const {
+#if FOLLY_X64 || FOLLY_X86
+#if defined(_MSC_VER)
+    return _xgetbv(0);
+#else
+    uint32_t eax;
+    uint32_t edx;
+    asm volatile("xgetbv" : "=a"(eax), "=d"(edx) : "c"(0));
+    return (uint64_t(edx) << 32) | eax;
+#endif
+#else
+    return 0;
+#endif
+  }
+
   uint32_t vendor_[3] = {0};
+  uint32_t f1a_ = 0;
   uint32_t f1c_ = 0;
   uint32_t f1d_ = 0;
   uint32_t f7b_ = 0;
