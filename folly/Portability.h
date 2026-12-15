@@ -121,6 +121,12 @@ constexpr bool kHasUnalignedAccess = false;
 #define FOLLY_ARM 0
 #endif
 
+#if defined(__ARM_ARCH_7A__)
+#define FOLLY_ARMV7A 1
+#else
+#define FOLLY_ARMV7A 0
+#endif
+
 #if defined(__aarch64__)
 #define FOLLY_AARCH64 1
 #else
@@ -210,6 +216,7 @@ constexpr bool kHasUnalignedAccess = false;
 
 namespace folly {
 constexpr bool kIsArchArm = FOLLY_ARM == 1;
+constexpr bool kIsArchArmV7A = FOLLY_ARMV7A == 1;
 constexpr bool kIsArchX86 = FOLLY_X86 == 1;
 constexpr bool kIsArchAmd64 = FOLLY_X64 == 1;
 constexpr bool kHasAvx2 = FOLLY_AVX2 == 1;
