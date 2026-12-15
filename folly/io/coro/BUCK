@@ -33,29 +33,53 @@ fb_dirsync_cpp_library(
 )
 
 fb_dirsync_cpp_library(
-    name = "socket",
+    name = "transport",
     srcs = [
-        "ServerSocket.cpp",
         "Transport.cpp",
     ],
     headers = [
-        "ServerSocket.h",
         "Transport.h",
     ],
     deps = [
         ":transport_callbacks",
         "//folly:portability",
-        "//folly/coro:baton",
     ],
     exported_deps = [
-        "//folly:exception_wrapper",
-        "//folly:expected",
         "//folly:network_address",
         "//folly:range",
         "//folly/coro:task",
         "//folly/io:iobuf",
         "//folly/io/async:async_socket",
         "//folly/io/async:async_socket_exception",
+    ],
+)
+
+fb_dirsync_cpp_library(
+    name = "server_socket",
+    srcs = [
+        "ServerSocket.cpp",
+    ],
+    headers = [
+        "ServerSocket.h",
+    ],
+    deps = [
+        "//folly:portability",
+        "//folly/coro:baton",
+    ],
+    exported_deps = [
+        ":transport",
+        "//folly:exception_wrapper",
+        "//folly:expected",
+        "//folly:network_address",
+        "//folly/coro:task",
         "//folly/io/async:server_socket",
+    ],
+)
+
+fb_dirsync_cpp_library(
+    name = "socket",
+    exported_deps = [
+        ":server_socket",
+        ":transport",
     ],
 )
