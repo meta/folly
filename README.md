@@ -7,7 +7,7 @@ Folly: Foundational Open-source Library
 
 # What is `folly`?
 
-<img src="static/logo.svg" alt="Logo Folly" width="15%" align="right" />
+<img src=".github/logo.svg" alt="Logo Folly" width="15%" align="right" />
 
 Folly (originally an acronym for Facebook Open-source Library) is a
 library of C++20 components designed with practicality and efficiency
