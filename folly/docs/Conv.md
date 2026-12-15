@@ -71,6 +71,31 @@ will behave as follows:
     auto b = to<unsigned int>(z); // fine
 ```
 
+### Floating point to integral conversion
+***
+
+Using `to<Target>(value)` to convert a floating-point value to an
+integral type is checked: it succeeds only if the value converts to
+the target type and back without change. A fractional part, a value
+outside the target's range, NaN and infinities all make `to` throw
+`folly::ConversionError` with code
+`ConversionCode::ARITH_LOSS_OF_PRECISION`; `tryTo` returns that code
+instead of throwing.
+
+To round, apply `std::trunc`, `std::floor`, `std::ceil` or
+`std::round` first and convert the result. `to<bool>` is the
+exception: any nonzero value, including NaN, converts to `true`.
+Example:
+
+``` Cpp
+    double x = 1.5;
+    auto a = to<int>(2.0);           // 2
+    auto b = to<int>(x);             // THROWS
+    auto c = to<int>(std::round(x)); // 2
+    auto d = tryTo<int>(x);          // error: ARITH_LOSS_OF_PRECISION
+    auto e = to<bool>(x);            // true
+```
+
 ### Anything-to-string conversion
 ***
 
