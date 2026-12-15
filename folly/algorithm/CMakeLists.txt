@@ -21,6 +21,14 @@ folly_add_library(
 )
 
 folly_add_library(
+  NAME bisect
+  HEADERS bisect.h
+  EXPORTED_DEPS
+    folly_lang_builtin
+    folly_portability
+)
+
+folly_add_library(
   NAME gallop
   HEADERS gallop.h
   EXPORTED_DEPS folly_utility

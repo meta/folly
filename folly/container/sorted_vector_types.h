@@ -64,9 +64,7 @@
 #pragma once
 
 #include <algorithm>
-#include <atomic>
 #include <cassert>
-#include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <iterator>
@@ -82,9 +80,9 @@
 #include <folly/ScopeGuard.h>
 #include <folly/Traits.h>
 #include <folly/Utility.h>
+#include <folly/algorithm/bisect.h>
 #include <folly/container/range_traits.h>
 #include <folly/lang/Access.h>
-#include <folly/lang/Builtin.h>
 #include <folly/lang/Exception.h>
 #include <folly/memory/MemoryResource.h>
 #include <folly/small_vector.h>
@@ -328,70 +326,6 @@ inline constexpr bool sorted_vector_branch_free_search_v =
 inline constexpr bool sorted_vector_has_explicit_search = folly::kGnuc != 0 &&
     folly::kMscVer == 0 && (folly::kIsArchAmd64 || folly::kIsArchAArch64);
 
-inline uint64_t sorted_vector_probe_advance_free(
-    uint64_t step, bool take) noexcept {
-  if constexpr (folly::kIsArchAArch64) {
-    // avoid select-to-branch conversion; a positive iterator distance on
-    // this target has a clear top bit
-    return step >> (static_cast<unsigned>(!take) * 63);
-  } else {
-    return FOLLY_BUILTIN_UNPREDICTABLE(take) ? step : 0;
-  }
-}
-
-inline uint64_t sorted_vector_probe_advance_full(
-    uint64_t step, bool take) noexcept {
-  if (take) {
-    // HACK: inhibit if-conversion without emitting a CPU fence
-    std::atomic_signal_fence(std::memory_order_acquire);
-    return step;
-  }
-  return 0;
-}
-
-template <sorted_vector_search Search>
-uint64_t sorted_vector_probe_advance(uint64_t step, bool take) noexcept {
-  static_assert(Search != sorted_vector_search::Std);
-  if constexpr (Search == sorted_vector_search::BranchFree) {
-    return sorted_vector_probe_advance_free(step, take);
-  } else {
-    return sorted_vector_probe_advance_full(step, take);
-  }
-}
-
-enum class sorted_vector_bounds { Lower, Upper, Both };
-
-// shared probe loop; instantiate only the requested chains because the
-// optimizer cannot always remove an unused chain across opaque assembly
-// https://mhdm.dev/posts/sb_lower_bound/
-template <
-    sorted_vector_search Search,
-    sorted_vector_bounds Bounds,
-    typename Iter,
-    typename K,
-    typename Compare,
-    typename Proj>
-std::pair<Iter, Iter> sorted_vector_explicit_bounds(
-    Iter first, Iter last, const K& key, Compare comp, Proj proj) {
-  auto lower = first;
-  auto upper = first;
-  auto len = last - first;
-  while (len > 0) {
-    auto const half = len / 2;
-    auto const step = static_cast<uint64_t>(len - half);
-    if constexpr (Bounds != sorted_vector_bounds::Upper) {
-      lower += static_cast<decltype(len)>(sorted_vector_probe_advance<Search>(
-          step, comp(proj(lower[half]), key)));
-    }
-    if constexpr (Bounds != sorted_vector_bounds::Lower) {
-      upper += static_cast<decltype(len)>(sorted_vector_probe_advance<Search>(
-          step, !comp(key, proj(upper[half]))));
-    }
-    len = half;
-  }
-  return {lower, upper};
-}
-
 template <
     sorted_vector_lookup_tag Tag = void,
     typename Iter,
@@ -405,9 +339,10 @@ Iter sorted_vector_lower_bound(
       sorted_vector_has_explicit_search &&
       search != sorted_vector_search::Std &&
       sorted_vector_branch_free_search_v<Iter, K, Compare, Proj>) {
-    return sorted_vector_explicit_bounds<search, sorted_vector_bounds::Lower>(
-               first, last, key, comp, proj)
-        .first;
+    constexpr auto policy = search == sorted_vector_search::BranchFree
+        ? bisect_policy::BranchFree
+        : bisect_policy::BranchFull;
+    return bisect_lower_bound<policy>(first, last, key, comp, proj);
   } else {
     return std::lower_bound(
         first, last, key, [&](const auto& element, const K& k) {
@@ -429,9 +364,10 @@ Iter sorted_vector_upper_bound(
       sorted_vector_has_explicit_search &&
       search != sorted_vector_search::Std &&
       sorted_vector_branch_free_search_v<Iter, K, Compare, Proj>) {
-    return sorted_vector_explicit_bounds<search, sorted_vector_bounds::Upper>(
-               first, last, key, comp, proj)
-        .second;
+    constexpr auto policy = search == sorted_vector_search::BranchFree
+        ? bisect_policy::BranchFree
+        : bisect_policy::BranchFull;
+    return bisect_upper_bound<policy>(first, last, key, comp, proj);
   } else {
     return std::upper_bound(
         first, last, key, [&](const K& k, const auto& element) {
@@ -453,8 +389,10 @@ std::pair<Iter, Iter> sorted_vector_equal_range(
       sorted_vector_has_explicit_search &&
       search != sorted_vector_search::Std &&
       sorted_vector_branch_free_search_v<Iter, K, Compare, Proj>) {
-    return sorted_vector_explicit_bounds<search, sorted_vector_bounds::Both>(
-        first, last, key, comp, proj);
+    constexpr auto policy = search == sorted_vector_search::BranchFree
+        ? bisect_policy::BranchFree
+        : bisect_policy::BranchFull;
+    return bisect_equal_range<policy>(first, last, key, comp, proj);
   } else if constexpr (std::is_same_v<Proj, sorted_vector_set_key>) {
     return std::equal_range(first, last, key, comp);
   } else {

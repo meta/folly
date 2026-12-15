@@ -14,6 +14,15 @@ fb_dirsync_cpp_unittest(
 )
 
 fb_dirsync_cpp_unittest(
+    name = "bisect_test",
+    srcs = ["bisect_test.cpp"],
+    deps = [
+        "//folly/algorithm:bisect",
+        "//folly/portability:gtest",
+    ],
+)
+
+fb_dirsync_cpp_unittest(
     name = "gallop_test",
     srcs = ["gallop_test.cpp"],
     headers = [],
