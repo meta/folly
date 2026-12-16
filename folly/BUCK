@@ -1242,18 +1242,6 @@ fb_dirsync_cpp_library(
     ],
 )
 
-fb_dirsync_cpp_library(
-    name = "test_test_utils",
-    headers = [
-        "test/TestUtils.h",
-    ],
-    use_raw_headers = True,
-    xplat_impl = folly_xplat_library,
-    exported_deps = [
-        "//folly/testing:test_utils",  # @shim
-    ],
-)
-
 # Folly test targets
 non_fbcode_target(
     _kind = fb_xplat_cxx_library,

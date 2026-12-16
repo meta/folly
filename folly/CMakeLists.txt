@@ -1260,12 +1260,6 @@ folly_add_library(
 )
 
 folly_add_library(
-  NAME test_test_utils
-  HEADERS test/TestUtils.h
-  EXPORTED_DEPS folly_testing_test_utils
-)
-
-folly_add_library(
   NAME thread_cached_int
   HEADERS ThreadCachedInt.h
   EXPORTED_DEPS

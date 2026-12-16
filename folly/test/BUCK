@@ -1592,14 +1592,6 @@ fb_dirsync_cpp_library(
     ],
 )
 
-fb_dirsync_cpp_library(
-    name = "test_utils",
-    headers = ["TestUtils.h"],
-    exported_deps = [
-        "//folly/testing:test_utils",  # @shim
-    ],
-)
-
 fb_dirsync_cpp_unittest(
     name = "thread_cached_int_test",
     srcs = ["ThreadCachedIntTest.cpp"],

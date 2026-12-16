@@ -286,7 +286,7 @@ list(
   ${FOLLY_DIR}/logging/testing/TestLogHandler.h
   ${FOLLY_DIR}/synchronization/test/Barrier.h
   ${FOLLY_DIR}/synchronization/test/Semaphore.h
-  ${FOLLY_DIR}/test/TestUtils.h
+  ${FOLLY_DIR}/testing/TestUtils.h
 )
 if (FOLLY_HAVE_OPENSSL)
   list(
