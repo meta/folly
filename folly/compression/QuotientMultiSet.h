@@ -25,8 +25,15 @@
 #include <folly/io/IOBuf.h>
 #include <folly/io/IOBufQueue.h>
 
-// A 128-bit integer type is needed for fast division.
-#define FOLLY_QUOTIENT_MULTI_SET_SUPPORTED FOLLY_HAVE_INT128_T
+// QuotientMultiSet requires little-endian and 128-bit integers.
+#if FOLLY_HAVE_INT128_T &&           \
+    (defined(_MSC_VER)               \
+         ? !defined(FOLLY_ENDIAN_BE) \
+         : __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+#define FOLLY_QUOTIENT_MULTI_SET_SUPPORTED 1
+#else
+#define FOLLY_QUOTIENT_MULTI_SET_SUPPORTED 0
+#endif
 
 #if FOLLY_QUOTIENT_MULTI_SET_SUPPORTED
 
