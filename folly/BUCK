@@ -208,7 +208,9 @@ fb_dirsync_cpp_library(
         "//folly/lang:safe_assert",
     ],
     exported_deps = [
+        ":c_portability",
         ":thread_local",
+        ":traits",
         "//folly/detail:iterators",
         "//folly/detail:singleton",
         "//folly/detail:unique_instance",

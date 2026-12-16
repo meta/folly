@@ -19,7 +19,9 @@
 #endif
 
 #include <stdexcept>
+#include <string>
 #include <thread>
+#include <tuple>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -290,6 +292,57 @@ TEST(SingletonThreadLocalTest, ReusedAfterThrowingConstructor) {
     EXPECT_THROW(use(), std::runtime_error);
     EXPECT_NO_THROW(use());
   }).join();
+}
+
+TEST(SingletonThreadLocalTest, ReusedTuple) {
+  auto use = [](bool fail) {
+    FOLLY_DECLARE_REUSED(scratch, std::tuple<std::vector<int>, std::string>);
+    auto& [numbers, text] = scratch;
+    EXPECT_TRUE(numbers.empty());
+    EXPECT_TRUE(text.empty());
+    numbers.push_back(42);
+    text = "hello";
+    if (fail) {
+      throw std::runtime_error("use failed");
+    }
+    return &scratch;
+  };
+  auto const* first = use(false);
+  EXPECT_THROW(use(true), std::runtime_error);
+  EXPECT_EQ(first, use(false));
+}
+
+TEST(SingletonThreadLocalTest, ReusedTupleClearOrder) {
+  struct Data {
+    int* order = nullptr;
+    int digit = 0;
+    void clear() noexcept { *order = *order * 10 + digit; }
+  };
+  int order = 0;
+  {
+    FOLLY_DECLARE_REUSED(scratch, std::tuple<Data, Data, Data>);
+    auto& [first, second, third] = scratch;
+    first = {&order, 1};
+    second = {&order, 2};
+    third = {&order, 3};
+  }
+  EXPECT_EQ(321, order);
+}
+
+TEST(SingletonThreadLocalTest, ReusedTupleWithPrivateClear) {
+  struct Data {
+    static int use() {
+      FOLLY_DECLARE_REUSED(scratch, std::tuple<Data>);
+      return ++std::get<0>(scratch).value;
+    }
+
+   private:
+    void clear() { value = 0; }
+
+    int value = 0;
+  };
+  EXPECT_EQ(1, Data::use());
+  EXPECT_EQ(1, Data::use());
 }
 
 TEST(SingletonThreadLocalTest, AccessAllThreads) {

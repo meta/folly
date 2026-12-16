@@ -1137,12 +1137,14 @@ folly_add_library(
   HEADERS SingletonThreadLocal.h
   DEPS folly_lang_safe_assert
   EXPORTED_DEPS
+    folly_c_portability
     folly_detail_iterators
     folly_detail_singleton
     folly_detail_unique_instance
     folly_functional_invoke
     folly_lang_hint
     folly_thread_local
+    folly_traits
 )
 
 folly_add_library(

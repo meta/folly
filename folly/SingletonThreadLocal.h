@@ -16,13 +16,18 @@
 
 #pragma once
 
+#include <cstddef>
 #include <optional>
 #include <thread>
+#include <tuple>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
+#include <folly/CPortability.h>
 #include <folly/ThreadLocal.h>
+#include <folly/Traits.h>
 #include <folly/detail/Iterators.h>
 #include <folly/detail/Singleton.h>
 #include <folly/detail/UniqueInstance.h>
@@ -358,6 +363,9 @@ FOLLY_POP_WARNING
 /// container will always be cleared between invocations; it is only the backing
 /// memory allocation which is reused.
 ///
+/// For a `std::tuple`, each element must provide `clear()`. The elements are
+/// cleared in reverse order at scope exit and the tuple is reused as a unit.
+///
 /// Do not reenter the same declaration on the same thread, including during
 /// construction or clearing. Debug and sanitizer builds abort on reentry.
 ///
@@ -387,7 +395,19 @@ FOLLY_POP_WARNING
 #define FOLLY_DECLARE_REUSED(name, ...)                                        \
   struct __folly_reused_type_##name {                                          \
     __VA_ARGS__ object;                                                        \
-    FOLLY_ALWAYS_INLINE void clear() { object.clear(); }                       \
+    FOLLY_ALWAYS_INLINE void clear() {                                         \
+      [](auto& obj) FOLLY_GNU_ATTR_NODEBUG {                                   \
+        using Item = ::std::remove_reference_t<decltype(obj)>;                 \
+        if constexpr (::folly::instantiated_from<Item, ::std::tuple>) {        \
+          [&]<::std::size_t... I>(                                             \
+              ::std::index_sequence<I...>) FOLLY_GNU_ATTR_NODEBUG {            \
+            (void(::std::get<sizeof...(I) - 1 - I>(obj).clear()), ...);        \
+          }(::std::make_index_sequence<::std::tuple_size_v<Item>>{});          \
+        } else {                                                               \
+          obj.clear();                                                         \
+        }                                                                      \
+      }(object);                                                               \
+    }                                                                          \
     static constexpr ::folly::detail::SingletonThreadLocalReusedSite           \
     getSite() noexcept {                                                       \
       return {#name, __FILE__, __LINE__};                                      \
