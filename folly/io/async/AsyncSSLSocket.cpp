@@ -1159,6 +1159,8 @@ bool AsyncSSLSocket::willBlock(
 
       auto asyncPipeReader =
           AsyncPipeReader::newReader(eventBase_, NetworkSocket(native_handle));
+      // The engine owns the fd and may return it again for its next wait.
+      asyncPipeReader->setCloseCallback([](NetworkSocket) {});
       auto asyncPipeReaderPtr = asyncPipeReader.get();
       if (!asyncOperationFinishCallback_) {
         asyncOperationFinishCallback_.reset(

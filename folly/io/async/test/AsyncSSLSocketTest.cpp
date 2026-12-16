@@ -2194,6 +2194,11 @@ static int kRSAEvbExIndex = -1;
 static int kRSASocketExIndex = -1;
 static constexpr StringPiece kEngineId = "AsyncSSLSocketTest";
 
+// The wait context owns the read end of the engine's pipe.
+static void closeWaitFd(ASYNC_WAIT_CTX*, const void*, OSSL_ASYNC_FD fd, void*) {
+  fileops::close(fd);
+}
+
 static int customRsaPrivEnc(
     int flen,
     const unsigned char* from,
@@ -2219,7 +2224,7 @@ static int customRsaPrivEnc(
   OSSL_ASYNC_FD pipefds[2] = {0, 0};
   makeNonBlockingPipe(pipefds);
   if (!ASYNC_WAIT_CTX_set_wait_fd(
-          waitctx, kEngineId.data(), pipefds[0], nullptr, nullptr)) {
+          waitctx, kEngineId.data(), pipefds[0], nullptr, closeWaitFd)) {
     throw std::runtime_error("Cannot set wait fd");
   }
   int ret = 0;
@@ -2253,6 +2258,54 @@ static int customRsaPrivEnc(
 
   ASYNC_pause_job();
   LOG(INFO) << "Resumed job with ret: " << ret;
+  return ret;
+}
+
+// Like customRsaPrivEnc, but pauses the job twice on the same wait fd, so the
+// handshake gets SSL_ERROR_WANT_ASYNC twice in a row.
+static int customRsaPrivEncPausingTwice(
+    int flen,
+    const unsigned char* from,
+    unsigned char* to,
+    RSA* rsa,
+    int padding) {
+  EventBase* asyncJobEvb =
+      reinterpret_cast<EventBase*>(RSA_get_ex_data(rsa, kRSAEvbExIndex));
+  CHECK(asyncJobEvb);
+  RSA* actualRSA = reinterpret_cast<RSA*>(RSA_get_ex_data(rsa, kRSAExIndex));
+  CHECK(actualRSA);
+  ASYNC_JOB* job = ASYNC_get_current_job();
+  CHECK(job);
+
+  OSSL_ASYNC_FD pipefds[2] = {0, 0};
+  makeNonBlockingPipe(pipefds);
+  CHECK(ASYNC_WAIT_CTX_set_wait_fd(
+      ASYNC_get_wait_ctx(job),
+      kEngineId.data(),
+      pipefds[0],
+      nullptr,
+      closeWaitFd));
+  auto writer = folly::AsyncPipeWriter::newWriter(
+      asyncJobEvb,
+      folly::NetworkSocket(
+          folly::NetworkSocket::native_handle_type(pipefds[1])));
+
+  auto writerPtr = writer.get();
+  asyncJobEvb->runInEventBaseThread([writerPtr] {
+    uint8_t byte = 1;
+    writerPtr->write(nullptr, &byte, 1);
+  });
+  ASYNC_pause_job();
+
+  int ret = 0;
+  asyncJobEvb->runInEventBaseThread(
+      [&ret, flen, from, to, actualRSA, padding, writer = std::move(writer)] {
+        ret = RSA_meth_get_priv_enc(RSA_PKCS1_OpenSSL())(
+            flen, from, to, actualRSA, padding);
+        uint8_t byte = ret > 0 ? 1 : 0;
+        writer->write(nullptr, &byte, 1);
+      });
+  ASYNC_pause_job();
   return ret;
 }
 
@@ -2305,7 +2358,10 @@ using RSAPointersDeleter =
     folly::static_function_deleter<RSAPointers, RSAPointersFree>;
 
 std::unique_ptr<RSAPointers, RSAPointersDeleter> setupCustomRSA(
-    const char* certPath, const char* keyPath, EventBase* jobEvb) {
+    const char* certPath,
+    const char* keyPath,
+    EventBase* jobEvb,
+    bool pauseTwice = false) {
   auto certPEM = getFileAsBuf(certPath);
   auto keyPEM = getFileAsBuf(keyPath);
 
@@ -2328,9 +2384,10 @@ std::unique_ptr<RSAPointers, RSAPointersDeleter> setupCustomRSA(
   if (dummyrsa == nullptr) {
     throw std::runtime_error("Couldn't get RSA cert public factors");
   }
+  auto privEnc = pauseTwice ? customRsaPrivEncPausingTwice : customRsaPrivEnc;
   RSA_METHOD* meth = RSA_meth_dup(RSA_get_default_method());
   if (meth == nullptr || RSA_meth_set1_name(meth, "Async RSA method") == 0 ||
-      RSA_meth_set_priv_enc(meth, customRsaPrivEnc) == 0 ||
+      RSA_meth_set_priv_enc(meth, privEnc) == 0 ||
       RSA_meth_set_flags(meth, RSA_METHOD_FLAG_NO_CHECK) == 0) {
     throw std::runtime_error("Cannot create async RSA_METHOD");
   }
@@ -2387,6 +2444,59 @@ TEST(AsyncSSLSocketTest, OpenSSL110AsyncTest) {
       new AsyncSSLSocket(serverCtx, &eventBase, fds[1], true));
 
   SSLHandshakeClient client(std::move(clientSock), false, false);
+  SSLHandshakeServer server(std::move(serverSock), false, false);
+
+  eventBase.loop();
+
+  EXPECT_TRUE(server.handshakeSuccess_);
+  EXPECT_TRUE(client.handshakeSuccess_);
+  ASYNC_cleanup_thread();
+}
+
+// Fails the test with a client handshake error, rather than hanging, when the
+// server handshake doesn't finish.
+class SSLHandshakeClientWithTimeout : public SSLHandshakeBase {
+ public:
+  explicit SSLHandshakeClientWithTimeout(AsyncSSLSocket::UniquePtr socket)
+      : SSLHandshakeBase(std::move(socket), false, false) {
+    socket_->sslConn(this, std::chrono::seconds(10));
+  }
+};
+
+TEST(AsyncSSLSocketTest, OpenSSL110AsyncTestPausedTwice) {
+  ASYNC_init_thread(1, 1);
+  EventBase eventBase;
+  ScopedEventBaseThread jobEvbThread;
+  auto clientCtx = std::make_shared<SSLContext>();
+  auto serverCtx = std::make_shared<SSLContext>();
+  serverCtx->ciphers("ALL:!ADH:!LOW:!EXP:!MD5:@STRENGTH");
+  serverCtx->loadCertificate(find_resource(kTestCert).c_str());
+  serverCtx->loadTrustedCertificates(find_resource(kTestCA).c_str());
+  serverCtx->setSupportedClientCertificateAuthorityNamesFromFile(
+      find_resource(kTestCA).c_str());
+
+  auto rsaPointers = setupCustomRSA(
+      kTestCert,
+      kTestKey,
+      jobEvbThread.getEventBase(),
+      /* pauseTwice */ true);
+  CHECK(rsaPointers->dummyrsa);
+  // up-refs dummyrsa
+  SSL_CTX_use_RSAPrivateKey(serverCtx->getSSLCtx(), rsaPointers->dummyrsa);
+  SSL_CTX_set_mode(serverCtx->getSSLCtx(), SSL_MODE_ASYNC);
+
+  clientCtx->setVerificationOption(SSLContext::SSLVerifyPeerEnum::NO_VERIFY);
+  clientCtx->ciphers("ALL:!ADH:!LOW:!EXP:!MD5:@STRENGTH");
+
+  NetworkSocket fds[2];
+  getfds(fds);
+
+  AsyncSSLSocket::UniquePtr clientSock(
+      new AsyncSSLSocket(clientCtx, &eventBase, fds[0], false));
+  AsyncSSLSocket::UniquePtr serverSock(
+      new AsyncSSLSocket(serverCtx, &eventBase, fds[1], true));
+
+  SSLHandshakeClientWithTimeout client(std::move(clientSock));
   SSLHandshakeServer server(std::move(serverSock), false, false);
 
   eventBase.loop();

@@ -173,9 +173,13 @@ class AsyncSSLSocket : public AsyncSocket {
 
     void readDataAvailable(size_t len) noexcept override {
       CHECK_EQ(len, 1u);
-      sslSocket_->restartSSLAccept();
+      // Clear the callback first, so that another SSL_ERROR_WANT_ASYNC in the
+      // restart installs a new one. That destroys this, so cache the socket.
+      AsyncSSLSocket* sslSocket = sslSocket_;
+      DestructorGuard dg(sslSocket);
       pipeReader_->setReadCB(nullptr);
-      sslSocket_->setAsyncOperationFinishCallback(nullptr);
+      sslSocket->setAsyncOperationFinishCallback(nullptr);
+      sslSocket->restartSSLAccept();
     }
 
     void getReadBuffer(void** bufReturn, size_t* lenReturn) noexcept override {
