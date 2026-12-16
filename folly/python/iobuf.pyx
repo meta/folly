@@ -155,7 +155,7 @@ cdef class IOBuf:
         - Zero-copy buffer sharing with reference counting
         - Support for buffer chaining to represent fragmented data
         - Compatible with Python's buffer protocol (memoryview, bytes, bytearray)
-        - Immutable data access (use WritableIOBuf for mutable operations)
+        - Read-only buffer exports (use WritableIOBuf for mutable operations)
 
     Usage:
         Create from bytes:
@@ -180,6 +180,13 @@ cdef class IOBuf:
             b'hello world'
             >>> chain.chain_size()
             11
+
+    Hashing:
+        IOBuf caches the hash of the whole chain. Once you hash it, don't change
+        the chain's bytes or length for the rest of its lifetime, even through
+        a writable memoryview, the original buffer, or C++ code. IOBuf doesn't
+        enforce this, and a read-only view doesn't prevent writes through aliases.
+        If you need to keep changing the buffer, use chain_bytes() as the key.
 
     Thread Safety:
         IOBuf objects are not thread-safe. Multiple threads should not access
@@ -340,6 +347,12 @@ cdef class IOBuf:
             return NotImplemented
 
 cdef class WritableIOBuf(IOBuf):
+    """IOBuf with writable buffer views.
+
+    Once hashed, keep the chain's bytes and length unchanged for its lifetime,
+    including through views or other aliases.
+    """
+
     @staticmethod
     def create_unitialized(ssize_t size):
         if size < 0:
