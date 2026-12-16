@@ -364,7 +364,7 @@ void testUnlock() {
   }
 }
 
-// Testing the deprecated SYNCHRONIZED and SYNCHRONIZED_CONST APIs
+// Testing the deprecated SYNCHRONIZED API
 template <class Mutex>
 [[deprecated]] void testDeprecated() {
   folly::Synchronized<std::vector<int>, Mutex> obj;
@@ -381,9 +381,7 @@ template <class Mutex>
     EXPECT_EQ(1000, obj2.contextualLock()->size());
   }
 
-  SYNCHRONIZED_CONST(obj) {
-    EXPECT_EQ(1001, obj.size());
-  }
+  EXPECT_EQ(1001, std::as_const(obj).contextualLock()->size());
 
   SYNCHRONIZED(lockedObj, *&obj) {
     lockedObj.front() = 2;
