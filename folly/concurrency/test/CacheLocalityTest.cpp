@@ -336,6 +336,62 @@ TEST(CacheLocality, FakeSysfs) {
   EXPECT_EQ(expectedLocalityIndexByCpu, parsed.localityIndexByCpu);
 }
 
+/// Writes `files` (name -> contents) and creates `dirs` under
+/// root/sys/devices/system/cpu.
+static void writeFakeSysfsCpus(
+    const fs::path& root,
+    const std::vector<std::pair<std::string, std::string>>& files,
+    const std::vector<std::string>& dirs) {
+  auto cpuRoot = root / "sys/devices/system/cpu";
+  for (const auto& [name, contents] : files) {
+    auto path = cpuRoot / name;
+    fs::create_directories(path.parent_path());
+    std::ofstream(path.string()) << contents << std::endl;
+  }
+  for (const auto& name : dirs) {
+    fs::create_directories(cpuRoot / name);
+  }
+}
+
+// An offline cpu keeps its cpuN directory but has no cpuN/cache.  Here cpu1
+// and cpu4 are offline, cpus 0 and 2 share an L1, and the online cpus share
+// an L2.
+TEST(CacheLocality, FakeSysfsOfflineCpus) {
+  folly::test::TemporaryDirectory tmpdir;
+  writeFakeSysfsCpus(
+      tmpdir.path(),
+      {
+          {"cpu0/cache/index0/type", "Data"},
+          {"cpu0/cache/index0/shared_cpu_list", "0,2"},
+          {"cpu0/cache/index1/type", "Unified"},
+          {"cpu0/cache/index1/shared_cpu_list", "0,2-3"},
+          {"cpu2/cache/index0/type", "Data"},
+          {"cpu2/cache/index0/shared_cpu_list", "0,2"},
+          {"cpu2/cache/index1/type", "Unified"},
+          {"cpu2/cache/index1/shared_cpu_list", "0,2-3"},
+          {"cpu3/cache/index0/type", "Data"},
+          {"cpu3/cache/index0/shared_cpu_list", "3"},
+          {"cpu3/cache/index1/type", "Unified"},
+          {"cpu3/cache/index1/shared_cpu_list", "0,2-3"},
+      },
+      {"cpu1", "cpu4"});
+  auto parsed = CacheLocality::readFromSysfsTree(tmpdir.path().string());
+
+  EXPECT_EQ(size_t{5}, parsed.numCpus);
+  EXPECT_EQ((std::vector<size_t>{2, 1}), parsed.numCachesByLevel);
+  EXPECT_EQ(
+      (std::vector<std::vector<size_t>>{{0, 0}, {}, {0, 0}, {3, 0}, {}}),
+      parsed.equivClassesByCpu);
+}
+
+TEST(CacheLocality, FakeSysfsNoCacheInfo) {
+  folly::test::TemporaryDirectory tmpdir;
+  writeFakeSysfsCpus(tmpdir.path(), {}, {"cpu0", "cpu1"});
+  EXPECT_THROW(
+      CacheLocality::readFromSysfsTree(tmpdir.path().string()),
+      std::runtime_error);
+}
+
 #endif
 
 static const std::vector<std::string> fakeProcCpuinfo = {

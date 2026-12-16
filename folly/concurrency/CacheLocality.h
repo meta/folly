@@ -113,6 +113,8 @@ struct CacheLocality {
   /// (not including the newline), or an empty string if the file does
   /// not exist.  The function will be called with paths of the form
   /// /sys/devices/system/cpu/cpu*/cache/index*/{type,shared_cpu_list} .
+  /// A cpu without a cache directory (e.g. offline) gets an empty entry in
+  /// equivClassesByCpu.
   /// Throws an exception if no caches can be parsed at all.
   static CacheLocality readFromSysfsTree(std::string_view root = "/");
 
