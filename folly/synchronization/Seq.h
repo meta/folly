@@ -45,8 +45,9 @@ namespace folly {
 
 /// seq_sync_writers
 ///
-/// Caller-serialized writers, or writers that spin/yield or may park.
-enum class seq_sync_writers { single, spin, block };
+/// Caller-serialized writers, or synchronized writers that fail immediately,
+/// spin/yield, or may park on contention.
+enum class seq_sync_writers { single, fail, spin, block };
 
 /// seq_sync_mm
 ///
@@ -186,9 +187,10 @@ class seq_synchronized;
 /// seq_count
 ///
 /// A sequence counter with an atomic stamp. The caller supplies the atomic
-/// payload. Pair write_begin() with write_end(), and read_begin() with
-/// read_retry(). A reader can use the payload only if read_retry() returns
-/// false. With solo storage, skip the payload if the opening stamp is busy.
+/// payload. Pair successful writer acquisition with write_end(), and
+/// read_begin() with read_retry(). A reader can use the payload only if
+/// read_retry() returns false. With solo storage, skip the payload if the
+/// opening stamp is busy.
 /// With twin storage, read slot() even if busy, and writers must completely
 /// replace next_slot().
 ///
@@ -199,10 +201,14 @@ class seq_synchronized;
 /// before read_retry(). Signal accesses must be signal-safe and lock-free.
 ///
 /// Except in signal mode, the single-writer policy requires consecutive
-/// writer critical sections to be ordered by happens before. Spin and block
-/// policies serialize writers. WaitOptions parameterizes adaptive waiting.
-/// In block mode, observing publication does not imply write_end() has
-/// returned: it may still be notifying waiters.
+/// writer critical sections to be ordered by happens before. The other
+/// policies serialize writers. With the fail policy, acquire with
+/// try_write_begin() and finish with write_end(); waiting and timed writer
+/// acquisition are unavailable. The fail policy cannot use
+/// asymmetric_thread_favor_reads, which requires a heavyweight writer fence.
+/// WaitOptions parameterizes adaptive waiting where available. In block mode,
+/// observing publication does not imply write_end() has returned: it may still
+/// be notifying waiters.
 ///
 /// Timed operations try once before consulting the clock. A relative timeout
 /// bounds the wait after that attempt; a nonpositive timeout does not retry.
@@ -253,6 +259,8 @@ class seq_count {
   using stamp = seq_count_stamp<T, Policy>;
   static constexpr bool serialize_writers =
       Policy.writers != seq_sync_writers::single;
+  static constexpr bool writer_may_wait =
+      serialize_writers && Policy.writers != seq_sync_writers::fail;
   static constexpr bool writer_may_block =
       Policy.writers == seq_sync_writers::block;
   static constexpr bool uses_twin_storage =
@@ -275,6 +283,9 @@ class seq_count {
   static_assert(
       !uses_signal_fences || !serialize_writers,
       "signal mode cannot serialize writers");
+  static_assert(
+      Policy.writers != seq_sync_writers::fail || !favors_reads,
+      "try-only writers cannot use heavyweight writer fences");
   static_assert(!uses_signal_fences || (sizeof(T) <= sizeof(void*) && requires {
     requires Atom<T>::is_always_lock_free;
   }), "signal mode requires register-sized lock-free atomics");
@@ -313,7 +324,7 @@ class seq_count {
 
   [[nodiscard]] FOLLY_ALWAYS_INLINE stamp_type write_begin(
       WaitOptions const& opt = detail::seq_wait_options_default) noexcept
-    requires(serialize_writers)
+    requires(writer_may_wait)
   {
     return *wait(opt, write_attempt{this});
   }
@@ -340,7 +351,7 @@ class seq_count {
   try_write_begin_for(
       Timeout timeout,
       WaitOptions const& opt = detail::seq_wait_options_default) noexcept
-    requires(serialize_writers)
+    requires(writer_may_wait)
   {
     return wait_for(timeout, opt, write_attempt{this});
   }
@@ -350,7 +361,7 @@ class seq_count {
   try_write_begin_until(
       std::chrono::time_point<Clock, Duration> const& deadline,
       WaitOptions const& opt = detail::seq_wait_options_default) noexcept
-    requires(serialize_writers)
+    requires(writer_may_wait)
   {
     return wait_until(deadline, opt, write_attempt{this});
   }
@@ -689,6 +700,10 @@ inline constexpr seq_spin_only_t seq_spin_only{std::in_place};
 /// caller cannot bound the increments spanned by every load attempt and stamp
 /// comparison to less than one count modulus, it must prevent overflow.
 ///
+/// With the fail policy, try_store() is the only write operation. It uses the
+/// same single acquisition attempt as the other synchronized policies.
+/// Reader operations are unchanged.
+///
 /// Timed loads and stores try once before consulting the clock. A relative
 /// timeout bounds the wait after that attempt; a nonpositive timeout does not
 /// retry.
@@ -721,8 +736,8 @@ class seq_synchronized {
 
   using word = std::uintptr_t;
   using count_type = seq_count<word, Policy, Atom>;
-  static constexpr bool serialize_writers =
-      Policy.writers != seq_sync_writers::single;
+  static constexpr bool serialize_writers = count_type::serialize_writers;
+  static constexpr bool writer_may_wait = count_type::writer_may_wait;
   static constexpr bool uses_signal_fences = Policy.mm == seq_sync_mm::signal;
   static constexpr bool uses_twin_storage =
       Policy.storage == seq_value_storage::twin;
@@ -811,7 +826,7 @@ class seq_synchronized {
       value_type const& value,
       word n = 1,
       WaitOptions const& opt = detail::seq_wait_options_default) noexcept
-    requires(serialize_writers && uses_arbitrary_steps)
+    requires(writer_may_wait && uses_arbitrary_steps)
   {
     store_locked(value, seq_.write_begin(opt), n);
   }
@@ -819,7 +834,7 @@ class seq_synchronized {
   FOLLY_ALWAYS_INLINE void store(
       value_type const& value,
       WaitOptions const& opt = detail::seq_wait_options_default) noexcept
-    requires(serialize_writers && !uses_arbitrary_steps)
+    requires(writer_may_wait && !uses_arbitrary_steps)
   {
     store_locked(value, seq_.write_begin(opt), 1);
   }
@@ -844,7 +859,7 @@ class seq_synchronized {
       Timeout timeout,
       word n = 1,
       WaitOptions const& opt = detail::seq_wait_options_default) noexcept
-    requires(serialize_writers && uses_arbitrary_steps)
+    requires(writer_may_wait && uses_arbitrary_steps)
   {
     return try_store_locked(value, seq_.try_write_begin_for(timeout, opt), n);
   }
@@ -854,7 +869,7 @@ class seq_synchronized {
       value_type const& value,
       Timeout timeout,
       WaitOptions const& opt = detail::seq_wait_options_default) noexcept
-    requires(serialize_writers && !uses_arbitrary_steps)
+    requires(writer_may_wait && !uses_arbitrary_steps)
   {
     return try_store_locked(value, seq_.try_write_begin_for(timeout, opt), 1);
   }
@@ -865,7 +880,7 @@ class seq_synchronized {
       std::chrono::time_point<Clock, Duration> const& deadline,
       word n = 1,
       WaitOptions const& opt = detail::seq_wait_options_default) noexcept
-    requires(serialize_writers && uses_arbitrary_steps)
+    requires(writer_may_wait && uses_arbitrary_steps)
   {
     return try_store_locked(
         value, seq_.try_write_begin_until(deadline, opt), n);
@@ -876,7 +891,7 @@ class seq_synchronized {
       value_type const& value,
       std::chrono::time_point<Clock, Duration> const& deadline,
       WaitOptions const& opt = detail::seq_wait_options_default) noexcept
-    requires(serialize_writers && !uses_arbitrary_steps)
+    requires(writer_may_wait && !uses_arbitrary_steps)
   {
     return try_store_locked(
         value, seq_.try_write_begin_until(deadline, opt), 1);
@@ -908,7 +923,7 @@ class seq_synchronized {
       F f,
       word n = 1,
       WaitOptions const& opt = detail::seq_wait_options_default) noexcept
-    requires(serialize_writers && uses_arbitrary_steps && is_nothrow_updater<F>)
+    requires(writer_may_wait && uses_arbitrary_steps && is_nothrow_updater<F>)
   {
     update_locked(f, seq_.write_begin(opt), n);
   }
@@ -916,8 +931,7 @@ class seq_synchronized {
   template <typename F>
   FOLLY_ALWAYS_INLINE void update(
       F f, WaitOptions const& opt = detail::seq_wait_options_default) noexcept
-    requires(
-        serialize_writers && !uses_arbitrary_steps && is_nothrow_updater<F>)
+    requires(writer_may_wait && !uses_arbitrary_steps && is_nothrow_updater<F>)
   {
     update_locked(f, seq_.write_begin(opt), 1);
   }

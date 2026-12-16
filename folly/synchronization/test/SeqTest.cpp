@@ -28,6 +28,7 @@
 #include <limits>
 #include <thread>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #if !defined(_WIN32)
@@ -1164,6 +1165,61 @@ struct busy_observing_atomic : std::atomic<T> {
   }
 };
 
+constexpr folly::seq_count_policy try_only_policy{
+    .writers = folly::seq_sync_writers::fail};
+constexpr folly::seq_count_policy try_only_twin_policy{
+    .writers = folly::seq_sync_writers::fail,
+    .storage = folly::seq_value_storage::twin,
+    .step = folly::seq_count_step::arbitrary};
+
+template <typename Seq>
+concept has_try_only_acquisition = requires(Seq& seq) {
+  seq.try_write_begin();
+} && !requires(Seq& seq) { seq.write_begin(); } && !requires(Seq& seq) {
+  seq.try_write_begin_for(std::chrono::seconds{1});
+} && !requires(Seq& seq) {
+  seq.try_write_begin_until(wait_clock::time_point{});
+};
+
+static_assert(has_try_only_acquisition<seq_count<word, try_only_policy>>);
+static_assert(has_try_only_acquisition<seq_count<word, try_only_twin_policy>>);
+
+template <typename Sync>
+consteval bool has_try_only_store() {
+  using value = typename Sync::value_type;
+  auto const update = [](value&) noexcept {};
+  return requires(Sync& sync, value const& v) {
+    sync.try_store(v);
+  } && !requires(Sync& sync, value const& v) {
+    sync.store(v);
+  } && !requires(Sync& sync) {
+    sync.update(update);
+  } && !requires(Sync& sync, value const& v) {
+    sync.try_store_for(v, std::chrono::seconds{1});
+  } && !requires(Sync& sync, value const& v) {
+    sync.try_store_until(v, wait_clock::time_point{});
+  };
+}
+
+static_assert(has_try_only_store<seq_synchronized<word, try_only_policy>>());
+static_assert(
+    has_try_only_store<seq_synchronized<word, try_only_twin_policy>>());
+
+template <typename T>
+struct pausing_store_atomic : std::atomic<T> {
+  using std::atomic<T>::atomic;
+  static inline thread_local std::latch* entered = nullptr;
+  static inline thread_local std::latch* finish = nullptr;
+
+  void store(T value, std::memory_order order) noexcept {
+    if (auto* const pause = std::exchange(entered, nullptr)) {
+      pause->count_down();
+      finish->wait();
+    }
+    std::atomic<T>::store(value, order);
+  }
+};
+
 /// Stores uniform values and checks that each load() sees one as of its
 /// stamp's count.
 template <template <typename> class Atom>
@@ -1411,6 +1467,53 @@ TEST(AtomicSeqCountSyncTest, SpinOnlyLoadRetriesABusySoloStamp) {
   writer.join();
   EXPECT_EQ(updated, loaded.value);
   EXPECT_EQ(1u, loaded.stamp.count());
+}
+
+TEST(AtomicSeqCountTest, TryOnlyWriterRejectsBusyCounter) {
+  seq_count<word, try_only_policy> seq;
+  auto const begin = seq.try_write_begin();
+  ASSERT_TRUE(begin);
+  EXPECT_FALSE(seq.try_write_begin());
+  EXPECT_TRUE(seq.load().busy());
+  seq.write_end(*begin);
+  auto const next = seq.try_write_begin();
+  ASSERT_TRUE(next);
+  EXPECT_EQ(1u, next->count());
+  seq.write_end(*next);
+}
+
+TEST(AtomicSeqCountSyncTest, TryOnlyStoreRejectsPausedWriter) {
+  constexpr three_halves initial{1, 2, 3};
+  constexpr three_halves first{4, 5, 6};
+  constexpr three_halves second{7, 8, 9};
+  seq_synchronized<three_halves, try_only_twin_policy, pausing_store_atomic>
+      sync{initial};
+  std::latch entered{1};
+  std::latch finish{1};
+  std::thread writer([&] {
+    pausing_store_atomic<word>::entered = &entered;
+    pausing_store_atomic<word>::finish = &finish;
+    EXPECT_TRUE(sync.try_store(first, 2));
+  });
+
+  entered.wait();
+  EXPECT_FALSE(sync.try_store(second, 3));
+  auto const during = sync.try_load();
+  EXPECT_TRUE(during);
+  if (during) {
+    EXPECT_EQ(initial, during->value);
+    EXPECT_EQ(0u, during->stamp.count());
+  }
+  finish.count_down();
+  writer.join();
+
+  auto const after = sync.load();
+  EXPECT_EQ(first, after.value);
+  EXPECT_EQ(2u, after.stamp.count());
+  EXPECT_TRUE(sync.try_store(second, 3));
+  auto const last = sync.load();
+  EXPECT_EQ(second, last.value);
+  EXPECT_EQ(5u, last.stamp.count());
 }
 
 TEST(AtomicSeqCountSyncTest, TimedStoreAndLoadTryBeforeWaiting) {
