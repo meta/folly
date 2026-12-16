@@ -17,6 +17,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string_view>
 
 #include <folly/CPortability.h>
 #include <folly/lang/Bits.h>
@@ -66,6 +67,16 @@ constexpr std::uint64_t murmurHash64(
   hash = detail::murmurHash64ShiftMix(hash);
 
   return hash;
+}
+
+/*
+ * The value of libstdc++'s 64-bit `std::hash<std::string>` (murmurHash64 with
+ * seed 0xc70f6907), with the same result under any standard library. Use it
+ * for string hashes that are persisted or shared across processes.
+ */
+constexpr std::uint64_t libstdcxxStringHash(std::string_view key) noexcept {
+  constexpr std::uint64_t kSeed = 0xc70f6907;
+  return murmurHash64(key.data(), key.size(), kSeed);
 }
 
 } // namespace hash

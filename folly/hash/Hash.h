@@ -621,8 +621,7 @@ namespace hash {
 #if defined(_GLIBCXX_STRING) && FOLLY_X64
 FOLLY_ALWAYS_INLINE size_t stdCompatibleHash(std::string_view sv) noexcept {
   static_assert(sizeof(size_t) == sizeof(uint64_t));
-  constexpr uint64_t kSeed = 0xc70f6907ULL;
-  return hash::murmurHash64(sv.data(), sv.size(), kSeed);
+  return hash::libstdcxxStringHash(sv);
 }
 #else
 FOLLY_ALWAYS_INLINE size_t stdCompatibleHash(std::string_view sv) noexcept(

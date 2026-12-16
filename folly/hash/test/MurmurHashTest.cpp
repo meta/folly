@@ -64,6 +64,19 @@ TEST(MurmurHash, Runtime) {
 #undef X
 }
 
+TEST(MurmurHash, LibstdcxxStringHash) {
+  // `std::hash<std::string>` values from libstdc++ on x86_64.
+  using folly::hash::libstdcxxStringHash;
+  static_assert(libstdcxxStringHash("") == UINT64_C(6142509188972423790));
+  EXPECT_EQ(libstdcxxStringHash("0"), UINT64_C(2297668033614959926));
+  EXPECT_EQ(
+      libstdcxxStringHash("0123456789ABCDEF"), UINT64_C(374909558275486551));
+  EXPECT_EQ(
+      libstdcxxStringHash("0123456789ABCDEF0123456"),
+      UINT64_C(2634441550857562125));
+  EXPECT_EQ(libstdcxxStringHash("\x80\x81"), UINT64_C(2688996963191423359));
+}
+
 TEST(MurmurHash, Constexpr) {
 #define X(s, expected)                      \
   {                                         \
