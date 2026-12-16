@@ -349,16 +349,18 @@ macro(fb_find_or_fetch package)
   endif()
 endmacro()
 
-# Finds GMock, and if it isn't installed, fetches the googletest that getdeps
-# pins. FindGMock's variables describe either one. Further arguments go to
-# FetchContent_Declare().
+# Finds GoogleTest 1.11 or newer, and if it isn't installed, fetches the
+# googletest that getdeps pins. FindGMock's variables describe either one.
+# Further arguments go to FetchContent_Declare().
 macro(fb_find_or_fetch_gmock)
-  find_package(GMock MODULE)
-  if(NOT LIBGMOCK_FOUND)
+  # 1.11 added ::testing::ThrowsMessage, which folly uses. Only GoogleTest's
+  # CMake config reports a version, so an install without one is fetched over.
+  find_package(GTest 1.11 CONFIG QUIET)
+  if(NOT GTest_FOUND)
     # Everything else uses the shared runtime; gtest would pick the static one.
     set(gtest_force_shared_crt ON)
     fb_fetch_from_manifest(GTest googletest ${ARGN})
-    # FindGMock picks up the GTest:: targets that googletest declares.
-    find_package(GMock MODULE REQUIRED)
   endif()
+  # FindGMock picks up the GTest:: targets of either one.
+  find_package(GMock MODULE REQUIRED)
 endmacro()
