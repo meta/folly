@@ -116,6 +116,10 @@ impl IOBufShared {
 impl From<UniquePtr<IOBuf>> for IOBufShared {
     #[inline]
     fn from(repr: UniquePtr<IOBuf>) -> Self {
+        assert!(
+            !repr.is_null(),
+            "IOBufShared cannot wrap a null UniquePtr<IOBuf>"
+        );
         IOBufShared(repr)
     }
 }
@@ -165,7 +169,10 @@ impl<'a> From<&'a str> for IOBufShared {
 
 /// SAFETY: implementers of this trait must guarantee that the pointer returned by Deref::as_ptr is
 /// valid for the lifetime of this object, and that it is never written to.
-pub unsafe trait BytesToIOBufSharedExt: std::ops::Deref<Target = [u8]> {}
+pub unsafe trait BytesToIOBufSharedExt:
+    std::ops::Deref<Target = [u8]> + Send + 'static
+{
+}
 
 unsafe impl BytesToIOBufSharedExt for bytes::Bytes {}
 unsafe impl BytesToIOBufSharedExt for memmap2::Mmap {}
@@ -192,7 +199,7 @@ impl IOBufShared {
     ///
     /// SAFETY: Similar to `BytesToIOBufSharedExt`, `T` must ensure that its
     /// deref's slice is valid for the lifetime of `T`.
-    pub unsafe fn from_owner<T: std::ops::Deref<Target = [u8]>>(bytes: T) -> Self {
+    pub unsafe fn from_owner<T: std::ops::Deref<Target = [u8]> + Send + 'static>(bytes: T) -> Self {
         let len = bytes.len();
         let b = Box::new(bytes);
 
@@ -245,11 +252,19 @@ impl From<IOBufShared> for Bytes {
 
         impl AsRef<[u8]> for ContiguousUnshared {
             fn as_ref(&self) -> &[u8] {
-                unsafe { slice::from_raw_parts(self.0.0.data(), self.0.0.length()) }
+                let len = self.0.0.length();
+                if len == 0 {
+                    return &[];
+                }
+                let ptr = self.0.0.data();
+                assert!(!ptr.is_null(), "non-empty IOBuf must have non-null data()");
+                unsafe { slice::from_raw_parts(ptr, len) }
             }
         }
 
-        if iob.0.isChained() || iob.0.isSharedOne() {
+        if !iob.0.isChained() && iob.0.length() == 0 {
+            Bytes::new()
+        } else if iob.0.isChained() || iob.0.isSharedOne() {
             // If there is more than one buffer in the chain, coalesce their
             // contents into a Vec. If there is only one buffer but our IOBuf is
             // not the unique owner, also copy to Vec.
@@ -323,5 +338,35 @@ mod bufext_test {
             assert_eq!(cursor.get_u8(), x);
         }
         assert!(!cursor.has_remaining());
+    }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use std::ptr;
+
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "IOBufShared cannot wrap a null")]
+    fn test_from_null_unique_ptr_panics() {
+        let null_iobuf: UniquePtr<IOBuf> = UniquePtr::null();
+        let _ = IOBufShared::from(null_iobuf);
+    }
+
+    #[test]
+    fn test_into_bytes_empty_null_data_iobuf() {
+        // Construct an unchained empty IOBuf whose data() pointer is null.
+        // Without guarding len == 0, ContiguousUnshared::as_ref() passes a null
+        // pointer to slice::from_raw_parts(null, 0), triggering Rust UB.
+        let raw =
+            unsafe { iobuf_take_ownership(ptr::null_mut(), 0, 0, None, ptr::null_mut(), false) };
+        assert!(!raw.is_null());
+        let shared = IOBufShared(unsafe { UniquePtr::from_raw(IOBuf::ptr(raw)) });
+        assert!(shared.0.data().is_null());
+        assert_eq!(shared.0.length(), 0);
+
+        let bytes = Bytes::from(shared);
+        assert!(bytes.is_empty());
     }
 }
