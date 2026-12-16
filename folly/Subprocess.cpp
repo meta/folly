@@ -467,6 +467,13 @@ Subprocess::Options& Subprocess::Options::addPrintPidToBuffer(
 
 Subprocess::Options& Subprocess::Options::addRLimit(
     int resource, rlimit limit, std::shared_ptr<int> errout) {
+#if defined(RLIM_NLIMITS)
+  // The spawn code keeps one error slot per resource in a fixed array sized
+  // from RLIM_NLIMITS, so a resource outside that range would overflow it.
+  if (resource < 0 || resource >= RLIM_NLIMITS) {
+    throw std::invalid_argument("addRLimit called with an unknown resource");
+  }
+#endif
   if (rlimits_.count(resource)) {
     throw std::runtime_error("addRLimit called with same limit more than once");
   }
@@ -621,6 +628,7 @@ void Subprocess::spawn(
   size_t numErrouts = 0;
   auto redirectErrout = [&](int*& errout) {
     if (errout) {
+      CHECK_LT(numErrouts, SharedErrorData::kMaxErrouts);
       origErrouts[numErrouts] = errout;
       errout = &shared->errouts[numErrouts];
       ++numErrouts;

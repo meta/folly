@@ -1726,6 +1726,18 @@ TEST(SetLinuxCGroupUseClone3, SeccompFailureDoesNotDisableOtherThreads) {
 
 #endif
 
+TEST(SetRLimit, UnknownResourceIsRejected) {
+  // The spawn code has one error slot per resource, in an array sized from
+  // RLIM_NLIMITS. A resource outside that range would write past the end of
+  // that array, so it has to be refused when it is added.
+  auto options = Subprocess::Options();
+  EXPECT_THROW(
+      options.addRLimit(RLIM_NLIMITS, rlimit{}), std::invalid_argument);
+  EXPECT_THROW(options.addRLimit(-1, rlimit{}), std::invalid_argument);
+  EXPECT_THROW(
+      options.addRLimit(RLIM_NLIMITS + 100, rlimit{}), std::invalid_argument);
+}
+
 TEST(SetRLimit, SetRLimitSuccess) {
   rlimit limit;
   ::getrlimit(RLIMIT_MEMLOCK, &limit);
