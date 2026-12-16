@@ -553,6 +553,7 @@ folly_add_library(
     folly_coro_invoke
     folly_coro_result
     folly_coro_scope_exit
+    folly_coro_task_fwd
     folly_coro_traits
     folly_coro_via_if_async
     folly_coro_with_async_stack
@@ -572,6 +573,12 @@ folly_add_library(
     folly_tracing_async_stack
     folly_traits
     folly_try
+)
+
+folly_add_library(
+  NAME task_fwd
+  HEADERS Task-fwd.h
+  EXPORTED_DEPS folly_coro_coroutine
 )
 
 folly_add_library(

@@ -727,6 +727,17 @@ fb_dirsync_cpp_library(
 ### this line is a hint for source control merge
 
 fb_dirsync_cpp_library(
+    name = "task_fwd",
+    headers = ["Task-fwd.h"],
+    use_raw_headers = True,
+    exported_deps = [
+        "//folly/coro:coroutine",
+    ],
+)
+
+### this line is a hint for source control merge
+
+fb_dirsync_cpp_library(
     name = "task",
     headers = ["Task.h"],
     use_raw_headers = True,
@@ -748,6 +759,7 @@ fb_dirsync_cpp_library(
         "//folly/coro:invoke",
         "//folly/coro:result",
         "//folly/coro:scope_exit",
+        "//folly/coro:task_fwd",
         "//folly/coro:traits",
         "//folly/coro:via_if_async",
         "//folly/coro:with_async_stack",

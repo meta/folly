@@ -39,6 +39,7 @@
 #include <folly/coro/Invoke.h>
 #include <folly/coro/Result.h>
 #include <folly/coro/ScopeExit.h>
+#include <folly/coro/Task-fwd.h>
 #include <folly/coro/Traits.h>
 #include <folly/coro/ViaIfAsync.h>
 #include <folly/coro/WithAsyncStack.h>
@@ -58,12 +59,6 @@
 #if FOLLY_HAS_COROUTINES
 
 namespace folly::coro {
-
-template <typename T = void>
-class Task;
-
-template <typename T = void>
-class TaskWithExecutor;
 
 namespace detail {
 
@@ -686,18 +681,20 @@ class [[nodiscard]] TaskWithExecutor {
 /// current RequestContext whenever the coroutine suspends and resumes at a
 /// co_await expression.
 ///
-/// Prefer `now_task` (`folly/coro/safe/NowTask.h`) for new coroutines.  A
-/// `now_task` is immovable and must be `co_await`ed in the expression that
-/// creates it, so C++ lifetime extension keeps by-reference arguments and
-/// lambda captures alive until it completes.  This rules out the
-/// dangling-reference bugs that `Task` allows.
+/// Spell this type `movable_task` (`Task` is its deprecated name; see
+/// `Task-fwd.h`), and prefer `now_task` (`folly/coro/safe/NowTask.h`) for new
+/// coroutines.  A `now_task` is immovable and must be `co_await`ed in the
+/// expression that creates it, so C++ lifetime extension keeps by-reference
+/// arguments and lambda captures alive until it completes.  This rules out the
+/// dangling-reference bugs that `movable_task` allows.
 ///
 /// Caveat: code that holds a task before awaiting it -- collect-style
 /// algorithms such as `collectAll` and `collectAllRange`, `AsyncScope::add`,
-/// or storing tasks in a container -- needs a movable `Task`.  Such callers can
-/// wrap a `now_task` function in a `Task` coroutine that takes its arguments
-/// by value, e.g. `Task<T> fTask(Arg arg) { co_return co_await f(arg); }`,
-/// so that the wrapper owns everything the call refers to.
+/// or storing tasks in a container -- needs a `movable_task`.  Such callers
+/// can wrap a `now_task` function in a `movable_task` coroutine that takes its
+/// arguments by value, e.g.
+/// `movable_task<T> fTask(Arg arg) { co_return co_await f(arg); }`, so that
+/// the wrapper owns everything the call refers to.
 ///
 /// More documentation on how to use coroutines is available at
 /// https://github.com/facebook/folly/blob/main/folly/coro/README.md

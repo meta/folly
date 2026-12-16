@@ -1,0 +1,42 @@
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#pragma once
+
+#include <folly/coro/Coroutine.h>
+
+#if FOLLY_HAS_COROUTINES
+
+namespace folly::coro {
+
+template <typename T = void>
+class Task;
+
+template <typename T = void>
+class TaskWithExecutor;
+
+/// `movable_task` is the preferred name for `Task`: a coroutine whose task can
+/// be moved, stored, and awaited later.  Prefer `now_task` when callers
+/// `co_await` the coroutine right away; see `Task.h`.
+template <typename T = void>
+using movable_task = Task<T>;
+
+template <typename T = void>
+using movable_task_with_executor = TaskWithExecutor<T>;
+
+} // namespace folly::coro
+
+#endif // FOLLY_HAS_COROUTINES

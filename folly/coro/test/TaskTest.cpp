@@ -66,6 +66,13 @@ constexpr bool check_for_size_regressions() {
 }
 static_assert(check_for_size_regressions());
 
+static_assert(std::is_same_v<folly::coro::movable_task<>, folly::coro::Task<>>);
+static_assert(
+    std::is_same_v<folly::coro::movable_task<int>, folly::coro::Task<int>>);
+static_assert(std::is_same_v<
+              folly::coro::movable_task_with_executor<int>,
+              folly::coro::TaskWithExecutor<int>>);
+
 static_assert( //
     std::is_same<
         folly::coro::semi_await_result_t<folly::coro::Task<void>>,

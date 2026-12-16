@@ -35,10 +35,9 @@
 /// Q: Is it `now_task` or `NowTask`?
 ///
 /// A: In order to ease adoption, both forms will compile, but `now_task` is
-///    primary.  Both are intended to eventually be renamed to simply
-///    `folly::coro::task`, while the current movable, delayed-awaitable task
-///    will be renamed to `unsafe_task`, and largely superseded by
-///    `async_closure` and various `safe_task` flavors.
+///    primary; prefer it in new code.  The movable, delayed-awaitable task is
+///    spelled `movable_task` (`Task` is its deprecated name), and is largely
+///    superseded by `async_closure` and various `safe_task` flavors.
 ///
 /// Notes:
 ///   - (subject to change) Unlike `safe_task`, `now_task` does NOT check
