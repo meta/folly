@@ -2,7 +2,7 @@
 name = iproute2
 
 [download]
-url = https://mirrors.edge.kernel.org/pub/linux/utils/net/iproute2/iproute2-4.12.0.tar.gz
+url = https://cdn.kernel.org/pub/linux/utils/net/iproute2/iproute2-4.12.0.tar.gz
 sha256 = 46612a1e2d01bb31932557bccdb1b8618cae9a439dfffc08ef35ed8e197f14ce
 
 [build.os=linux]
