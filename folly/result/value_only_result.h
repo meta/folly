@@ -370,7 +370,8 @@ class [[nodiscard]]
 
   void get_pointer() && = delete;
 
-  explicit operator result<T>() && noexcept { // T is nothrow-movable
+  FOLLY_RESULT_MAY_THROW explicit
+  operator result<T>() && noexcept { // T is nothrow-movable
     return result<T>{std::move(*this).value_or_throw()};
   }
 };
@@ -404,7 +405,9 @@ class [[nodiscard]]
   void value_or_throw() const noexcept {}
   void value_only() const noexcept {}
 
-  explicit operator result<void>() const noexcept { return result<void>{}; }
+  FOLLY_RESULT_MAY_THROW explicit operator result<void>() const noexcept {
+    return result<void>{};
+  }
 };
 
 } // namespace folly

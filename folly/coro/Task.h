@@ -531,7 +531,7 @@ class [[nodiscard]] TaskWithExecutor {
     }
 
 #if FOLLY_HAS_RESULT
-    result<T> await_resume_result() noexcept(
+    FOLLY_RESULT_MAY_THROW result<T> await_resume_result() noexcept(
         std::is_nothrow_move_constructible_v<StorageType>) {
       SCOPE_EXIT {
         std::exchange(coro_, {}).destroy();
@@ -899,7 +899,7 @@ class FOLLY_CORO_TASK_ATTRS Task {
     }
 
 #if FOLLY_HAS_RESULT
-    result<T> await_resume_result() noexcept(
+    FOLLY_RESULT_MAY_THROW result<T> await_resume_result() noexcept(
         std::is_nothrow_move_constructible_v<StorageType>) {
       DCHECK(coro_);
       SCOPE_EXIT {

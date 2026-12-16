@@ -38,8 +38,8 @@ result<int> result_coro(result<int>&& r) {
 }
 
 // Non-coroutine equivalent using value_or_throw()
-result<int> catching_result_func(result<int>&& r) {
-  return result_catch_all([&]() -> result<int> {
+FOLLY_RESULT_MAY_THROW result<int> catching_result_func(result<int>&& r) {
+  return result_catch_all([&]() FOLLY_RESULT_MAY_THROW -> result<int> {
     if (r.has_value()) {
       return r.value_or_throw() + 1;
     }
@@ -48,7 +48,7 @@ result<int> catching_result_func(result<int>&& r) {
 }
 
 // Not QUITE equivalent to the coro -- lacks the exception boundary
-result<int> non_catching_result_func(result<int>&& r) {
+FOLLY_RESULT_MAY_THROW result<int> non_catching_result_func(result<int>&& r) {
   if (r.has_value()) {
     return r.value_or_throw() + 1;
   }
@@ -184,7 +184,7 @@ extern "C" FOLLY_KEEP FOLLY_NOINLINE void if_check_inner_loop(
 BENCHMARK(if_check_inner_success, iters) {
   BenchmarkSuspender suspender;
   BenchResult<42> inputs{BenchResult<42>::withValue};
-  folly::compiler_must_not_elide([&]() -> result<void> {
+  folly::compiler_must_not_elide([&]() FOLLY_RESULT_MAY_THROW -> result<void> {
     suspender.dismiss();
     size_t idx = BenchResult<42>::withValue;
     while (iters--) {

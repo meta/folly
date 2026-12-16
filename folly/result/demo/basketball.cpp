@@ -29,7 +29,7 @@ namespace {
 struct Ball {};
 struct Player {
   bool passingLaneBlocked = false;
-  result<Ball> passTo(Player&) { return Ball{}; }
+  FOLLY_RESULT_MAY_THROW result<Ball> passTo(Player&) { return Ball{}; }
   result<Ball> bounceTo(Player&) { co_return Ball{}; }
   result<int> layup(Ball) { co_return 2; }
   bool canSeeClearly(Player& p) { return !p.passingLaneBlocked; }

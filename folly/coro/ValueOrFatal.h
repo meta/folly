@@ -132,7 +132,7 @@ class ValueOrFatalAwaiter : public ValueOnlyAwaiterBase<Awaitable> {
   // protocol. Implicitly converts to `result<T>` for callers expecting that.
   value_only_result<RetT> await_resume_result() noexcept {
     // Get result from awaiter using the best available protocol
-    auto res = [&]() -> result<RetT> {
+    auto res = [&]() FOLLY_RESULT_MAY_THROW -> result<RetT> {
       if constexpr (is_awaiter_result<typename Base::Awaiter>) {
         // Catch missed optimization: `awaiter_` returning `value_only_result`
         // would needlessly convert `value_only_result` to `result`, then back.

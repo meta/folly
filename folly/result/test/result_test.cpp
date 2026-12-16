@@ -295,7 +295,7 @@ TEST(Result, resultOfVoid) {
   }
   { // A convert-to-`result<void>` analog of `ConversionCanFail` below
     struct ConvertToResultVoid {
-      /*implicit*/ operator result<void>() const {
+      FOLLY_RESULT_MAY_THROW /*implicit*/ operator result<void>() const {
         if (fail_) {
           return error_or_stopped{MyError{"failed"}};
         }
@@ -873,7 +873,7 @@ RESULT_CO_TEST(Result, movableContexts) {
     EXPECT_EQ(5, *(co_await or_unwind(fn())));
   }
   {
-    auto fn = []() -> result<std::unique_ptr<int>> {
+    auto fn = []() FOLLY_RESULT_MAY_THROW -> result<std::unique_ptr<int>> {
       auto err = error_or_stopped{MyError{"foo"}};
       return err;
     };
@@ -1018,14 +1018,14 @@ RESULT_CO_TEST(Result, simpleConversion) {
     auto fn = []() -> std::string { return "fn"; };
     EXPECT_EQ(std::string("fn"), fn());
 
-    auto resFn = []() -> result<std::string> {
+    auto resFn = []() FOLLY_RESULT_MAY_THROW -> result<std::string> {
       // Future: It should be possible to make this prettier with fancy CTAD
       // magic for string literals, but that's not the main point of this test.
       return result<const char*>{"resFn"};
     };
     EXPECT_EQ(std::string("resFn"), co_await or_unwind(resFn()));
 
-    auto coResFn = []() -> result<std::string> {
+    auto coResFn = []() FOLLY_RESULT_MAY_THROW -> result<std::string> {
       return result<const char*>{"coResFn"};
     };
     EXPECT_EQ(std::string("coResFn"), co_await or_unwind(coResFn()));
@@ -1079,7 +1079,7 @@ RESULT_CO_TEST(Result, fallibleConversion) {
   struct ConversionCanFail {
     // Note that the user conversion can be explicit -- and indeed, the `for`
     // loop below is "explicitly" selecting the destination type.
-    explicit operator result<int>() const {
+    FOLLY_RESULT_MAY_THROW explicit operator result<int>() const {
       if (v_ == 0) {
         return error_or_stopped{MyError{"zero"}};
       }
@@ -1355,7 +1355,7 @@ RESULT_CO_TEST(Result, nonDefaultConstructible) {
 }
 
 TEST(Result, checkCustomError) {
-  auto returnsMyError = []() -> result<> {
+  auto returnsMyError = []() FOLLY_RESULT_MAY_THROW -> result<> {
     return error_or_stopped{MyError{"kthxbai"}};
   };
   auto shortCircuitOnError = [&]() -> result<std::string> {
@@ -1376,7 +1376,9 @@ TEST(Result, isExceptionBoundary) {
 }
 
 RESULT_CO_TEST(Result, awaitValue) {
-  auto returnsValue = []() -> result<uint8_t> { return 129; };
+  auto returnsValue = []() FOLLY_RESULT_MAY_THROW -> result<uint8_t> {
+    return 129;
+  };
   // Test both EXPECT and CO_ASSERT
   EXPECT_EQ(129, co_await or_unwind(returnsValue()));
   CO_ASSERT_EQ(129, co_await or_unwind(returnsValue()));
@@ -1427,7 +1429,7 @@ TEST(Result, awaitRefError) {
 
 TEST(Result, containsRValueRef) {
   std::string moveMe = "hello";
-  auto inner = [&]() -> result<std::string&&> {
+  auto inner = [&]() FOLLY_RESULT_MAY_THROW -> result<std::string&&> {
     return rref(std::move(moveMe));
   };
   auto middle = [&]() -> result<std::string&&> { co_return inner(); };
@@ -1456,8 +1458,8 @@ RESULT_CO_TEST_F(ResultTest, check_TEST_F) {
 }
 
 TEST(Result, catch_all_returns_result_error) {
-  auto res = []() -> result<uint8_t> {
-    return result_catch_all([]() -> result<uint8_t> {
+  auto res = []() FOLLY_RESULT_MAY_THROW -> result<uint8_t> {
+    return result_catch_all([]() FOLLY_RESULT_MAY_THROW -> result<uint8_t> {
       return error_or_stopped{std::logic_error{"bop"}};
     });
   }();
@@ -1465,7 +1467,7 @@ TEST(Result, catch_all_returns_result_error) {
 }
 
 TEST(Result, catch_all_throws_error) {
-  auto res = []() -> result<uint8_t> {
+  auto res = []() FOLLY_RESULT_MAY_THROW -> result<uint8_t> {
     return result_catch_all([]() -> uint8_t {
       throw std::logic_error("foobar");
     });
@@ -1474,8 +1476,8 @@ TEST(Result, catch_all_throws_error) {
 }
 
 TEST(Result, catch_all_throws_error_returns_result) {
-  auto res = []() -> result<uint8_t> {
-    return result_catch_all([]() -> result<uint8_t> {
+  auto res = []() FOLLY_RESULT_MAY_THROW -> result<uint8_t> {
+    return result_catch_all([]() FOLLY_RESULT_MAY_THROW -> result<uint8_t> {
       throw std::logic_error("foobar");
     });
   }();
@@ -1483,14 +1485,14 @@ TEST(Result, catch_all_throws_error_returns_result) {
 }
 
 TEST(Result, catch_all_void_throws_error) {
-  auto res = []() -> result<> {
+  auto res = []() FOLLY_RESULT_MAY_THROW -> result<> {
     return result_catch_all([]() { throw std::logic_error("baz"); });
   }();
   ASSERT_STREQ("baz", get_exception<std::logic_error>(res)->what());
 }
 
 TEST(Result, catch_all_returns_value) {
-  auto fn = []() -> result<uint8_t> {
+  auto fn = []() FOLLY_RESULT_MAY_THROW -> result<uint8_t> {
     return result_catch_all([]() -> uint8_t { return 129; });
   };
   ASSERT_EQ(129, fn().value_or_throw());

@@ -50,7 +50,7 @@ class result_promise_return {
   // letting dtor be trivial makes the coroutine crash
   ~result_promise_return() {}
 
-  /* implicit */ operator result<T>() {
+  FOLLY_RESULT_MAY_THROW /* implicit */ operator result<T>() {
     // Simplify this once clang 15 is well-forgotten, and remove the dep on
     // `Coroutine.h`.  From D42260201: handle both deferred and eager
     // return-object conversion behaviors; see docs for

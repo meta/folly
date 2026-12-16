@@ -77,7 +77,7 @@ struct BenchResult {
 
   enum Start : size_t { withValue = 1, withError = 0 };
 
-  static result<T> makeValue() {
+  static FOLLY_RESULT_MAY_THROW result<T> makeValue() {
     if constexpr (std::is_same_v<T, void>) {
       return {};
     } else {

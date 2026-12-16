@@ -50,7 +50,7 @@ template <typename T>
 
 inline constexpr struct empty_try_as_error_t {
   template <typename T>
-  result<T> on_empty_try() const {
+  FOLLY_RESULT_MAY_THROW result<T> on_empty_try() const {
     return {error_or_stopped{UsingUninitializedTry{}}};
   }
 } empty_try_as_error;
@@ -63,7 +63,7 @@ class empty_try_with {
  public:
   explicit empty_try_with(Fn fn) : fn_(std::move(fn)) {}
   template <typename T>
-  result<T> on_empty_try() && {
+  FOLLY_RESULT_MAY_THROW result<T> on_empty_try() && {
     return {std::move(fn_)()};
   }
 };
@@ -71,7 +71,8 @@ class empty_try_with {
 /// If `t` is empty, defaults to returning a `UsingUninitializedTry` result.
 /// Pick your own default via `empty_try_with{[]() { return result<T>{...}; }`.
 template <typename T, typename IfEmpty>
-result<T> try_to_result(Try<T> t, IfEmpty if_empty) noexcept(
+FOLLY_RESULT_MAY_THROW result<T>
+try_to_result(Try<T> t, IfEmpty if_empty) noexcept(
     std::is_nothrow_move_constructible_v<T> &&
     noexcept(std::move(if_empty).template on_empty_try<T>())) {
   if (t.hasValue()) {
@@ -91,7 +92,7 @@ result<T> try_to_result(Try<T> t, IfEmpty if_empty) noexcept(
   }
 }
 template <typename T>
-result<T> try_to_result(Try<T> t) noexcept(
+FOLLY_RESULT_MAY_THROW result<T> try_to_result(Try<T> t) noexcept(
     std::is_nothrow_move_constructible_v<T>) {
   return try_to_result(std::move(t), empty_try_as_error);
 }

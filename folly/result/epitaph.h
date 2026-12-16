@@ -319,7 +319,7 @@ error_or_stopped epitaph(
 }
 
 template <typename T, typename... Args>
-result<T> epitaph(
+FOLLY_RESULT_MAY_THROW result<T> epitaph(
     result<T> r,
     // The `error_or_stopped` overload explains the `type_identity`.
     ext::format_string_and_location<std::type_identity_t<Args>...> snl = "",
@@ -382,7 +382,7 @@ template <
     detail::stack_epitaph_opts Opt = detail::stack_epitaph_opts{},
     typename T,
     typename... Args>
-FOLLY_NOINLINE result<T> stack_epitaph(
+FOLLY_NOINLINE FOLLY_RESULT_MAY_THROW result<T> stack_epitaph(
     result<T> r,
     ext::format_string_and_location<std::type_identity_t<Args>...> snl = "",
     Args const&... args) {
