@@ -490,6 +490,7 @@ IoUringBackend::IoUringBackend(Options options)
   if (options_.deferTaskRun) {
     params_.flags |= IORING_SETUP_SINGLE_ISSUER;
     params_.flags |= IORING_SETUP_DEFER_TASKRUN;
+    params_.flags |= IORING_SETUP_TASKRUN_FLAG;
     params_.flags |= IORING_SETUP_SUBMIT_ALL;
     params_.flags |= IORING_SETUP_R_DISABLED;
     usingDeferTaskrun_ = true;
@@ -1548,6 +1549,13 @@ int IoUringBackend::doWait(io_uring_cqe*& cqe) {
 int IoUringBackend::doPeek(io_uring_cqe*& cqe) noexcept {
   recordCqOverflow();
   if (usingDeferTaskrun_) {
+    // With IORING_SETUP_TASKRUN_FLAG the kernel raises IORING_SQ_TASKRUN while
+    // deferred task work is queued. Without it or a CQ overflow, entering the
+    // ring would post no new completions.
+    if (!(IO_URING_READ_ONCE(*ioRing_.sq.kflags) &
+          (IORING_SQ_TASKRUN | IORING_SQ_CQ_OVERFLOW))) {
+      return 0;
+    }
     return ::io_uring_get_events(&ioRing_);
   }
   return ::io_uring_peek_cqe(&ioRing_, &cqe);
