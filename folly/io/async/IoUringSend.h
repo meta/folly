@@ -16,9 +16,9 @@
 
 #pragma once
 
-#include <utility>
-#include <vector>
+#include <memory>
 
+#include <folly/Optional.h>
 #include <folly/futures/Future.h>
 #include <folly/io/async/AsyncTransport.h>
 #include <folly/io/async/DelayedDestruction.h>
@@ -47,7 +47,6 @@ class IoUringBackend;
 class IoUringSendHandle : public DelayedDestruction {
  public:
   using UniquePtr = std::unique_ptr<IoUringSendHandle, Destructor>;
-  using VecResFlags = std::vector<std::pair<int, uint32_t>>;
 
   static UniquePtr create(
       EventBase* evb,
@@ -56,6 +55,8 @@ class IoUringSendHandle : public DelayedDestruction {
       IoUringSendCallback* callback);
 
   static UniquePtr clone(EventBase* evb, IoUringSendHandle::UniquePtr other);
+  // The old EventBase still releases the zero-copy buffers of completed writes
+  // when their notifications arrive.
   void detachEventBase();
 
   bool update(uint16_t eventFlags);
@@ -74,6 +75,19 @@ class IoUringSendHandle : public DelayedDestruction {
   bool empty() { return requestHead_ == nullptr; }
 
  private:
+  class SendRequest;
+  using PendingSendToken = detail::IoUringHandleToken<IoUringSendHandle>;
+
+  // `request` heads the queue but is neither submitted nor freed until the
+  // previous ring is done with it. `result` then holds the result of the send
+  // that was in flight, if any.
+  struct PendingSend {
+    SendRequest* request;
+    SemiFuture<Optional<int>> result;
+  };
+
+  ~IoUringSendHandle() override;
+
   explicit IoUringSendHandle(
       EventBase* evb,
       IoUringBackend* backend,
@@ -84,9 +98,12 @@ class IoUringSendHandle : public DelayedDestruction {
   explicit IoUringSendHandle(
       EventBase* evb, IoUringBackend* backend, UniquePtr other);
 
+  void armPendingSend(EventBase* evb);
+  void invalidatePendingSendToken();
+  void processPendingSend();
+  void dropPendingSend();
   void trySubmit();
 
-  class SendRequest;
   void onSendStarted();
   void onSendPartial(size_t bytesWritten);
   void onSendComplete(size_t bytesWritten);
@@ -104,7 +121,8 @@ class IoUringSendHandle : public DelayedDestruction {
   SendRequest* requestTail_{nullptr};
 
   bool sendEnabled_{false};
-  Optional<SemiFuture<VecResFlags>> detachedFuture_;
+  Optional<PendingSend> pendingSend_;
+  std::shared_ptr<PendingSendToken> pendingSendToken_;
 };
 
 } // namespace folly

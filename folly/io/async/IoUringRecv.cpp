@@ -89,20 +89,6 @@ AsyncSocketException detachedRecvError(int err) {
 }
 } // namespace
 
-// Only accessed on the EventBase thread the handle was attached to when the
-// token was created. The handle invalidates it before leaving that thread.
-class IoUringRecvHandle::PendingReadToken {
- public:
-  explicit PendingReadToken(IoUringRecvHandle* handle) : handle_(handle) {}
-
-  IoUringRecvHandle* getHandle() const noexcept { return handle_; }
-
-  void invalidate() noexcept { handle_ = nullptr; }
-
- private:
-  IoUringRecvHandle* handle_;
-};
-
 /*
  * RecvRequest
  */

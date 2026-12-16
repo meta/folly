@@ -68,6 +68,7 @@ EventBase::Options ioUringEventBaseOptions(
 bool waitForUnprocessedCqes(EventBase& evb, unsigned count) {
   auto* backend =
       CHECK_NOTNULL(dynamic_cast<IoUringBackend*>(evb.getBackend()));
+  backend->submitOutstanding();
   io_uring_cqe* cqe = nullptr;
   struct __kernel_timespec timeout{};
   timeout.tv_sec = 5;

@@ -93,4 +93,23 @@ struct IoUringFdRegistrationRecord {
   int idx_{0};
 };
 
+namespace detail {
+
+// Only accessed on the EventBase thread the handle was attached to when the
+// token was created. The handle invalidates it before leaving that thread.
+template <typename Handle>
+class IoUringHandleToken {
+ public:
+  explicit IoUringHandleToken(Handle* handle) : handle_(handle) {}
+
+  Handle* getHandle() const noexcept { return handle_; }
+
+  void invalidate() noexcept { handle_ = nullptr; }
+
+ private:
+  Handle* handle_;
+};
+
+} // namespace detail
+
 } // namespace folly

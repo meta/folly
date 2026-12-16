@@ -16,6 +16,9 @@
 
 #include <folly/io/async/IoUringSend.h>
 
+#include <memory>
+#include <utility>
+
 #include <folly/io/async/EventHandler.h>
 #include <folly/io/async/IoUringBackend.h>
 
@@ -68,9 +71,13 @@ class IoUringSendHandle::SendRequest : public IoSqeBase {
   }
 
   void destroy() {
-    if (--refs_) {
-      return;
+    if (--refs_ == 0) {
+      dispose();
     }
+  }
+
+  // Frees the request regardless of refs_.
+  void dispose() {
     if (data_ && releaseCb_) {
       releaseCb_->releaseIOBuf(std::move(data_));
     }
@@ -82,6 +89,10 @@ class IoUringSendHandle::SendRequest : public IoSqeBase {
     handle_ = handle;
     handleGuard_ = DestructorGuard(handle);
   }
+  void releaseHandle() {
+    handle_ = nullptr;
+    handleGuard_ = nullptr;
+  }
   SendRequest* getNext() { return next_; }
   void append(SendRequest* request) { next_ = request; }
   AsyncWriter::WriteCallback* getCallback() {
@@ -91,42 +102,32 @@ class IoUringSendHandle::SendRequest : public IoSqeBase {
   size_t getTotalBytesWritten() { return bytesWritten_; }
   folly::IOBuf* getData() const { return data_.get(); }
 
-  folly::SemiFuture<VecResFlags> detachEventBase() {
-    handle_ = nullptr;
-    setEventBase(nullptr);
-
-    auto [promise, future] = makePromiseContract<VecResFlags>();
-    detachedSignal_ = [p = std::move(promise),
-                       ret = VecResFlags()](int res, uint32_t flags) mutable {
-      ret.emplace_back(res, flags);
-      // Final non-ZC completion has flags = 0
-      // Final ZC completion has flags = F_NOTIF
-      if (flags == 0 || flags & IORING_CQE_F_NOTIF) {
-        p.setValue(std::move(ret));
-      }
-    };
-    return std::move(future);
+  bool hasPendingCompletions() const {
+    return inFlight() || pendingNotifications() > 0;
   }
 
-  SendRequest* clone(IoUringSendHandle* newHandle) {
-    CHECK(handle_ == nullptr);
-    void* buf = alloc(msg_.msg_iovlen);
-    auto clone = new (buf) SendRequest(
+  // Hands the rest of the write to a new request. This one frees itself after
+  // its outstanding completions, then fulfills the returned future.
+  std::pair<SendRequest*, SemiFuture<Optional<int>>> detach() {
+    DCHECK(hasPendingCompletions());
+    DCHECK_GT(iovRemaining_, 0u);
+    auto detached = std::make_unique<Detached>();
+    auto result = detached->promise.getSemiFuture();
+    auto* rest = new (alloc(iovRemaining_)) SendRequest(
         callbackWithState_,
         msg_.msg_iov,
-        msg_.msg_iovlen,
+        iovRemaining_,
         0,
         bytesWritten_,
         std::move(data_),
         flags_,
         fd_);
-    clone->refs_ = refs_;
-    clone->append(next_);
-    if (inFlight()) {
-      clone->internalMarkInflight(true);
-      clone->setHandle(newHandle);
-    }
-    return clone;
+    rest->next_ = std::exchange(next_, nullptr);
+    detached->pendingCompletions =
+        (inFlight() ? 1 : 0) + pendingNotifications();
+    detached_ = std::move(detached);
+    releaseHandle();
+    return {rest, std::move(result)};
   }
 
   /*
@@ -143,19 +144,14 @@ class IoUringSendHandle::SendRequest : public IoSqeBase {
   }
 
   void callback(const struct io_uring_cqe* cqe) noexcept override {
-    auto res = cqe->res;
     auto flags = cqe->flags;
 
     if (!(flags & IORING_CQE_F_NOTIF)) {
       prepareForReuse();
     }
 
-    if (!handle_) {
-      detachedSignal_(res, flags);
-      return;
-    }
-
-    if (cancelled()) {
+    if (detached_) {
+      onDetachedCompletion(cqe);
       return;
     }
 
@@ -168,6 +164,24 @@ class IoUringSendHandle::SendRequest : public IoSqeBase {
       return;
     }
 
+    completeSend(cqe->res);
+  }
+
+  void callbackCancelled(const io_uring_cqe* cqe) noexcept override {
+    if (!(cqe->flags & IORING_CQE_F_NOTIF)) {
+      prepareForReuse();
+    }
+    if (detached_) {
+      onDetachedCompletion(cqe);
+      return;
+    }
+    if (cqe->flags & IORING_CQE_F_MORE) {
+      return;
+    }
+    destroy();
+  }
+
+  void completeSend(int res) {
     if (res >= 0) {
       consumeBytes(res);
       if (msg_.msg_iovlen > 0) {
@@ -180,17 +194,30 @@ class IoUringSendHandle::SendRequest : public IoSqeBase {
     }
   }
 
-  void callbackCancelled(const io_uring_cqe* cqe) noexcept override {
+ private:
+  struct Detached {
+    Promise<Optional<int>> promise;
+    Optional<int> sendResult;
+    int pendingCompletions{0};
+  };
+
+  int pendingNotifications() const { return refs_ - 1; }
+
+  void onDetachedCompletion(const io_uring_cqe* cqe) {
     if (!(cqe->flags & IORING_CQE_F_NOTIF)) {
-      prepareForReuse();
+      detached_->sendResult = cqe->res;
+      if (cqe->flags & IORING_CQE_F_MORE) {
+        ++detached_->pendingCompletions;
+      }
     }
-    if (cqe->flags & IORING_CQE_F_MORE) {
+    if (--detached_->pendingCompletions > 0) {
       return;
     }
-    destroy();
+    auto detached = std::move(detached_);
+    dispose();
+    detached->promise.setValue(detached->sendResult);
   }
 
- private:
   int flags() {
     int msg_flags = MSG_NOSIGNAL;
 
@@ -247,7 +274,7 @@ class IoUringSendHandle::SendRequest : public IoSqeBase {
   DestructorGuard handleGuard_{nullptr};
   SendRequest* next_{nullptr};
   struct msghdr msg_{};
-  folly::Function<void(int, uint32_t)> detachedSignal_;
+  std::unique_ptr<Detached> detached_;
 
   struct iovec iov_[];
 };
@@ -297,46 +324,95 @@ IoUringSendHandle::IoUringSendHandle(
       backend_(backend),
       fd_(other->fd_),
       addr_(other->addr_),
-      sendCallback_(other->sendCallback_) {
-  if (!other->empty()) {
-    auto* oldReq = other->requestHead_;
-    auto* newReq = oldReq->clone(this);
-    requestHead_ = newReq;
-    requestTail_ = newReq->getNext() == nullptr ? newReq : other->requestTail_;
+      sendCallback_(other->sendCallback_),
+      requestHead_(std::exchange(other->requestHead_, nullptr)),
+      requestTail_(std::exchange(other->requestTail_, nullptr)),
+      pendingSend_(std::exchange(other->pendingSend_, none)) {
+  if (pendingSend_) {
+    armPendingSend(evb);
+  }
+}
 
-    if (other->detachedFuture_.has_value()) {
-      CHECK(oldReq->inFlight());
-      CHECK(newReq->inFlight());
-      folly::futures::detachOn(
-          evb,
-          std::move(*other->detachedFuture_)
-              .deferValue([oldReq, newReq, evb](const VecResFlags& results) {
-                // The result res is from detachSignal_ in the previous request
-                oldReq->destroy();
-                for (auto& [res, flags] : results) {
-                  struct io_uring_cqe cqe{};
-                  cqe.res = res;
-                  cqe.flags = flags;
-                  evb->bumpHandlingTime();
-                  if (newReq->cancelled()) {
-                    newReq->callbackCancelled(&cqe);
-                  } else {
-                    newReq->callback(&cqe);
-                  }
-                }
-              }));
-    }
+IoUringSendHandle::~IoUringSendHandle() {
+  invalidatePendingSendToken();
+  if (pendingSend_) {
+    dropPendingSend();
   }
 }
 
 void IoUringSendHandle::detachEventBase() {
   CHECK(!sendEnabled_);
+  invalidatePendingSendToken();
+
+  if (requestHead_ && !pendingSend_) {
+    if (requestHead_->hasPendingCompletions()) {
+      auto* request = requestHead_;
+      auto [rest, result] = request->detach();
+      if (requestTail_ == request) {
+        requestTail_ = rest;
+      }
+      requestHead_ = rest;
+      pendingSend_ = PendingSend{rest, std::move(result)};
+    } else {
+      requestHead_->releaseHandle();
+    }
+  }
+
   evb_ = nullptr;
   backend_ = nullptr;
+}
 
-  if (requestHead_ && requestHead_->inFlight()) {
-    detachedFuture_.emplace(requestHead_->detachEventBase());
+void IoUringSendHandle::armPendingSend(EventBase* evb) {
+  CHECK(!pendingSendToken_);
+  pendingSendToken_ = std::make_shared<PendingSendToken>(this);
+  pendingSend_->result =
+      std::move(pendingSend_->result)
+          .via(evb)
+          .thenValue(
+              [evb, token = pendingSendToken_](Optional<int> sendResult) {
+                evb->add([token] {
+                  if (auto* handle = token->getHandle()) {
+                    handle->processPendingSend();
+                  }
+                });
+                return sendResult;
+              });
+}
+
+void IoUringSendHandle::invalidatePendingSendToken() {
+  if (pendingSendToken_) {
+    pendingSendToken_->invalidate();
+    pendingSendToken_.reset();
   }
+}
+
+void IoUringSendHandle::processPendingSend() {
+  if (!pendingSend_ || !pendingSend_->result.isReady()) {
+    return;
+  }
+
+  DestructorGuard dg(this);
+  invalidatePendingSendToken();
+  auto* request = pendingSend_->request;
+  auto sendResult = std::move(pendingSend_->result).get();
+  pendingSend_.reset();
+
+  if (sendResult) {
+    request->setHandle(this);
+    evb_->bumpHandlingTime();
+    request->completeSend(*sendResult);
+  }
+  trySubmit();
+}
+
+void IoUringSendHandle::dropPendingSend() {
+  invalidatePendingSendToken();
+  auto* request = pendingSend_->request;
+  auto result = std::move(pendingSend_->result);
+  pendingSend_.reset();
+  std::move(result).toUnsafeFuture().thenTry([request](Try<Optional<int>>&&) {
+    request->dispose();
+  });
 }
 
 bool IoUringSendHandle::update(uint16_t eventFlags) {
@@ -369,7 +445,6 @@ void IoUringSendHandle::write(
       std::move(data),
       flags,
       fd_);
-  req->setEventBase(evb_);
 
   if (requestTail_ == nullptr) {
     CHECK(requestHead_ == nullptr);
@@ -385,8 +460,12 @@ void IoUringSendHandle::failWrite(const AsyncSocketException& ex) {
   if (!requestHead_) {
     return;
   }
+  DestructorGuard dg(this);
   auto* req = requestHead_;
   requestHead_ = req->getNext();
+  if (requestHead_ == nullptr) {
+    requestTail_ = nullptr;
+  }
   auto* callback = req->getCallback();
   auto bytesWritten = req->getTotalBytesWritten();
 
@@ -400,7 +479,11 @@ void IoUringSendHandle::failWrite(const AsyncSocketException& ex) {
     sendCallback_->detachIOBuf(*buf);
   }
 
-  if (req->inFlight()) {
+  req->releaseHandle();
+  if (pendingSend_) {
+    DCHECK_EQ(pendingSend_->request, req);
+    dropPendingSend();
+  } else if (req->inFlight()) {
     backend_->cancel(req);
   } else {
     req->destroy();
@@ -418,8 +501,10 @@ void IoUringSendHandle::failAllWrites(const AsyncSocketException& ex) {
 }
 
 void IoUringSendHandle::trySubmit() {
-  if (sendEnabled_ && requestHead_ && !requestHead_->inFlight()) {
+  if (sendEnabled_ && requestHead_ && !pendingSend_ &&
+      !requestHead_->inFlight()) {
     requestHead_->setHandle(this);
+    requestHead_->setEventBase(evb_);
     backend_->submitSoon(*requestHead_);
   }
 }
@@ -454,6 +539,7 @@ void IoUringSendHandle::onSendComplete(size_t bytesWritten) {
     sendCallback_->detachIOBuf(*buf);
   }
 
+  req->releaseHandle();
   req->destroy();
   if (callback) {
     callback->writeSuccess();
@@ -495,13 +581,16 @@ IoUringSendHandle::IoUringSendHandle(
   (void)requestHead_;
   (void)requestTail_;
   (void)sendEnabled_;
-  (void)detachedFuture_;
+  (void)pendingSend_;
+  (void)pendingSendToken_;
 }
 
 IoUringSendHandle::UniquePtr IoUringSendHandle::clone(
     EventBase* /*evb*/, IoUringSendHandle::UniquePtr /*other*/) {
   folly::terminate_with<std::runtime_error>("io_uring not supported");
 }
+
+IoUringSendHandle::~IoUringSendHandle() = default;
 
 IoUringSendHandle::IoUringSendHandle(
     EventBase* /*evb*/,
@@ -515,7 +604,8 @@ IoUringSendHandle::IoUringSendHandle(
   (void)requestHead_;
   (void)requestTail_;
   (void)sendEnabled_;
-  (void)detachedFuture_;
+  (void)pendingSend_;
+  (void)pendingSendToken_;
 }
 
 void IoUringSendHandle::detachEventBase() {

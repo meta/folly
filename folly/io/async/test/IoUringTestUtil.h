@@ -45,9 +45,9 @@ std::unique_ptr<EventBase> makeIoUringEventBase(
 EventBase::Options ioUringEventBaseOptions(
     IoUringBackend::Options (*makeOptions)());
 
-// Waits up to five seconds until the ring of `evb` holds at least `count`
-// completions that the backend has not processed yet. Must be called on the
-// thread that runs `evb`.
+// Submits the requests `evb` has prepared and waits up to five seconds until
+// its ring holds at least `count` completions that the backend has not
+// processed yet. Must be called on the thread that runs `evb`.
 bool waitForUnprocessedCqes(EventBase& evb, unsigned count);
 
 IoUringBackend::IoUringStats ioUringStats(EventBase& evb);

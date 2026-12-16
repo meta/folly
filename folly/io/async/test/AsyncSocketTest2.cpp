@@ -28,6 +28,7 @@
 #include <mutex>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 #include <folly/ExceptionWrapper.h>
 #include <folly/Random.h>
@@ -52,6 +53,7 @@
 #include <folly/portability/GMock.h>
 #include <folly/portability/GTest.h>
 #include <folly/portability/Sockets.h>
+#include <folly/portability/SysUio.h>
 #include <folly/portability/Unistd.h>
 #include <folly/synchronization/Baton.h>
 #include <folly/testing/SocketAddressTestHelper.h>
@@ -1479,41 +1481,295 @@ TEST_P(AsyncSocketIoUringTest, ConnectWriteZeroCopy) {
   server.verifyConnection(buf, kLen);
 }
 
-/**
- * Move AsyncSocket between EVBs while a SEND_ZC write is in
- * flight, validating IoUringSendHandle's detach/clone two-CQE path.
- */
-TEST_P(AsyncSocketIoUringTest, MoveEventBaseWithInflightZeroCopyWrite) {
+// Returns a socket connected to `server` that is attached to no EventBase, or
+// null if the connection failed.
+AsyncSocket::UniquePtr connectDetachedIoUringSocket(
+    const TestServer& server,
+    bool zeroCopy,
+    const SocketOptionMap& options = emptySocketOptionMap) {
+  auto evb = makeIoUringEventBase(ioUringOptions);
+  AsyncSocket::UniquePtr socket(new AsyncSocket(evb.get()));
+  socket->setZeroCopy(zeroCopy);
+  ConnCallback ccb;
+  socket->connect(&ccb, server.getAddress(), 30, options);
+  evb->loop();
+  if (ccb.state != STATE_SUCCEEDED) {
+    return nullptr;
+  }
+  socket->detachEventBase();
+  return socket;
+}
+
+// Spins for up to five seconds until `done()` returns true.
+template <typename Done>
+bool waitUntil(Done done) {
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (!done()) {
+    if (std::chrono::steady_clock::now() >= deadline) {
+      return false;
+    }
+    std::this_thread::yield();
+  }
+  return true;
+}
+
+class AsyncSocketIoUringWriteMoveTest : public ::testing::TestWithParam<bool> {
+ protected:
+  void SetUp() override {
+    if (!IoUringBackend::isAvailable()) {
+      GTEST_SKIP() << "IoUringBackend not available";
+    }
+  }
+
+  bool zeroCopy() const { return GetParam(); }
+
+  WriteFlags writeFlags() const {
+    return zeroCopy() ? WriteFlags::WRITE_MSG_ZEROCOPY : WriteFlags::NONE;
+  }
+
+  // Moves the socket through `numMoves` EventBases while its write is in
+  // flight on the first, which processes the write's completions before the
+  // first attach or after the last.
+  void moveWithInFlightWrite(size_t numMoves, bool completeBeforeAttach);
+};
+
+INSTANTIATE_TEST_SUITE_P(
+    WriteModes,
+    AsyncSocketIoUringWriteMoveTest,
+    ::testing::Bool(),
+    [](const ::testing::TestParamInfo<bool>& info) {
+      return info.param ? "ZeroCopy" : "Copy";
+    });
+
+void AsyncSocketIoUringWriteMoveTest::moveWithInFlightWrite(
+    size_t numMoves, bool completeBeforeAttach) {
+  auto evb = makeIoUringEventBase(ioUringOptions);
+  std::vector<std::unique_ptr<EventBase>> targets;
+  for (size_t i = 0; i < numMoves; ++i) {
+    targets.push_back(makeIoUringEventBase(ioUringOptions));
+  }
+  TestServer server;
+  WriteCallback wcb(true /*enableReleaseIOBufCallback*/);
+  auto socket = connectDetachedIoUringSocket(server, zeroCopy());
+  ASSERT_TRUE(socket);
+  socket->attachEventBase(evb.get());
+
+  // Each sendmsg() takes at most kIovMax buffers, so part of the write is
+  // still unsent when the socket moves.
+  constexpr size_t kNumBuffers = 3 * kIovMax;
+  const auto expected = makePayload(kNumBuffers);
+  auto chain = IOBuf::copyBuffer(expected.data(), 1);
+  for (size_t i = 1; i < kNumBuffers; ++i) {
+    chain->appendToChain(IOBuf::copyBuffer(&expected[i], 1));
+  }
+  socket->writeChain(&wcb, std::move(chain), writeFlags());
+  ASSERT_TRUE(waitForUnprocessedCqes(*evb, zeroCopy() ? 2 : 1));
+
+  for (auto& target : targets) {
+    ASSERT_TRUE(socket->isDetachable());
+    socket->detachEventBase();
+    if (completeBeforeAttach) {
+      evb->loopOnce(EVLOOP_NONBLOCK);
+    }
+    socket->attachEventBase(target.get());
+  }
+  evb->loop();
+  for (auto& target : targets) {
+    target->loop();
+  }
+
+  EXPECT_EQ(wcb.state, STATE_SUCCEEDED);
+  EXPECT_EQ(wcb.numIoBufCount, kNumBuffers);
+  socket->close();
+  server.verifyConnection(expected.data(), expected.size());
+}
+
+TEST_P(
+    AsyncSocketIoUringWriteMoveTest,
+    MoveEventBaseWithInFlightWriteCompletedFirst) {
+  moveWithInFlightWrite(/*numMoves=*/1, /*completeBeforeAttach=*/true);
+}
+
+TEST_P(
+    AsyncSocketIoUringWriteMoveTest,
+    MoveEventBaseWithInFlightWriteCompletedAfterAttach) {
+  moveWithInFlightWrite(/*numMoves=*/1, /*completeBeforeAttach=*/false);
+}
+
+TEST_P(AsyncSocketIoUringWriteMoveTest, MoveEventBaseTwiceWithInFlightWrite) {
+  moveWithInFlightWrite(/*numMoves=*/2, /*completeBeforeAttach=*/false);
+}
+
+TEST_P(AsyncSocketIoUringTest, CloseDetachedSocketWithInFlightWrite) {
   TestServer server;
   EventBase& evb = getEventBase();
-  auto evb2 = makeEventBase();
-
-  std::shared_ptr<AsyncSocket> socket = AsyncSocket::newSocket(&evb);
-  ASSERT_TRUE(socket->setZeroCopy(true));
-
-  ConnCallback ccb;
-  socket->connect(&ccb, server.getAddress(), 30);
-  evb.loop();
-  ASSERT_EQ(ccb.state, STATE_SUCCEEDED);
-
-  constexpr size_t kLen = 128;
-  char buf[kLen];
-  memset(buf, 'a', kLen);
   WriteCallback wcb(true /*enableReleaseIOBufCallback*/);
-  socket->writeChain(
-      &wcb, IOBuf::copyBuffer(buf, kLen), WriteFlags::WRITE_MSG_ZEROCOPY);
-  evb.loopOnce();
+  auto socket = connectDetachedIoUringSocket(server, /*zeroCopy=*/true);
+  ASSERT_TRUE(socket);
+  socket->attachEventBase(&evb);
 
+  socket->writeChain(
+      &wcb,
+      IOBuf::copyBuffer("sent while detached"),
+      WriteFlags::WRITE_MSG_ZEROCOPY);
+  ASSERT_TRUE(waitForUnprocessedCqes(evb, 2));
   ASSERT_TRUE(socket->isDetachable());
   socket->detachEventBase();
-  socket->attachEventBase(evb2.get());
+
+  socket->closeNow();
+  EXPECT_EQ(wcb.state, STATE_FAILED);
+  // The kernel may read the buffer until the old ring's completions arrive.
+  EXPECT_EQ(wcb.numIoBufCount, 0);
 
   evb.loop();
-  evb2->loop();
-  ASSERT_EQ(wcb.state, STATE_SUCCEEDED);
+  EXPECT_EQ(wcb.numIoBufCount, 1);
+}
 
-  socket->close();
-  server.verifyConnection(buf, kLen);
+TEST(AsyncSocketTest, MoveIoUringSocketWithZeroCopyNotificationPending) {
+  if (!IoUringBackend::isAvailable()) {
+    GTEST_SKIP() << "IoUringBackend not available";
+  }
+  // Processing one completion per loop iteration lets the socket move after
+  // its write completes but before the write's notification is processed.
+  ScopedEventBaseThread sourceThread(
+      ioUringEventBaseOptions([] {
+        auto options = ioUringOptions();
+        options.setMaxGet(1);
+        return options;
+      }),
+      nullptr,
+      "iou_source");
+  ScopedEventBaseThread targetThread(
+      ioUringEventBaseOptions(ioUringOptions), nullptr, "iou_target");
+
+  TestServer server;
+  WriteCallback wcb(true /*enableReleaseIOBufCallback*/);
+  auto socket = connectDetachedIoUringSocket(server, /*zeroCopy=*/true);
+  ASSERT_TRUE(socket);
+  auto peer = server.accept();
+
+  auto* sourceEvb = sourceThread.getEventBase();
+  auto* currentEvb = sourceEvb;
+  Baton<> detached;
+  SCOPE_EXIT {
+    currentEvb->runInEventBaseThreadAndWait([&] {
+      socket->closeNow();
+      socket.reset();
+    });
+  };
+
+  wcb.successCallback = [&] {
+    sourceEvb->runInLoop([&] {
+      socket->detachEventBase();
+      detached.post();
+    });
+  };
+  constexpr std::string_view kPayload = "completed before the move";
+  sourceEvb->runInEventBaseThreadAndWait([&] {
+    socket->attachEventBase(sourceEvb);
+    socket->writeChain(
+        &wcb,
+        IOBuf::copyBuffer(kPayload.data(), kPayload.size()),
+        WriteFlags::WRITE_MSG_ZEROCOPY);
+  });
+  ASSERT_TRUE(detached.try_wait_for(std::chrono::seconds(5)));
+
+  currentEvb = targetThread.getEventBase();
+  currentEvb->runInEventBaseThreadAndWait([&] {
+    socket->attachEventBase(currentEvb);
+  });
+
+  ASSERT_TRUE(waitUntil([&] { return wcb.numIoBufCount == 1; }));
+  EXPECT_EQ(wcb.state, STATE_SUCCEEDED);
+  std::string received(kPayload.size(), '\0');
+  peer->readAll(reinterpret_cast<uint8_t*>(received.data()), received.size());
+  EXPECT_EQ(received, kPayload);
+}
+
+class CountingWriteCallback final : public AsyncTransport::WriteCallback {
+ public:
+  void writeSuccess() noexcept override { ++succeeded; }
+
+  void writeErr(size_t, const AsyncSocketException& ex) noexcept override {
+    ADD_FAILURE() << ex.what();
+  }
+
+  std::atomic<size_t> succeeded{0};
+};
+
+TEST_P(
+    AsyncSocketIoUringWriteMoveTest,
+    MoveActiveIoUringWriteAcrossEventBaseThreads) {
+  std::unique_ptr<ScopedEventBaseThread> threads[3];
+  for (auto& thread : threads) {
+    thread = std::make_unique<ScopedEventBaseThread>(
+        ioUringEventBaseOptions(ioUringOptions), nullptr, "iou_write_move");
+  }
+
+  // Small socket buffers keep each write in flight while the socket moves.
+  // The kernel charges zero-copy data to them in whole pages, so they must
+  // span a few pages or the stream stalls.
+  const int sockBufSize =
+      zeroCopy() ? 2 * static_cast<int>(sysconf(_SC_PAGESIZE)) : 8 * 1024;
+  TestServer server(/*enableTFO=*/false, sockBufSize);
+  CountingWriteCallback writeCallback;
+  auto socket = connectDetachedIoUringSocket(
+      server,
+      zeroCopy(),
+      SocketOptionMap{{{SOL_SOCKET, SO_SNDBUF}, sockBufSize}});
+  ASSERT_TRUE(socket);
+  auto peer = server.accept();
+
+  auto* currentEvb = threads[0]->getEventBase();
+  currentEvb->runInEventBaseThreadAndWait([&] {
+    socket->attachEventBase(currentEvb);
+  });
+
+  constexpr size_t kNumWrites = 200;
+  constexpr size_t kChunkSize = 64 * 1024;
+  std::string received(kNumWrites * kChunkSize, '\0');
+  std::thread reader([&] {
+    try {
+      peer->readAll(
+          reinterpret_cast<uint8_t*>(received.data()), received.size());
+    } catch (const std::exception& ex) {
+      ADD_FAILURE() << ex.what();
+    }
+  });
+  SCOPE_EXIT {
+    currentEvb->runInEventBaseThreadAndWait([&] {
+      socket->closeNow();
+      socket.reset();
+    });
+    if (reader.joinable()) {
+      reader.join();
+    }
+  };
+
+  std::string sent;
+  for (size_t i = 0; i < kNumWrites; ++i) {
+    const std::string chunk(kChunkSize, static_cast<char>('a' + i % 26));
+    sent.append(chunk);
+    bool detached = false;
+    currentEvb->runInEventBaseThreadAndWait([&] {
+      socket->writeChain(
+          &writeCallback, IOBuf::copyBuffer(chunk), writeFlags());
+      detached = socket->isDetachable();
+      if (detached) {
+        socket->detachEventBase();
+      }
+    });
+    ASSERT_TRUE(detached);
+
+    currentEvb = threads[(i + 1) % std::size(threads)]->getEventBase();
+    currentEvb->runInEventBaseThreadAndWait([&] {
+      socket->attachEventBase(currentEvb);
+    });
+  }
+  ASSERT_TRUE(waitUntil([&] { return writeCallback.succeeded == kNumWrites; }));
+  reader.join();
+  EXPECT_EQ(sent, received);
 }
 
 /**

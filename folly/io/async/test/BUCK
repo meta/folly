@@ -149,6 +149,7 @@ fb_dirsync_cpp_unittest(
         "//folly/portability:gmock",
         "//folly/portability:gtest",
         "//folly/portability:sockets",
+        "//folly/portability:sys_uio",
         "//folly/portability:unistd",
         "//folly/synchronization:baton",
         "//folly/synchronization:rw_spin_lock",

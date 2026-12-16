@@ -135,7 +135,7 @@ class IoUringRecvHandle : public DelayedDestruction {
   void ensureRecvArmed();
 
   class RecvRequest;
-  class PendingReadToken;
+  using PendingReadToken = detail::IoUringHandleToken<IoUringRecvHandle>;
 
   void onRecvComplete(std::unique_ptr<IOBuf> data);
   void onRecvCompleteWithCmsgs(
