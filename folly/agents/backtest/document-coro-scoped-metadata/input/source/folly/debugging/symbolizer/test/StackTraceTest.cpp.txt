@@ -24,7 +24,7 @@
 #include <folly/debugging/symbolizer/StackTrace.h>
 #include <folly/debugging/symbolizer/Symbolizer.h>
 #include <folly/lang/Hint.h>
-#include <folly/test/TestUtils.h>
+#include <folly/testing/TestUtils.h>
 #include <folly/testing/TestUtil.h>
 #include <folly/tracing/AsyncStack.h>
 
