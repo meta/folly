@@ -18,26 +18,32 @@
 #include <folly/Benchmark.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <iostream>
 #include <limits>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <regex> // NOLINT(facebook-hte-BadInclude-regex)
 #include <sstream>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include <folly/Conv.h>
 #include <folly/FileUtil.h>
 #include <folly/Function.h>
 #include <folly/MapUtil.h>
 #include <folly/Overload.h>
+#include <folly/ScopeGuard.h>
 #include <folly/String.h>
 #include <folly/detail/BenchmarkAdaptive.h>
 #include <folly/detail/PerfScoped.h>
 #include <folly/json/json.h>
+#include <folly/memory/Malloc.h>
 
 // This needs to be at the end because some versions end up including
 // Windows.h without defining NOMINMAX, which breaks uses
@@ -217,6 +223,16 @@ FOLLY_GFLAGS_DEFINE_int64(
     bm_profile_iters,
     1000,
     "Best-of: number of iterations when --bm_profile is set.");
+
+FOLLY_GFLAGS_DEFINE_bool(
+    bm_measure_allocated_bytes,
+    false,
+    "With --bm_profile, measure process-wide jemalloc requested bytes per "
+    "operation over the benchmark callback, including suspended setup. "
+    "Reported ns/iter includes allocator profiling overhead and is unsuitable "
+    "for timing comparisons. "
+    "Requires MALLOC_CONF=prof:true,prof_active:false,prof_stats:true,"
+    "lg_prof_sample:0.");
 
 // === Avoid ===
 
@@ -424,6 +440,144 @@ static std::pair<double, UserCounters> runBenchmarkGetNSPerIterationEstimate(
       geomeanNsec, trialResults[trialP25 + (trialP75 - trialP25) / 2].second);
 }
 
+template <typename T>
+static std::optional<T> readJemallocControl(const char* name) {
+  T value{};
+  size_t length = sizeof(value);
+  if (mallctl(name, &value, &length, nullptr, 0) != 0 ||
+      length != sizeof(value)) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+static std::optional<uint64_t> readJemallocRequestedBytes() {
+  constexpr std::array buckets{
+      std::pair{"arenas.nbins", "prof.stats.bins.0.accum"},
+      std::pair{"arenas.nlextents", "prof.stats.lextents.0.accum"}};
+  struct ProfStats {
+    uint64_t requestedBytes;
+    uint64_t count;
+  };
+
+  uint64_t requestedBytes = 0;
+  for (const auto& [countControl, statsControl] : buckets) {
+    const auto count = readJemallocControl<unsigned>(countControl);
+    std::array<size_t, 5> mib{};
+    size_t mibLength = mib.size();
+    if (!count || *count == 0 ||
+        mallctlnametomib(statsControl, mib.data(), &mibLength) != 0 ||
+        mibLength != mib.size()) {
+      return std::nullopt;
+    }
+    for (unsigned i = 0; i < *count; ++i) {
+      mib[3] = i; // Size-class index in prof.stats.{bins,lextents}.<i>.accum.
+      ProfStats stats{};
+      size_t length = sizeof(stats);
+      if (mallctlbymib(mib.data(), mibLength, &stats, &length, nullptr, 0) !=
+              0 ||
+          length != sizeof(stats) ||
+          stats.requestedBytes >
+              numeric_limits<uint64_t>::max() - requestedBytes) {
+        return std::nullopt;
+      }
+      requestedBytes += stats.requestedBytes;
+    }
+  }
+  return requestedBytes;
+}
+
+static bool setJemallocProfiling(bool active) {
+  return mallctl("prof.active", nullptr, nullptr, &active, sizeof(active)) == 0;
+}
+
+static detail::TimeIterData runAllocationProfiledBenchmark(
+    const BenchmarkFun& fun, unsigned int iterations) {
+  if (!usingJEMalloc()) {
+    LOG_FIRST_N(WARNING, 1)
+        << "Allocation measurement unavailable: jemalloc is not in use.";
+    return fun(iterations);
+  }
+  if (readJemallocControl<bool>("prof.active") != false) {
+    LOG_FIRST_N(WARNING, 1)
+        << "Allocation measurement unavailable: jemalloc profiling must be "
+           "available and initially inactive (prof.active=false).";
+    return fun(iterations);
+  }
+  if (readJemallocControl<size_t>("prof.lg_sample") != 0) {
+    LOG_FIRST_N(WARNING, 1)
+        << "Allocation measurement unavailable: jemalloc must sample every "
+           "allocation (prof.lg_sample=0).";
+    return fun(iterations);
+  }
+  if (readJemallocControl<bool>("prof.thread_active_init") != true) {
+    LOG_FIRST_N(WARNING, 1)
+        << "Allocation measurement unavailable: jemalloc profiling must be "
+           "enabled for newly created threads (prof.thread_active_init=true).";
+    return fun(iterations);
+  }
+  if (readJemallocControl<bool>("thread.prof.active") != true) {
+    LOG_FIRST_N(WARNING, 1)
+        << "Allocation measurement unavailable: jemalloc profiling must be "
+           "enabled for the current thread (thread.prof.active=true).";
+    return fun(iterations);
+  }
+
+  const auto before = readJemallocRequestedBytes();
+  if (!before) {
+    LOG_FIRST_N(WARNING, 1)
+        << "Allocation measurement unavailable: could not read jemalloc "
+           "requested-byte counters before the benchmark. "
+           "Check prof_stats:true in MALLOC_CONF.";
+    return fun(iterations);
+  }
+  if (!setJemallocProfiling(true)) {
+    LOG_FIRST_N(WARNING, 1)
+        << "Allocation measurement unavailable: could not enable jemalloc "
+           "profiling.";
+    return fun(iterations);
+  }
+
+  bool stopped = false;
+  auto result = [&] {
+    SCOPE_EXIT {
+      stopped = setJemallocProfiling(false);
+    };
+    return fun(iterations);
+  }();
+  if (!stopped) {
+    LOG_FIRST_N(WARNING, 1)
+        << "Allocation measurement unavailable: could not disable jemalloc "
+           "profiling after the benchmark.";
+    return result;
+  }
+  if (result.niter == 0) {
+    LOG_FIRST_N(WARNING, 1)
+        << "Allocation measurement unavailable: the benchmark reported zero "
+           "operations.";
+    return result;
+  }
+  const auto after = readJemallocRequestedBytes();
+  if (!after) {
+    LOG_FIRST_N(WARNING, 1)
+        << "Allocation measurement unavailable: could not read jemalloc "
+           "requested-byte counters after the benchmark.";
+    return result;
+  }
+  if (*after < *before) {
+    LOG_FIRST_N(WARNING, 1)
+        << "Allocation measurement unavailable: jemalloc requested-byte "
+           "counters decreased during the benchmark.";
+    return result;
+  }
+  result.userCounters.insert_or_assign(
+      "proc_allocated_bytes_per_op",
+      UserMetric{
+          static_cast<double>(*after - *before) / result.niter,
+          UserMetric::Type::METRIC});
+  return result;
+}
+
 static std::pair<double, UserCounters> runProfilingGetNSPerIteration(
     const BenchmarkFun& fun, const double globalBaseline) {
   using std::chrono::duration_cast;
@@ -439,7 +593,10 @@ static std::pair<double, UserCounters> runProfilingGetNSPerIteration(
 
   // This is a very simple measurement with a single epoch
   // and should be used only for profiling purposes
-  detail::TimeIterData timeIterData = fun(FLAGS_bm_profile_iters);
+  const auto iterations = folly::to<unsigned int>(FLAGS_bm_profile_iters);
+  detail::TimeIterData timeIterData = FLAGS_bm_measure_allocated_bytes
+      ? runAllocationProfiledBenchmark(fun, iterations)
+      : fun(iterations);
 
   auto nsecs = duration_cast<nanoseconds>(timeIterData.duration);
   auto nsecIter = double(nsecs.count()) / timeIterData.niter - globalBaseline;
@@ -1453,7 +1610,8 @@ void runBenchmarks() {
   checkRunMode();
 
   BenchmarkResultsPrinter printer;
-  bool useCounter = state.useCounters();
+  const bool useCounter = state.useCounters() ||
+      (FLAGS_bm_profile && FLAGS_bm_measure_allocated_bytes);
 
   // PLEASE KEEP QUIET. MEASUREMENTS IN PROGRESS.
 

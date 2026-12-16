@@ -22,6 +22,7 @@
 #include <folly/testing/TestUtils.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 
@@ -84,6 +85,42 @@ struct BenchmarkingStateTest : ::testing::Test {
   BenchmarkingStateForTests state;
   folly::gflags::FlagSaver flagSaver;
 };
+
+TEST(BenchmarkPrintingDeathTest, AllocationProfilePrintsUnregisteredCounters) {
+  EXPECT_EXIT(
+      {
+        auto& state = globalBenchmarkState();
+        ASSERT_FALSE(state.useCounters());
+        state.addBenchmarkImpl(
+            __FILE__,
+            "allocation_printing",
+            [](unsigned n) {
+              return TimeIterData{
+                  std::chrono::nanoseconds(1),
+                  n,
+                  {{"proc_allocated_bytes_per_op",
+                    UserMetric(64.0, UserMetric::Type::METRIC)}}};
+            },
+            false);
+        folly::gflags::SetCommandLineOption("bm_mode", "best-of");
+        folly::gflags::SetCommandLineOption("bm_profile", "true");
+        folly::gflags::SetCommandLineOption(
+            "bm_measure_allocated_bytes", "true");
+        folly::gflags::SetCommandLineOption(
+            "bm_regex", "^allocation_printing$");
+        folly::gflags::SetCommandLineOption("bm_max_secs", "0");
+        folly::gflags::SetCommandLineOption("bm_max_trials", "1");
+
+        ::testing::internal::CaptureStdout();
+        runBenchmarks();
+        const auto output = ::testing::internal::GetCapturedStdout();
+        EXPECT_THAT(
+            output, ::testing::HasSubstr("proc_allocated_bytes_per_op"));
+        std::exit(::testing::Test::HasFailure() ? 1 : 0);
+      },
+      ::testing::ExitedWithCode(0),
+      "");
+}
 
 TEST(BenchmarkFormattingTest, DefaultTimeUnit) {
   folly::gflags::FlagSaver saver;

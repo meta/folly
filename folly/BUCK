@@ -135,6 +135,7 @@ fb_dirsync_cpp_library(
         ":string",
         "//folly/detail:perf_scoped",
         "//folly/json:dynamic",
+        "//folly/memory:malloc",
         "//folly/stats:streaming_stats",
     ],
     exported_deps = [
