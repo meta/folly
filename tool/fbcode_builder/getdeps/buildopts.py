@@ -348,6 +348,14 @@ class BuildOptions:
                         env["OPENSSL_ROOT_DIR"] = os.environ["OPENSSL_ROOT_DIR"]
 
         if self.fbsource_dir:
+            if (
+                manifest
+                and manifest.name == "glean"
+                and not env.get("M4_SOURCE_ARCHIVE")
+            ):
+                env["M4_SOURCE_ARCHIVE"] = os.fspath(
+                    Path(self.fbsource_dir, "third-party/m4/1.4.21/source.tar.gz")
+                )
             env["YARN_YARN_OFFLINE_MIRROR"] = os.fspath(
                 Path(self.fbsource_dir, "xplat/third-party/yarn/offline-mirror")
             )
