@@ -63,7 +63,6 @@ cd "${BUILD_DIR}"
 OPENSSL_INCLUDES=$(brew --prefix openssl)/include
 cmake \
     -DOPENSSL_INCLUDE_DIR="${OPENSSL_INCLUDES}" \
-    -DFOLLY_HAVE_WEAK_SYMBOLS=ON \
     "$@" \
     ..
 
