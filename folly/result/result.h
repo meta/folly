@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <folly/CppAttributes.h> // FOLLY_HAS_ATTRIBUTE
 #include <folly/ExceptionWrapper.h>
 #include <folly/Expected.h>
 #include <folly/OperationCancelled.h>
@@ -89,7 +90,8 @@
 ///         not throw.
 ///       - `co_yield co_result(std::move(res))` completes with a `result<T>`.
 ///     * While you should strongly prefer to write `result<T>` coroutines,
-///       propagation in non-coroutine `result<T>` functions is also easy:
+///       propagation in non-coroutine `result<T>` functions is also easy.
+///       Mark such functions `FOLLY_RESULT_MAY_THROW` (below):
 ///         if (auto* value = res.get_pointer()) {
 ///           return *value;
 ///         }
@@ -111,6 +113,22 @@
 ///     `std::terminate` when the wrapper is empty.  By explicitly specifying
 ///     this as out-of-contract, and validating eagerly, we reserve this
 ///     representation to potentially mean something else in the future.
+
+/// Marks a function that returns `result` without being a `result` coroutine.
+/// A coroutine catches any exception that escapes its body and returns it as
+/// an error.  A plain function has no such implicit catch, so exceptions from
+/// its body reach the caller unless it handles them itself.  The marker says
+/// so at the declaration:
+///
+///   FOLLY_RESULT_MAY_THROW result<int> parse(std::string_view);
+///   auto f = [](int x) FOLLY_RESULT_MAY_THROW -> result<int> { ... };
+///
+/// One mark on any declaration covers the definition.
+#if FOLLY_HAS_ATTRIBUTE(coro_wrapper)
+#define FOLLY_RESULT_MAY_THROW __attribute__((coro_wrapper))
+#else
+#define FOLLY_RESULT_MAY_THROW
+#endif
 
 #if FOLLY_HAS_RESULT
 

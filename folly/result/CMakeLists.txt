@@ -109,6 +109,7 @@ folly_add_library(
     ${GLOG_LIBRARIES}
     folly_indestructible
   EXPORTED_DEPS
+    folly_cpp_attributes
     folly_exception_wrapper
     folly_expected
     folly_lang_align

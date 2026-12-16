@@ -221,6 +221,8 @@ What to know about exceptions & `result`:
 
   - `result` coroutines (but **not** functions) are exception boundaries.
     Any uncaught exception is captured in `res.error_or_stopped()` & returned.
+    Mark non-coroutine functions that return `result` with
+    `FOLLY_RESULT_MAY_THROW`, so readers can see that exceptions may escape.
 
   - The `result` API avoids throwing, aside from:
       * `value_or_throw()`, which you should avoid in favor of `co_await`,
@@ -260,7 +262,7 @@ since each one is an exception boundary. Secondarily, propagating errors via
 result<int> addFive1() { co_return 5 + co_await or_unwind(childFn()); }
 
 // non-coroutine
-result<int> addFive2() {
+FOLLY_RESULT_MAY_THROW result<int> addFive2() {
   auto res = childFn();
   if (auto* value = res.get_pointer()) {
     return 5 + *value;
@@ -472,8 +474,8 @@ difference, **as long as you follow the "mostly non-throwing" contract** of
 ```cpp
 #include <folly/result/result.h>
 
-result<int> plantSeeds(int n) {
-  return result_catch_all([&]() -> result<int> {
+FOLLY_RESULT_MAY_THROW result<int> plantSeeds(int n) {
+  return result_catch_all([&]() FOLLY_RESULT_MAY_THROW -> result<int> {
     if (n < 0) {
       return error_or_stopped{std::logic_error{"cannot plant < 0 seeds"}};
     }
