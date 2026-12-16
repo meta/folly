@@ -244,6 +244,28 @@
 #define FOLLY_ATTR_VISIBILITY_HIDDEN
 #endif
 
+/// FOLLY_GNU_ATTR_NODEBUG
+///
+/// Suppresses debug info for the annotated function. For C++20 lambdas, place
+/// it after the parameter list: `[[...]]` there would annotate the function
+/// type rather than the call operator.
+///
+/// In C++23, `[[FOLLY_ATTR_GNU_NODEBUG]]` can annotate the call operator before
+/// the parameter list, after any explicit template parameter list.
+///
+/// The macros are not interchangeable. This macro expands to a complete GNU
+/// attribute usable in C and C++; `FOLLY_ATTR_GNU_NODEBUG` supplies a name for
+/// a C++ `[[...]]` list. Each checks compiler support for its own form.
+#if defined(__has_attribute)
+#if __has_attribute(nodebug)
+#define FOLLY_GNU_ATTR_NODEBUG __attribute__((__nodebug__))
+#else
+#define FOLLY_GNU_ATTR_NODEBUG
+#endif
+#else
+#define FOLLY_GNU_ATTR_NODEBUG
+#endif
+
 // An attribute for marking symbols as weak, if supported
 #if FOLLY_HAVE_WEAK_SYMBOLS
 #define FOLLY_ATTR_WEAK __attribute__((__weak__))
