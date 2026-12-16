@@ -224,7 +224,8 @@ class Fiber {
                                            queues */
   folly::IntrusiveListHook globalListHook_; /**< list hook for global list */
 
-#ifdef FOLLY_SANITIZE_ADDRESS
+  // The library's setting, so that the layout does not depend on the includer.
+#if FOLLY_LIBRARY_SANITIZE_ADDRESS
   void* asanFakeStack_{nullptr};
   const void* asanMainStackBase_{nullptr};
   size_t asanMainStackSize_{0};
