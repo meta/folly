@@ -387,7 +387,7 @@ CO_TEST(WithMetadata, CancellationReachesSuspendedChild) {
 
   auto child = [&]() -> Task<> {
     childStarted.post();
-    const auto slept = co_await co_awaitTry(sleep(300s));
+    const auto slept = co_await co_awaitTry(sleep(10s));
     childCancelled = slept.hasException<OperationCancelled>();
   };
 
