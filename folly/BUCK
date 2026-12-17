@@ -2198,6 +2198,7 @@ fb_dirsync_cpp_library(
         "//folly/synchronization:relaxed_atomic",
         "//folly/synchronization:rw_spin_lock",
         "//folly/synchronization:sanitize_thread",
+        "//folly/synchronization:seq",
     ],
 )
 

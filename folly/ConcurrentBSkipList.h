@@ -1139,14 +1139,14 @@ class ConcurrentBSkipList {
   // ---------------------------------------------------------------------------
 
   template <typename NodeType>
-  FOLLY_ALWAYS_INLINE void beginSplitSiblingWrite(
+  FOLLY_ALWAYS_INLINE bskip_detail::Seqlock::Stamp beginSplitSiblingWrite(
       NodeType* currNode, NodeType* newNode) {
     newNode->next_.store(
         currNode->next_.load(std::memory_order_relaxed),
         std::memory_order_relaxed);
     newNode->nextMinKey_ = currNode->loadNextMinKey();
     newNode->level_ = currNode->level_;
-    newNode->seq_.beginWrite();
+    return newNode->seq_.beginWrite();
   }
 
   // Both mutexes held, both write epochs open, newNode fully initialized.
@@ -1155,13 +1155,16 @@ class ConcurrentBSkipList {
   // store; the fence orders nextMinKey_ before next_ on weak memory.
   template <typename NodeType>
   FOLLY_ALWAYS_INLINE void publishSplitSibling(
-      NodeType* currNode, NodeType* newNode) {
-    newNode->seq_.endWrite();
+      NodeType* currNode,
+      NodeType* newNode,
+      bskip_detail::Seqlock::Stamp currBegin,
+      bskip_detail::Seqlock::Stamp newBegin) {
+    newNode->seq_.endWrite(newBegin);
     // Orders currNode->nextMinKey_ write before the next_ publish below.
     std::atomic_thread_fence(std::memory_order_release);
     currNode->nextMinKey_ = newNode->minKey();
     currNode->next_.store(newNode, std::memory_order_release);
-    currNode->seq_.endWrite();
+    currNode->seq_.endWrite(currBegin);
     bskip_detail::invokeBSkipTestHook(
         bskip_detail::BSkipTestHookEvent::SplitPublishComplete,
         std::memory_order_release,
@@ -1175,11 +1178,11 @@ class ConcurrentBSkipList {
   template <typename NodeType, typename SplitOp>
   FOLLY_ALWAYS_INLINE uint8_t
   splitKeysAndPublish(NodeType* current, NodeType* newNode, SplitOp splitOp) {
-    beginSplitSiblingWrite(current, newNode);
+    auto const newBegin = beginSplitSiblingWrite(current, newNode);
     uint8_t splitIndex = current->numElements_.load() / 2;
-    current->seq_.beginWrite();
+    auto const currBegin = current->seq_.beginWrite();
     splitOp(current, newNode, splitIndex);
-    publishSplitSibling(current, newNode);
+    publishSplitSibling(current, newNode, currBegin, newBegin);
     return splitIndex;
   }
 
@@ -1270,11 +1273,11 @@ class ConcurrentBSkipList {
       NodeType* newNode,
       InitNewSibling initNewSibling,
       SplitCurrent splitCurrent) {
-    beginSplitSiblingWrite(currNode, newNode);
+    auto const newBegin = beginSplitSiblingWrite(currNode, newNode);
     initNewSibling(newNode);
-    currNode->seq_.beginWrite();
+    auto const currBegin = currNode->seq_.beginWrite();
     splitCurrent(currNode, newNode);
-    publishSplitSibling(currNode, newNode);
+    publishSplitSibling(currNode, newNode, currBegin, newBegin);
     newNode->mutex_.unlock();
   }
 
@@ -1357,6 +1360,7 @@ class ConcurrentBSkipList<
   using Node = typename List::Node;
   using LeafNode = typename List::LeafNode;
   using InternalNode = typename List::InternalNode;
+  using Stamp = bskip_detail::Seqlock::Stamp;
   using CarriedParentLock = typename List::CarriedParentLock;
   using HeldNodeLockMode = typename List::HeldNodeLockMode;
   using NextEdge = typename List::NextEdge;
@@ -1493,15 +1497,11 @@ class ConcurrentBSkipList<
         payload{};
   };
 
-  // Used both as in-flight OLC descent state and as cachedPath_ entries.
-  // version=kInvalidVersion means "node is seeded but version was not
-  // captured under a fresh readBegin()" — guaranteed to fail validate()
-  // because Seqlock's beginWrite DCHECKs version_ never reaches UINT32_MAX.
-  static constexpr uint32_t kInvalidVersion =
-      std::numeric_limits<uint32_t>::max();
+  static constexpr Stamp kInvalidVersion =
+      bskip_detail::Seqlock::kInvalidVersion;
   struct SeqlockedNode {
     Node* node = nullptr;
-    uint32_t version = kInvalidVersion;
+    Stamp version = kInvalidVersion;
     T nextMinKey{};
   };
 
@@ -1651,10 +1651,10 @@ class ConcurrentBSkipList<
 
     for (uint8_t level = startLevel; level > 0; --level) {
       InternalNode* internal = static_cast<InternalNode*>(current);
-      uint32_t version =
+      auto version =
           internal->seq_
               .template readBegin<bskip_detail::BSkipTuning::kReadSpins>();
-      if (version & 1) {
+      if (version.busy()) {
         return nullptr;
       }
 
@@ -1680,7 +1680,7 @@ class ConcurrentBSkipList<
         version =
             internal->seq_
                 .template readBegin<bskip_detail::BSkipTuning::kReadSpins>();
-        if (version & 1) {
+        if (version.busy()) {
           return nullptr;
         }
       }
@@ -1970,7 +1970,7 @@ class ConcurrentBSkipList<
   FOLLY_ALWAYS_INLINE std::optional<uint8_t> findChildLockfree(
       const InternalNode* internal,
       const LookupKey& target,
-      uint32_t version) const {
+      Stamp version) const {
     const uint8_t n = internal->numElements_.load();
     // Preallocated node not yet populated — bail, seqlock will catch it.
     if (n == 0) {
@@ -2014,8 +2014,6 @@ class ConcurrentBSkipList<
       if (node == nullptr) {
         return startLevel;
       }
-      // Sentinel version (kInvalidVersion) reliably fails validate() since
-      // Seqlock's beginWrite DCHECKs version_ < UINT32_MAX-1.
       if (node->seq_.validate(cachedPath_[level].version)) {
         startLevel = level;
         if (Traits::less(target, cachedPath_[level].nextMinKey)) {
@@ -2024,7 +2022,10 @@ class ConcurrentBSkipList<
         continue;
       }
       // Stale or sentinel — issue a live load (advisory only).
-      uint32_t v = node->seq_.template readBegin<0>();
+      auto const v = node->seq_.template readBegin<0>();
+      if (v.busy()) {
+        continue;
+      }
       auto nextMinKey = list_.loadNextMinKeyValidated(node, [&] {
         return node->seq_.validate(v);
       });

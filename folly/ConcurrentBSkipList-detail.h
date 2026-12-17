@@ -40,6 +40,7 @@
 #include <folly/synchronization/RWSpinLock.h>
 #include <folly/synchronization/RelaxedAtomic.h>
 #include <folly/synchronization/SanitizeThread.h>
+#include <folly/synchronization/Seq.h>
 
 namespace folly {
 // Separate (SoA): parallel keys_[] and payloads_[] arrays.
@@ -73,92 +74,79 @@ class ConcurrentBSkipList;
 namespace folly::bskip_detail {
 
 // ---------------------------------------------------------------------------
-// Seqlock for ConcurrentBSkipList OLC reader/writer bracketing.
-//
-// Standard seqlock protocol:
-//   Writer: store(version+1, relaxed) → fence(release) → write data →
-//           store(version+2, release)
-//   Reader: load(version, acquire) → read data → fence(acquire) →
-//           load(version, relaxed) → compare
-//
-// Key design choices:
-//   - Typed field access (AtomicSlot<T>) instead of byte-at-a-time
-//     memcpy. A 16-byte key read is one vmovdqa/ldp instruction.
-//     Possible because we restrict keys to hardware-atomic types
-//     (static_assert in InternalTraits).
-//   - Spin-retry on odd version (writer in flight) before returning
-//     to the caller, sized to absorb brief alloc-free insert epochs.
-//   - RAII WriteGuard tied to the node's seqlock lifetime.
-//
-// Writers must be externally synchronized (node mutex held).
+// Seq-count bracketing for optimistic reads of the node's typed atomic fields.
+// The node mutex serializes writers. Readers spin briefly before falling back
+// to the shared node mutex or abandoning optimistic descent.
 // ---------------------------------------------------------------------------
 
 class Seqlock {
+  using Counter = seq_count<uint32_t, {.step = seq_count_step::unit}>;
+
  public:
+  using Stamp = Counter::stamp_type;
+  // Only a write that would wrap the count could produce this busy stamp.
+  static constexpr Stamp kInvalidVersion =
+      Stamp::from_raw(std::numeric_limits<uint32_t>::max());
+
   class WriteGuard : folly::NonCopyableNonMovable {
    public:
-    explicit WriteGuard(Seqlock& seq) : seq_(seq) { seq_.beginWrite(); }
-    ~WriteGuard() { seq_.endWrite(); }
+    explicit WriteGuard(Seqlock& seq) : seq_(seq), begin_(seq.beginWrite()) {}
+    ~WriteGuard() { seq_.endWrite(begin_); }
 
    private:
     Seqlock& seq_;
+    Stamp begin_;
   };
 
   // NOTE: caller must hold the node mutex for the lifetime of this guard.
-  // Only one writer may increment the seqlock at a time.
   [[nodiscard]] WriteGuard writeGuard() { return WriteGuard{*this}; }
 
   template <int kReadSpins>
-  uint32_t readBegin() const {
+  Stamp readBegin() const {
     if constexpr (kReadSpins > 0) {
       for (int spin = 0; spin < kReadSpins; ++spin) {
-        uint32_t v = version_.load(std::memory_order_acquire);
-        if (!(v & 1)) {
+        auto const v = seq_.read_begin();
+        if (!v.busy()) {
           return v;
         }
         folly::asm_volatile_pause();
       }
     }
-    return version_.load(std::memory_order_acquire);
+    return seq_.read_begin();
   }
 
-  bool validate(uint32_t v) const {
+  bool validate(Stamp version) const {
+    // Thread-mode read_retry() assumes release/acquire payload accesses. The
+    // payload accesses here are relaxed, so pair this acquire fence with the
+    // release fence in beginWrite(). Readers already reject busy openings, so
+    // compare the stamps directly.
     std::atomic_thread_fence(std::memory_order_acquire);
-    return version_.load(std::memory_order_relaxed) == v;
+    return seq_.load() == version;
   }
 
-  bool isInWriteEpoch() const noexcept {
-    return (version_.load(std::memory_order_relaxed) & 1u) != 0;
-  }
+  bool isInWriteEpoch() const noexcept { return seq_.load().busy(); }
 
-  // Writer is externally synchronized (node mutex held). Relaxed store is
-  // sufficient; the release fence orders it before subsequent data writes.
-  void beginWrite() {
-    uint32_t prev = version_.load(std::memory_order_relaxed);
-    DCHECK_EQ(prev & 1u, 0u) << "beginWrite while already in write epoch";
-    DCHECK_LT(prev, std::numeric_limits<uint32_t>::max() - 1)
-        << "version overflow";
-    version_.store(prev + 1, std::memory_order_relaxed);
+  [[nodiscard]] Stamp beginWrite() {
+    auto const begin = seq_.write_begin();
+    // The version must not wrap: cached stamps can outlive a single lookup.
+    DCHECK_LT(begin.count(), kInvalidVersion.count()) << "version overflow";
     std::atomic_thread_fence(std::memory_order_release);
+    return begin;
   }
 
-  void endWrite() {
-    version_.store(
-        version_.load(std::memory_order_relaxed) + 1,
-        std::memory_order_release);
-  }
+  void endWrite(Stamp begin) { seq_.write_end(begin); }
 
   void annotateVersionField(const char* file, int line) const {
     annotate_benign_race_sized(
-        &version_,
-        sizeof(version_),
+        &seq_,
+        sizeof(seq_),
         "BSkipList OLC: seqlock version field",
         file,
         line);
   }
 
  private:
-  mutable std::atomic<uint32_t> version_;
+  Counter seq_;
 };
 
 // ---------------------------------------------------------------------------
@@ -508,7 +496,7 @@ class AdaptiveReadGuard : folly::NonCopyableNonMovable {
  public:
   explicit AdaptiveReadGuard(BSkipNode<Traits>& node) : node_(node) {
     version_ = node_.seq_.template readBegin<kReadSpins>();
-    if (!(version_ & 1)) {
+    if (!version_.busy()) {
       return;
     }
     node_.mutex_.lock_shared();
@@ -536,7 +524,7 @@ class AdaptiveReadGuard : folly::NonCopyableNonMovable {
 
  private:
   BSkipNode<Traits>& node_;
-  uint32_t version_ = 0;
+  Seqlock::Stamp version_;
   bool holdingSharedLock_ = false;
 };
 

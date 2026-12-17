@@ -203,6 +203,7 @@ folly_add_library(
     folly_synchronization_relaxed_atomic
     folly_synchronization_rw_spin_lock
     folly_synchronization_sanitize_thread
+    folly_synchronization_seq
     folly_utility
 )
 

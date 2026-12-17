@@ -429,6 +429,26 @@ TEST(ConcurrentBSkipList, BSkipNodeLayoutLargeNode) {
 // Basic functionality tests
 // ============================================================================
 
+TEST(ConcurrentBSkipList, SeqlockValidatesOnlyCurrentCompletedVersion) {
+  using Seqlock = folly::bskip_detail::Seqlock;
+  Seqlock seq;
+  auto const before = seq.readBegin<0>();
+  EXPECT_FALSE(before.busy());
+  EXPECT_TRUE(seq.validate(before));
+  EXPECT_FALSE(seq.validate(Seqlock::kInvalidVersion));
+  {
+    auto guard = seq.writeGuard();
+    EXPECT_TRUE(seq.readBegin<0>().busy());
+    EXPECT_FALSE(seq.validate(before));
+  }
+  auto const after = seq.readBegin<0>();
+  EXPECT_FALSE(after.busy());
+  EXPECT_TRUE(seq.validate(after));
+  EXPECT_EQ(1u, after.count_since(before));
+  EXPECT_FALSE(seq.validate(before));
+  EXPECT_FALSE(seq.validate(Seqlock::kInvalidVersion));
+}
+
 TEST(ConcurrentBSkipList, BasicInsertAndFind) {
   LargeNodeList list;
   populateRange(list, int64_t{0}, int64_t{10000});
