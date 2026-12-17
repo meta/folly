@@ -686,7 +686,7 @@ void SchemaValidator::loadSchema(
   // located at root["foo"]["bar"].
   if (const auto* p = schema.get_ptr("$ref")) {
     // We only support absolute refs, i.e. those starting with '#'
-    if (p->isString() && p->stringPiece()[0] == '#') {
+    if (p->isString() && p->stringPiece().startsWith('#')) {
       auto it = context.refs.find(p->getString());
       if (it != context.refs.end()) {
         validators_.emplace_back(std::make_unique<RefValidator>(it->second));

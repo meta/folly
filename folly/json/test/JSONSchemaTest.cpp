@@ -269,6 +269,20 @@ TEST(JSONSchemaTest, TestInfinitelyRecursiveRef) {
   ASSERT_THROW(validator->validate(dynamic::array(1, 2)), std::runtime_error);
 }
 
+TEST(JSONSchemaTest, TestEmptyRef) {
+  // An empty "$ref" does not start with '#' and must not index past the end
+  // of StringPiece in SchemaValidator::loadSchema().
+  dynamic schema = dynamic::object("$ref", "");
+  auto validator = makeValidator(schema);
+  EXPECT_FALSE(static_cast<bool>(validator->try_validate(dynamic::object())));
+  EXPECT_FALSE(static_cast<bool>(validator->try_validate(123)));
+  EXPECT_TRUE(check(schema, dynamic::object()));
+
+  dynamic schemaWithType = dynamic::object("$ref", "")("type", "integer");
+  EXPECT_TRUE(check(schemaWithType, 123));
+  EXPECT_FALSE(check(schemaWithType, "not-an-int"));
+}
+
 TEST(JSONSchemaTest, TestRequired) {
   dynamic schema = dynamic::object("required", dynamic::array("foo", "bar"));
   ASSERT_FALSE(check(schema, dynamic::object("foo", 123)));
