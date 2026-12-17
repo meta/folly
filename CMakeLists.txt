@@ -396,11 +396,16 @@ add_library(Folly::folly_test_main ALIAS folly_test_main)
 target_sources(
   folly_test_main
   INTERFACE
-    $<BUILD_INTERFACE:${FOLLY_DIR}/test/common/TestMain.cpp>
-    $<INSTALL_INTERFACE:${INCLUDE_INSTALL_DIR}/folly/test/common/TestMain.cpp>
+    $<BUILD_INTERFACE:${FOLLY_DIR}/testing/common/TestMain.cpp>
+    $<INSTALL_INTERFACE:${INCLUDE_INSTALL_DIR}/folly/testing/common/TestMain.cpp>
 )
 target_link_libraries(folly_test_main INTERFACE folly)
 list(APPEND FOLLY_INSTALL_TARGETS folly_test_main)
+install(
+  FILES
+  ${FOLLY_DIR}/testing/common/TestMain.cpp
+  DESTINATION ${INCLUDE_INSTALL_DIR}/folly/testing/common
+)
 install(
   FILES
   ${FOLLY_DIR}/test/common/TestMain.cpp
@@ -527,7 +532,7 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
 
   add_library(
     folly_test_support
-    ${FOLLY_DIR}/test/common/TestMain.cpp
+    ${FOLLY_DIR}/testing/common/TestMain.cpp
     ${FOLLY_DIR}/test/FBVectorTestUtil.cpp
     ${FOLLY_DIR}/test/SingletonTestStructs.cpp
     ${FOLLY_DIR}/testing/SocketAddressTestHelper.cpp
