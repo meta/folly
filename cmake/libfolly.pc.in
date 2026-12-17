@@ -1,7 +1,7 @@
 prefix=@CMAKE_INSTALL_PREFIX@
 exec_prefix=@CMAKE_INSTALL_PREFIX@
-libdir=${exec_prefix}/@LIB_INSTALL_DIR@
-includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+libdir=@FOLLY_PKGCONFIG_LIBDIR@
+includedir=@FOLLY_PKGCONFIG_INCLUDEDIR@
 
 Name: libfolly
 Description: Facebook (Folly) C++ library

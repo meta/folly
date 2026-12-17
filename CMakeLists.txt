@@ -62,6 +62,8 @@ set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
 project(${PACKAGE_NAME} CXX C ASM)
 
+include(GNUInstallDirs)
+
 # Set for FetchContent to skip find_package(folly)
 set(folly_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}"
     CACHE
@@ -69,22 +71,22 @@ set(folly_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}"
       "folly source directory"
 )
 
-set(INCLUDE_INSTALL_DIR include
+set(INCLUDE_INSTALL_DIR ${CMAKE_INSTALL_INCLUDEDIR}
     CACHE
       STRING
       "The subdirectory where header files should be installed"
 )
-set(LIB_INSTALL_DIR lib
+set(LIB_INSTALL_DIR ${CMAKE_INSTALL_LIBDIR}
     CACHE
       STRING
       "The subdirectory where libraries should be installed"
 )
-set(BIN_INSTALL_DIR bin
+set(BIN_INSTALL_DIR ${CMAKE_INSTALL_BINDIR}
     CACHE
       STRING
       "The subdirectory where binaries should be installed"
 )
-set(CMAKE_INSTALL_DIR lib/cmake/folly
+set(CMAKE_INSTALL_DIR ${LIB_INSTALL_DIR}/cmake/folly
     CACHE
       STRING
       "The subdirectory where CMake package config files should be installed"
@@ -177,8 +179,6 @@ set(FOLLY_DIR_PREFIXES "${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}"
 )
 # https://gitlab.kitware.com/cmake/cmake/-/issues/18580#note_1405108
 string(REGEX REPLACE "(.)" "\\\\\\1" FOLLY_DIR_REGEX_ESCAPED "${FOLLY_DIR}")
-
-include(GNUInstallDirs)
 
 set(CMAKE_THREAD_PREFER_PTHREAD ON)
 set(THREADS_PREFER_PTHREAD_FLAG ON)
@@ -412,7 +412,7 @@ install(
   ${FOLLY_INSTALL_TARGETS}
   EXPORT folly
   RUNTIME
-    DESTINATION bin
+    DESTINATION ${BIN_INSTALL_DIR}
   LIBRARY
     DESTINATION ${LIB_INSTALL_DIR}
   ARCHIVE
@@ -455,7 +455,18 @@ install(
 )
 
 # Generate a pkg-config file so that downstream projects that don't use
-# CMake can depend on folly using pkg-config.
+# CMake can depend on folly using pkg-config. Absolute install directories are
+# used as they are.
+if (IS_ABSOLUTE "${LIB_INSTALL_DIR}")
+  set(FOLLY_PKGCONFIG_LIBDIR "${LIB_INSTALL_DIR}")
+else ()
+  set(FOLLY_PKGCONFIG_LIBDIR "\${exec_prefix}/${LIB_INSTALL_DIR}")
+endif ()
+if (IS_ABSOLUTE "${INCLUDE_INSTALL_DIR}")
+  set(FOLLY_PKGCONFIG_INCLUDEDIR "${INCLUDE_INSTALL_DIR}")
+else ()
+  set(FOLLY_PKGCONFIG_INCLUDEDIR "\${prefix}/${INCLUDE_INSTALL_DIR}")
+endif ()
 configure_file(
   ${CMAKE_CURRENT_SOURCE_DIR}/cmake/libfolly.pc.in
   ${CMAKE_CURRENT_BINARY_DIR}/libfolly.pc.gen

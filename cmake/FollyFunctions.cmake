@@ -874,6 +874,7 @@ function (folly_add_library)
     install(
       TARGETS ${_target_name}
       EXPORT folly
+      RUNTIME DESTINATION ${BIN_INSTALL_DIR}
       LIBRARY DESTINATION ${LIB_INSTALL_DIR}
       ARCHIVE DESTINATION ${LIB_INSTALL_DIR})
   else ()
@@ -920,6 +921,7 @@ function (folly_add_library)
     install(
       TARGETS ${_target_name}
       EXPORT folly
+      RUNTIME DESTINATION ${BIN_INSTALL_DIR}
       LIBRARY DESTINATION ${LIB_INSTALL_DIR}
       ARCHIVE DESTINATION ${LIB_INSTALL_DIR})
   endif ()
