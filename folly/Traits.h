@@ -622,13 +622,9 @@ struct IsRelocatable
     : std::conditional_t<
           !require_sizeof<T> || traits_detail::has_IsRelocatable<T>,
           std::bool_constant<traits_detail::has_true_IsRelocatable<T>>,
-#if defined(__cpp_lib_is_trivially_relocatable) // P1144
-          std::is_trivially_relocatable<T>
-#else
-          std::is_trivially_copyable<T>
-#endif
-          > {
-};
+          // Not std::is_trivially_relocatable: its feature-test macro doesn't
+          // guarantee bytewise relocation.
+          std::is_trivially_copyable<T>> {};
 
 template <class T>
 struct IsRelocatable<const T> : IsRelocatable<T> {};
