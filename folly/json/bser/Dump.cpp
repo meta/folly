@@ -16,6 +16,8 @@
 
 #include <folly/json/bser/Bser.h>
 
+#include <cstring>
+
 #include <folly/io/Cursor.h>
 
 using namespace folly;
@@ -224,20 +226,24 @@ std::unique_ptr<folly::IOBuf> toBserIOBuf(
 
   if (len > uint64_t(std::numeric_limits<int32_t>::max())) {
     *magicptr = (int8_t)BserType::Int64;
-    *(int64_t*)lenptr = (int64_t)len;
-    hdrlen += sizeof(int64_t);
+    auto val = static_cast<int64_t>(len);
+    std::memcpy(lenptr, &val, sizeof(val));
+    hdrlen += sizeof(val);
   } else if (len > uint64_t(std::numeric_limits<int16_t>::max())) {
     *magicptr = (int8_t)BserType::Int32;
-    *(int32_t*)lenptr = (int32_t)len;
-    hdrlen += sizeof(int32_t);
+    auto val = static_cast<int32_t>(len);
+    std::memcpy(lenptr, &val, sizeof(val));
+    hdrlen += sizeof(val);
   } else if (len > uint64_t(std::numeric_limits<int8_t>::max())) {
     *magicptr = (int8_t)BserType::Int16;
-    *(int16_t*)lenptr = (int16_t)len;
-    hdrlen += sizeof(int16_t);
+    auto val = static_cast<int16_t>(len);
+    std::memcpy(lenptr, &val, sizeof(val));
+    hdrlen += sizeof(val);
   } else {
     *magicptr = (int8_t)BserType::Int8;
-    *(int8_t*)lenptr = (int8_t)len;
-    hdrlen += sizeof(int8_t);
+    auto val = static_cast<int8_t>(len);
+    std::memcpy(lenptr, &val, sizeof(val));
+    hdrlen += sizeof(val);
   }
 
   // and place the data in the headroom

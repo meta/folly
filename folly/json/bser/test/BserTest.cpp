@@ -208,5 +208,27 @@ TEST(Bser, RejectsNegativeHeaderLength) {
       folly::bser::decodePduLength(buf.get()), folly::bser::BserDecodeError);
 }
 
+TEST(Bser, MultiWidthHeaderRoundTrip) {
+  folly::bser::serialization_opts opts;
+  const std::pair<size_t, folly::bser::BserType> cases[] = {
+      {16, folly::bser::BserType::Int8},
+      {300, folly::bser::BserType::Int16},
+      {40000, folly::bser::BserType::Int32},
+  };
+  for (const auto& [len, expectedHeaderType] : cases) {
+    std::string payload(len, 'a');
+    auto encoded = folly::bser::toBserIOBuf(payload, opts);
+    EXPECT_EQ(
+        encoded->computeChainDataLength(),
+        folly::bser::decodePduLength(encoded.get()));
+    auto decoded = folly::bser::parseBser(encoded.get());
+    EXPECT_EQ(payload, decoded.asString());
+    auto range = encoded->coalesce();
+    ASSERT_GE(range.size(), 3);
+    EXPECT_EQ(
+        static_cast<int8_t>(expectedHeaderType), static_cast<int8_t>(range[2]));
+  }
+}
+
 /* vim:ts=2:sw=2:et:
  */
