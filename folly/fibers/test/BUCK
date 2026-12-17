@@ -29,7 +29,9 @@ fb_dirsync_cpp_unittest(
     labels = [tpx_labels.heavyweight],
     deps = [
         "//folly:conv",
+        "//folly:function",
         "//folly:random",
+        "//folly:scope_guard",
         "//folly/coro:blocking_wait",
         "//folly/coro:gtest_helpers",
         "//folly/coro:timeout",
@@ -53,6 +55,8 @@ fb_dirsync_cpp_unittest(
         "//folly/io/async:scoped_event_base_thread",
         "//folly/lang:hint",
         "//folly/portability:gtest",
+        "//folly/synchronization:hazptr",
+        "//folly/synchronization:hazptr_thread_pool_executor",
         "//folly/synchronization:lock",
         "//folly/tracing:async_stack",
     ],

@@ -16,9 +16,12 @@
 
 #include <folly/synchronization/Hazptr.h>
 
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <cstdint>
+#include <functional>
+#include <latch>
 #include <memory>
 #include <thread>
 #include <type_traits>
@@ -1594,6 +1597,104 @@ void cohort_concurrent_lifecycle_test() {
   ASSERT_EQ(c_.dtors(), c_.ctors());
 }
 
+// Used in cohort_reclaim_depth_*_test
+struct ChainStats {
+  int depth{0};
+  int max_depth{0};
+  int reclaimed{0};
+};
+
+// Used in cohort_reclaim_depth_*_test
+struct NodeChain : hazptr_obj_base<NodeChain> {
+  hazptr_obj_cohort<>& coh_;
+  ChainStats& stats_;
+  int n_;
+
+  NodeChain(hazptr_obj_cohort<>& coh, ChainStats& stats, int n)
+      : coh_(coh), stats_(stats), n_(n) {
+    this->set_cohort_tag(&coh);
+  }
+  ~NodeChain();
+};
+
+constexpr folly::hazptr_obj_cohort_options kCohortReclaimDepthOptions{};
+
+/* Retire the first node of a chain of n + 1 nodes. Each node's deleter
+   retires the next. For an active cohort, drive a domain scan and request
+   a safe-list drain. */
+void cohort_retire_chain(hazptr_obj_cohort<>& coh, ChainStats& stats, int n) {
+  (new NodeChain(coh, stats, n))->retire();
+  /* Push enough objects to flush the cohort into the domain. Then find the
+     chain node unprotected, moving it into the cohort's safe list. Then push
+     one more object, which reclaims the cohort's safe list. */
+  auto retire_filler = [&] {
+    auto p = new Node<>;
+    p->set_cohort_tag(&coh);
+    p->retire();
+  };
+  constexpr int threshold = kCohortReclaimDepthOptions.retire_buffer_limit + 1;
+  for (int i = 0; i < threshold; ++i) {
+    retire_filler();
+  }
+  hazptr_cleanup();
+  retire_filler();
+}
+
+NodeChain::~NodeChain() {
+  stats_.max_depth = std::max(stats_.max_depth, ++stats_.depth);
+  ++stats_.reclaimed;
+  if (n_ > 0) {
+    cohort_retire_chain(coh_, stats_, n_ - 1);
+  }
+  --stats_.depth;
+}
+
+/* Reclaiming each chain node retires the next into the same cohort. The depth
+   of nested reclamation must not grow with the length of the chain. */
+constexpr int kChainLength = 100;
+
+void cohort_reclaim_depth_active_test() {
+  InlineReclamationGuard guard;
+  ChainStats stats;
+  hazptr_obj_cohort<> cohort(kCohortReclaimDepthOptions);
+  cohort_retire_chain(cohort, stats, kChainLength);
+  /* The whole chain is reclaimed before shutdown, so shutdown can't be what
+     nests. */
+  ASSERT_EQ(stats.reclaimed, kChainLength + 1);
+  ASSERT_EQ(stats.depth, 0);
+  ASSERT_EQ(stats.max_depth, 1);
+}
+
+void cohort_reclaim_depth_shutdown_test() {
+  ChainStats stats;
+  hazptr_obj_cohort<> cohort(kCohortReclaimDepthOptions);
+  /* Too few objects to flush the cohort, so nothing is reclaimed before
+     shutdown. */
+  (new NodeChain(cohort, stats, kChainLength))->retire();
+  ASSERT_EQ(stats.reclaimed, 0);
+  cohort.shutdown_and_reclaim();
+  ASSERT_EQ(stats.reclaimed, kChainLength + 1);
+  ASSERT_EQ(stats.depth, 0);
+  ASSERT_EQ(stats.max_depth, 1);
+}
+
+void cohort_reclaim_depth_shutdown_domain_test() {
+  InlineReclamationGuard guard;
+  ChainStats stats;
+  hazptr_obj_cohort<> cohort(
+      folly::hazptr_obj_cohort_options{.retire_buffer_limit = 0});
+  auto holder = make_hazard_pointer<>();
+  auto* node = new NodeChain(cohort, stats, kChainLength);
+  holder.reset_protection(node);
+  node->retire();
+  holder.reset_protection();
+  ASSERT_EQ(stats.reclaimed, 0);
+  cohort.shutdown_and_reclaim();
+  ASSERT_EQ(stats.reclaimed, kChainLength + 1);
+  ASSERT_EQ(stats.depth, 0);
+  ASSERT_EQ(stats.max_depth, 1);
+}
+
 #ifndef _WIN32
 
 void fork_test() {
@@ -2070,6 +2171,127 @@ TEST(HazptrTest, cohort_many_lists) {
 
 TEST(HazptrTest, cohort_concurrent_lifecycle) {
   cohort_concurrent_lifecycle_test();
+}
+
+TEST(HazptrTest, cohort_reclaim_frame_preserves_pending_work) {
+  using Frame = folly::hazptr_detail::cohort_reclaim_frame<std::atomic>;
+  static_assert(sizeof(Frame) == sizeof(uintptr_t));
+  folly::hazptr_obj<std::atomic> first, second;
+  Frame frame;
+  EXPECT_TRUE(frame.empty());
+
+  frame.request_safe_rescan();
+  EXPECT_FALSE(frame.empty());
+  EXPECT_EQ(frame.exchange_pending_inactive(&first), nullptr);
+  EXPECT_EQ(frame.exchange_pending_inactive(&second), &first);
+  EXPECT_EQ(frame.exchange_pending_inactive(nullptr), &second);
+  EXPECT_FALSE(frame.empty());
+  EXPECT_TRUE(frame.take_safe_rescan());
+  EXPECT_TRUE(frame.empty());
+
+  EXPECT_EQ(frame.exchange_pending_inactive(&first), nullptr);
+  frame.request_safe_rescan();
+  EXPECT_TRUE(frame.take_safe_rescan());
+  EXPECT_FALSE(frame.take_safe_rescan());
+  EXPECT_FALSE(frame.empty());
+  EXPECT_EQ(frame.exchange_pending_inactive(nullptr), &first);
+  EXPECT_TRUE(frame.empty());
+}
+
+TEST(HazptrTest, cohort_reclaim_depth_active) {
+  cohort_reclaim_depth_active_test();
+}
+
+TEST(HazptrTest, cohort_reclaim_depth_shutdown) {
+  cohort_reclaim_depth_shutdown_test();
+}
+
+TEST(HazptrTest, cohort_reclaim_depth_shutdown_domain) {
+  cohort_reclaim_depth_shutdown_domain_test();
+}
+
+TEST(HazptrTest, cohort_reclaim_depth_nested_cohorts) {
+  struct CallbackNode
+      : hazptr_obj_base<
+            CallbackNode,
+            std::atomic,
+            void (*)(CallbackNode*) noexcept> {
+    CallbackNode(
+        hazptr_obj_cohort<>& cohort,
+        hazptr_obj_cohort<>& target,
+        ChainStats& stats)
+        : target(target), stats(stats) {
+      set_cohort_tag(&cohort);
+    }
+
+    hazptr_obj_cohort<>& target;
+    ChainStats& stats;
+  };
+
+  ChainStats stats;
+  hazptr_obj_cohort<> outer;
+  hazptr_obj_cohort<> inner;
+  (new CallbackNode(inner, outer, stats))
+      ->retire([](CallbackNode* node) noexcept {
+        (new NodeChain(node->target, node->stats, 0))->retire();
+        delete node;
+      });
+  (new CallbackNode(outer, inner, stats))
+      ->retire([](CallbackNode* node) noexcept {
+        node->target.shutdown_and_reclaim();
+        EXPECT_EQ(node->stats.reclaimed, 0);
+        delete node;
+      });
+
+  outer.shutdown_and_reclaim();
+  EXPECT_EQ(stats.reclaimed, 1);
+}
+
+TEST(HazptrTest, cohort_inactive_reclaims_on_owning_execution) {
+  struct CallbackNode
+      : hazptr_obj_base<
+            CallbackNode,
+            std::atomic,
+            void (*)(CallbackNode*) noexcept> {
+    std::function<void()> callback;
+  };
+
+  hazptr_obj_cohort<> cohort;
+  cohort.shutdown_and_reclaim();
+  auto retire = [&](std::function<void()> callback) {
+    auto* node = new CallbackNode;
+    node->callback = std::move(callback);
+    node->set_cohort_tag(&cohort);
+    node->retire([](CallbackNode* node) noexcept {
+      node->callback();
+      delete node;
+    });
+  };
+
+  std::atomic<bool> reclaimed{false};
+  std::latch nestedRetired{1};
+  std::latch otherDrainFinished{1};
+  std::thread owner([&] {
+    auto const ownerId = std::this_thread::get_id();
+    retire([&] {
+      retire([&, ownerId] {
+        EXPECT_EQ(std::this_thread::get_id(), ownerId);
+        reclaimed.store(true);
+      });
+      EXPECT_FALSE(reclaimed.load());
+      nestedRetired.count_down();
+      otherDrainFinished.wait();
+    });
+    EXPECT_TRUE(reclaimed.load());
+  });
+  std::thread other([&] {
+    nestedRetired.wait();
+    retire([&] { retire([] {}); });
+    EXPECT_FALSE(reclaimed.load());
+    otherDrainFinished.count_down();
+  });
+  owner.join();
+  other.join();
 }
 
 #ifndef _WIN32

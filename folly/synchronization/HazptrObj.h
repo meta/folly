@@ -19,12 +19,14 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <utility>
 
 #include <glog/logging.h>
 
 #include <folly/CPortability.h>
 #include <folly/Portability.h>
 #include <folly/concurrency/CacheLocality.h>
+#include <folly/detail/ExecutionLocal.h>
 #include <folly/synchronization/Hazptr-fwd.h>
 #include <folly/synchronization/detail/HazptrUtils.h>
 #include <folly/synchronization/detail/ReclamationDeleter.h>
@@ -238,6 +240,46 @@ class hazptr_obj_list {
   }
 }; // hazptr_obj_list
 
+namespace hazptr_detail {
+
+template <template <typename> class Atom>
+class cohort_reclaim_frame {
+  using Obj = hazptr_obj<Atom>;
+  static constexpr uintptr_t kRescanSafeBit = 1;
+  static_assert(alignof(Obj) >= 2);
+
+  uintptr_t bits_{0};
+
+ public:
+  bool empty() const noexcept { return bits_ == 0; }
+
+  Obj* exchange_pending_inactive(Obj* head) noexcept {
+    auto const pending = bits_ & ~kRescanSafeBit;
+    bits_ = (bits_ & kRescanSafeBit) |
+        (head ? reinterpret_cast<uintptr_t>(head) : 0);
+    return pending ? reinterpret_cast<Obj*>(pending) : nullptr;
+  }
+
+  void request_safe_rescan() noexcept { bits_ |= kRescanSafeBit; }
+
+  bool take_safe_rescan() noexcept {
+    auto const rescan = (bits_ & kRescanSafeBit) != 0;
+    bits_ &= ~kRescanSafeBit;
+    return rescan;
+  }
+};
+
+template <template <typename> class Atom>
+struct cohort_reclaim_tag {
+  using value_type = cohort_reclaim_frame<Atom>;
+};
+
+template <template <typename> class Atom>
+inline constexpr folly::detail::execution_local_key<cohort_reclaim_tag<Atom>>
+    cohort_reclaim_key;
+
+} // namespace hazptr_detail
+
 /// hazptr_obj_cohort_options
 ///
 /// The cohort publishes a batch to the default domain when the pending
@@ -275,6 +317,11 @@ struct hazptr_obj_cohort_options {
  *  See description of hazptr_obj for notes on cohorts, tags, and
  *  tageed and untagged objects.
  *
+ *  A deleter invoked during cohort reclamation may suspend a Folly fiber but
+ *  must not throw. Other schedulers that switch stacks must preserve
+ *  execution-local state across switches. A deleter must not wait for work
+ *  deferred to its own or any enclosing reclamation pass on the same execution.
+ *
  *  [Note: For now supports only the default domain.]
  */
 template <template <typename> class Atom>
@@ -282,6 +329,8 @@ class hazptr_obj_cohort {
   using Obj = hazptr_obj<Atom>;
   using List = hazptr_detail::linked_list<Obj>;
   using SharedList = hazptr_detail::shared_head_tail_list<Obj, Atom>;
+
+  using ReclaimFrame = hazptr_detail::cohort_reclaim_frame<Atom>;
 
   SharedList l_;
   Atom<int> count_;
@@ -318,20 +367,28 @@ class hazptr_obj_cohort {
     DCHECK(l_.empty());
   }
 
-  /** shutdown_and_reclaim */
-  void shutdown_and_reclaim() {
+  /** shutdown_and_reclaim
+   *
+   *  Release protections on tagged objects and on untagged objects still in the
+   *  local buffer. While this call runs, only its deleters may retire into the
+   *  cohort, and no other execution may drain it.
+   */
+  void shutdown_and_reclaim() noexcept {
     DCHECK(active());
+    ReclaimFrame frame;
+    auto binding = hazptr_detail::cohort_reclaim_key<Atom>.bind(this, frame);
     clear_active();
     if (pushed_to_domain_tagged_.load(std::memory_order_relaxed)) {
       default_hazptr_domain<Atom>().cleanup_cohort_tag(this);
+      reclaim_list(frame.exchange_pending_inactive(nullptr));
     }
-    reclaim_safe_list();
+    reclaim_list(take_safe_list());
     if (!l_.empty()) {
       List l = l_.pop_all();
       clear_count();
-      Obj* obj = l.head();
-      reclaim_list(obj);
+      reclaim_list(l.head());
     }
+    drain_requested_reclaims(frame);
     DCHECK(l_.empty());
   }
 
@@ -373,9 +430,20 @@ class hazptr_obj_cohort {
         reclaim_safe_list();
       }
     } else {
-      obj->set_next(nullptr);
-      reclaim_list(obj);
+      reclaim_inactive_obj(obj);
     }
+  }
+
+  void reclaim_inactive_obj(Obj* obj) {
+    if (auto frame = hazptr_detail::cohort_reclaim_key<Atom>.find(this)) {
+      obj->set_next(frame->exchange_pending_inactive(obj));
+      return;
+    }
+    ReclaimFrame frame;
+    auto binding = hazptr_detail::cohort_reclaim_key<Atom>.bind(this, frame);
+    obj->set_next(nullptr);
+    reclaim_list(obj);
+    drain_requested_reclaims(frame);
   }
 
   /** push_safe_objs */
@@ -392,7 +460,7 @@ class hazptr_obj_cohort {
   }
 
   /** reclaim_list */
-  void reclaim_list(Obj* obj) {
+  void reclaim_list(Obj* obj) noexcept {
     while (obj) {
       hazptr_obj_list<Atom> children;
       while (obj) {
@@ -433,10 +501,29 @@ class hazptr_obj_cohort {
     }
   }
 
+  Obj* take_safe_list() noexcept {
+    return safe_list_top_.exchange(nullptr, std::memory_order_acq_rel);
+  }
+
+  void drain_requested_reclaims(ReclaimFrame& frame) noexcept {
+    while (!frame.empty()) {
+      reclaim_list(frame.exchange_pending_inactive(nullptr));
+      if (frame.take_safe_rescan()) {
+        reclaim_list(take_safe_list());
+      }
+    }
+  }
+
   /** reclaim_safe_list */
   void reclaim_safe_list() {
-    Obj* top = safe_list_top_.exchange(nullptr, std::memory_order_acq_rel);
-    reclaim_list(top);
+    if (auto frame = hazptr_detail::cohort_reclaim_key<Atom>.find(this)) {
+      frame->request_safe_rescan();
+      return;
+    }
+    ReclaimFrame frame;
+    auto binding = hazptr_detail::cohort_reclaim_key<Atom>.bind(this, frame);
+    reclaim_list(take_safe_list());
+    drain_requested_reclaims(frame);
   }
 }; // hazptr_obj_cohort
 

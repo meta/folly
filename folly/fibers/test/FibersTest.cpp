@@ -23,7 +23,9 @@
 #include <vector>
 
 #include <folly/Conv.h>
+#include <folly/Function.h>
 #include <folly/Random.h>
+#include <folly/ScopeGuard.h>
 #include <folly/coro/BlockingWait.h>
 #include <folly/coro/GtestHelpers.h>
 #include <folly/coro/Timeout.h>
@@ -47,6 +49,8 @@
 #include <folly/io/async/ScopedEventBaseThread.h>
 #include <folly/lang/Hint.h>
 #include <folly/portability/GTest.h>
+#include <folly/synchronization/Hazptr.h>
+#include <folly/synchronization/HazptrThreadPoolExecutor.h>
 #include <folly/synchronization/Lock.h>
 #include <folly/tracing/AsyncStack.h>
 
@@ -149,6 +153,69 @@ TEST(FiberManager, scopedExecutionLocals) {
 
   manager.addTask([&] { EXPECT_EQ(key.find(nullptr), nullptr); });
   manager.loopUntilNoReady();
+}
+
+TEST(FiberManager, hazptrReclaimWhileFiberSuspended) {
+  struct Node
+      : folly::hazptr_obj_base<Node, std::atomic, void (*)(Node*) noexcept> {
+    Node(folly::hazptr_obj_cohort<>& cohort, folly::Function<void()> reclaim)
+        : reclaim(std::move(reclaim)) {
+      set_cohort_tag(&cohort);
+    }
+
+    folly::Function<void()> reclaim;
+  };
+
+  folly::default_hazptr_domain().clear_executor();
+  auto restoreExecutor = folly::makeGuard([] {
+    folly::enable_hazptr_thread_pool_executor();
+  });
+  folly::hazptr_cleanup();
+  folly::hazptr_cleanup();
+
+  FiberManager manager(std::make_unique<SimpleLoopController>());
+  Baton aSuspended;
+  Baton bFinished;
+  bool reclaimedB = false;
+  folly::hazptr_obj_cohort<> cohort(
+      folly::hazptr_obj_cohort_options{.retire_buffer_limit = 0});
+  auto deleter = +[](Node* node) noexcept {
+    if (node->reclaim) {
+      node->reclaim();
+    }
+    delete node;
+  };
+  auto retireAndDrain = [&](folly::Function<void()> reclaim) {
+    auto* node = new Node(cohort, std::move(reclaim));
+    auto holder = folly::make_hazard_pointer<>();
+    holder.reset_protection(node);
+    node->retire(deleter);
+    holder.reset_protection();
+    folly::hazptr_cleanup();
+    (new Node(cohort, {}))->retire(deleter);
+  };
+
+  manager.addTask([&] {
+    retireAndDrain([&] {
+      aSuspended.post();
+      bFinished.wait();
+      EXPECT_TRUE(reclaimedB);
+    });
+  });
+  manager.addTask([&] {
+    aSuspended.wait();
+    retireAndDrain([&] { reclaimedB = true; });
+    EXPECT_TRUE(reclaimedB);
+    bFinished.post();
+  });
+  manager.loopUntilNoReady();
+  auto const hasTasks = manager.hasTasks();
+  EXPECT_FALSE(hasTasks);
+  if (hasTasks) {
+    aSuspended.post();
+    bFinished.post();
+    manager.loopUntilNoReady();
+  }
 }
 
 TEST(FiberManager, batonTimedWaitTimeout) {
