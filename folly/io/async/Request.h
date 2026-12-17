@@ -165,7 +165,7 @@ class ImmutableRequestData : public folly::RequestData {
 
   const T& value() const { return val_; }
 
-  bool hasCallback() override { return false; }
+  bool hasCallback() noexcept override { return false; }
 
  private:
   const T val_;

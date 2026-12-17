@@ -33,7 +33,7 @@ class TagData : public folly::RequestData {
  public:
   int tag = 0;
 
-  bool hasCallback() override { return false; }
+  bool hasCallback() noexcept override { return false; }
 
   TagData() = default;
   explicit TagData(int t) : tag(t) {}

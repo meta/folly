@@ -310,7 +310,7 @@ TEST_F(RequestContextTest, deadlockTest) {
           val_, std::make_unique<TestData>(1));
     }
 
-    bool hasCallback() override { return false; }
+    bool hasCallback() noexcept override { return false; }
 
     std::string val_;
   };
@@ -337,7 +337,7 @@ TEST_F(RequestContextTest, sharedGlobalTest) {
       global = false;
     }
 
-    bool hasCallback() override { return true; }
+    bool hasCallback() noexcept override { return true; }
   };
 
   intptr_t root = 0;
@@ -573,7 +573,7 @@ TEST_F(RequestContextTest, Clear) {
       EXPECT_TRUE(cleared);
       deleted = true;
     }
-    bool hasCallback() override { return false; }
+    bool hasCallback() noexcept override { return false; }
     void onClear() override {
       EXPECT_FALSE(cleared);
       cleared = true;
@@ -672,7 +672,7 @@ TEST_F(RequestContextTest, ClearOutlivesConcurrentDeleteRefRelease) {
   struct Foo : public RequestData {
     Foo(std::atomic<int>& s, bool& d) : step_(s), deleted_(d) {}
     ~Foo() override { deleted_ = true; }
-    bool hasCallback() override { return false; }
+    bool hasCallback() noexcept override { return false; }
     void onClear() override {
       // One delete count held by the thread running onClear(), one held by
       // ctx1's retired state; no clear counts left.
@@ -919,7 +919,7 @@ class LocalLifetimeData : public RequestData {
   explicit LocalLifetimeData(std::atomic<int>& destroyed)
       : destroyed_(destroyed) {}
   ~LocalLifetimeData() override { ++destroyed_; }
-  bool hasCallback() override { return false; }
+  bool hasCallback() noexcept override { return false; }
 
  private:
   std::atomic<int>& destroyed_;
@@ -1491,7 +1491,7 @@ void registeredDuringCallbackWatcher(
 class WatcherRegistrationData : public RequestData {
  public:
   explicit WatcherRegistrationData(bool onSet) : registerOnSet_(onSet) {}
-  bool hasCallback() override { return true; }
+  bool hasCallback() noexcept override { return true; }
   void onSet() override { maybeRegister(true); }
   void onUnset() override { maybeRegister(false); }
   void arm() { armed_ = true; }
@@ -1638,7 +1638,7 @@ class DestructionObserver : public RequestData {
       *cachedOut_ = getCachedRequestContext();
     }
   }
-  bool hasCallback() override { return false; }
+  bool hasCallback() noexcept override { return false; }
 
  private:
   RequestContext** out_;

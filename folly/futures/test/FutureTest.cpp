@@ -1247,7 +1247,7 @@ TEST(Future, RequestContext) {
   struct MyRequestData : RequestData {
     MyRequestData(bool value_ = false) : value(value_) {}
 
-    bool hasCallback() override { return false; }
+    bool hasCallback() noexcept override { return false; }
 
     bool value;
   };

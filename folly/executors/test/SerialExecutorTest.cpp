@@ -56,7 +56,7 @@ void simpleTest(folly::Executor& parent) {
       return typeid(SerialExecutorContextData).name();
     }
     explicit SerialExecutorContextData(int id) : id_(id) {}
-    bool hasCallback() override { return false; }
+    bool hasCallback() noexcept override { return false; }
     int getId() const { return id_; }
 
    private:

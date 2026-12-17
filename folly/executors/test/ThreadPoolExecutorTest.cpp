@@ -883,7 +883,7 @@ class TestData : public folly::RequestData {
   explicit TestData(int data) : data_(data) {}
   ~TestData() override {}
 
-  bool hasCallback() override { return false; }
+  bool hasCallback() noexcept override { return false; }
 
   int data_;
 };

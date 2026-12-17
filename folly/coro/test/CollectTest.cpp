@@ -433,7 +433,7 @@ class TestRequestData : public folly::RequestData {
  public:
   explicit TestRequestData() noexcept {}
 
-  bool hasCallback() override { return false; }
+  bool hasCallback() noexcept override { return false; }
 };
 
 } // namespace

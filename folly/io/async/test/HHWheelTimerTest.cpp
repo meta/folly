@@ -106,7 +106,7 @@ TEST_F(HHWheelTimerTest, NoRequestContextLeak) {
         : data_(data), destructed_(destructed) {}
     ~TestData() override { destructed_.insert(data_); }
 
-    bool hasCallback() override { return false; }
+    bool hasCallback() noexcept override { return false; }
 
    private:
     int data_;

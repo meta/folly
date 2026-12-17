@@ -389,7 +389,7 @@ TEST_F(MergeTest, DontLeakRequestContext) {
   class TestData : public folly::RequestData {
    public:
     explicit TestData() noexcept {}
-    bool hasCallback() override { return false; }
+    bool hasCallback() noexcept override { return false; }
 
     static void set() {
       folly::RequestContext::get()->setContextData(

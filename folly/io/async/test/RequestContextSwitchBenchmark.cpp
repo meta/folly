@@ -38,7 +38,7 @@ DEFINE_bool(
 namespace {
 class CallbackData : public RequestData {
  public:
-  bool hasCallback() override { return true; }
+  bool hasCallback() noexcept override { return true; }
   void onSet() override { doNotOptimizeAway(++calls_); }
   void onUnset() override { doNotOptimizeAway(++calls_); }
 

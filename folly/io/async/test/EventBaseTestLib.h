@@ -3041,7 +3041,7 @@ TYPED_TEST_P(EventBaseTest, RunInEventBaseThreadAlwaysEnqueueNoContextSwap) {
   // Custom RequestData that tracks onSet/onUnset calls
   class TrackingRequestData : public RequestData {
    public:
-    bool hasCallback() override { return true; }
+    bool hasCallback() noexcept override { return true; }
 
     void onSet() override { ++onSetCount; }
 

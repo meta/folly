@@ -100,7 +100,7 @@ class RequestEventBase : public RequestData {
         token(), std::unique_ptr<RequestEventBase>(new RequestEventBase(eb)));
   }
 
-  bool hasCallback() override { return false; }
+  bool hasCallback() noexcept override { return false; }
 
  private:
   FOLLY_EXPORT static RequestToken const& token() {
