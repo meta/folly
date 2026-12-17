@@ -338,7 +338,7 @@ For example, consider the code below:
 ``` Cpp
     struct IFoo {
       template <class Base>
-      struct Interface {
+      struct Interface : Base {
         void Foo() { folly::poly_call<0>(*this); }
       };
       template <class T>
