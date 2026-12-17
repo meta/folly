@@ -949,8 +949,28 @@ class seq_synchronized {
 
   /// load
   ///
-  /// For twin storage, retries without waiting for a writer to finish. A
-  /// same-thread handler that interrupts a writer can read the other slot.
+  /// With twin storage, a stalled writer does not stall concurrent readers:
+  /// the last completed value remains readable. Concurrent publications can
+  /// still invalidate an individual read attempt, but load() retries
+  /// immediately without waiting for a writer to finish. Use try_load() when
+  /// only one attempt is needed.
+  ///
+  /// Twin-storage load() has no fixed retry bound. An occasional retry is
+  /// possible, but for retries to persist for any appreciable time, writers
+  /// must advance the sequence enough to invalidate every successive read
+  /// attempt. That sustained overlap is theoretically possible but
+  /// extraordinarily implausible in practice. A writer paused mid-store
+  /// cannot cause it: the last completed value remains readable. Callers
+  /// should not add retry limits solely to guard against this scenario.
+  ///
+  /// The exception is a writer publishing back-to-back in a tight loop,
+  /// either continuously or in bursts. Reads that overlap those writes can
+  /// see long retry chains, even if the average write rate is low. Once the
+  /// final publication of a burst is visible, a fresh attempt can validate
+  /// against the stable slot. With individual writes spaced about a
+  /// microsecond apart, long retry chains are not expected in practice.
+  ///
+  /// A same-thread handler that interrupts a writer can read the other slot.
   [[nodiscard]] FOLLY_ALWAYS_INLINE snapshot load() const noexcept
     requires(uses_twin_storage)
   {
