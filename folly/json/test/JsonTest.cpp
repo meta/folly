@@ -643,6 +643,19 @@ TEST(Json, JavascriptSafe) {
   EXPECT_EQ(folly::toJson(okDouble), folly::to<std::string>(okDouble));
 }
 
+TEST(Json, SerializeAppendsTheSameTextAfterWhatOutHolds) {
+  const auto value = parseJson(
+      R"({"b": [1, 2.5, "x\"y"], "a": {"n": null, "t": true}, "c": 1e-7})");
+  for (const bool pretty : {false, true}) {
+    folly::json::serialization_opts opts;
+    opts.sort_keys = true;
+    opts.pretty_formatting = pretty;
+    std::string out = "prefix:";
+    folly::json::serialize(out, value, opts);
+    EXPECT_EQ("prefix:" + folly::json::serialize(value, opts), out);
+  }
+}
+
 TEST(Json, Produce) {
   auto value = parseJson(R"( "f\"oo" )");
   EXPECT_EQ(toJson(value), R"("f\"oo")");

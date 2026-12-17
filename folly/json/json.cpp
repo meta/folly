@@ -1232,15 +1232,20 @@ std::array<uint64_t, 2> buildExtraAsciiToEscapeBitmap(StringPiece chars) {
   return escapes;
 }
 
-std::string serialize(dynamic const& dyn, serialization_opts const& opts) {
-  std::string ret;
+void serialize(
+    std::string& out, dynamic const& dyn, serialization_opts const& opts) {
   if (opts.pretty_formatting) {
-    PrinterImpl<true> p(ret, &opts);
+    PrinterImpl<true> p(out, &opts);
     p(dyn, nullptr);
   } else {
-    PrinterImpl<false> p(ret, &opts);
+    PrinterImpl<false> p(out, &opts);
     p(dyn, nullptr);
   }
+}
+
+std::string serialize(dynamic const& dyn, serialization_opts const& opts) {
+  std::string ret;
+  serialize(ret, dyn, opts);
   return ret;
 }
 

@@ -190,6 +190,15 @@ std::array<uint64_t, 2> buildExtraAsciiToEscapeBitmap(StringPiece chars);
 std::string serialize(dynamic const&, serialization_opts const&);
 
 /**
+ * Serialize dynamic to json-string, with options, appending the result to out.
+ *
+ * Writes the same text as serialize(dyn, opts), after whatever out holds, for
+ * a caller building a larger text. If serialization throws, out holds what
+ * was appended so far.
+ */
+void serialize(std::string& out, dynamic const&, serialization_opts const&);
+
+/**
  * Escape a string so that it is legal to print it in JSON text.
  *
  * Append the result to out.
