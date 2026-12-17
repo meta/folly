@@ -416,6 +416,17 @@ fb_dirsync_cpp_benchmark(
     ],
 )
 
+fb_dirsync_cpp_binary(
+    name = "seq_stress_stats",
+    srcs = ["SeqStressStats.cpp"],
+    deps = [
+        "fbsource//third-party/fmt:fmt",
+        "//folly:portability",
+        "//folly/lang:safe_assert",
+        "//folly/synchronization:seq",
+    ],
+)
+
 fb_dirsync_cpp_unittest(
     name = "seq_test",
     srcs = ["SeqTest.cpp"],
