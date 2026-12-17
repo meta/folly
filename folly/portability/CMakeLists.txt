@@ -314,11 +314,7 @@ folly_add_library(
   NAME time
   SRCS Time.cpp
   HEADERS Time.h
-  DEPS
-    folly_c_portability
-    folly_likely
-    folly_portability_windows
-    folly_utility
+  DEPS folly_portability_windows
   EXPORTED_DEPS folly_portability_config
 )
 

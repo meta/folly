@@ -16,15 +16,16 @@
 
 #include <folly/portability/Time.h>
 
-#include <folly/CPortability.h>
-#include <folly/Likely.h> // IWYU pragma: keep -- used in __MACH__ blocks
-#include <folly/Utility.h>
-
-#include <cassert>
-
 #include <chrono>
 
-#if !FOLLY_HAVE_CLOCK_GETTIME || FOLLY_FORCE_CLOCK_GETTIME_DEFINITION
+#if !FOLLY_HAVE_CLOCK_GETTIME
+#if defined(_WIN32)
+#include <errno.h>
+#include <locale.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+#include <folly/portability/Windows.h>
 
 template <typename _Rep, typename _Period>
 static void duration_to_ts(
@@ -36,117 +37,6 @@ static void duration_to_ts(
           d % std::chrono::seconds(1))
           .count());
 }
-
-#if defined(__MACH__) && __MACH__
-#include <errno.h>
-#include <mach/mach_init.h> // @manual
-#include <mach/mach_port.h> // @manual
-#include <mach/mach_time.h> // @manual
-#include <mach/mach_types.h> // @manual
-#include <mach/task.h> // @manual
-#include <mach/thread_act.h> // @manual
-#include <mach/vm_map.h> // @manual
-
-static std::chrono::nanoseconds time_value_to_ns(time_value_t t) {
-  return std::chrono::seconds(t.seconds) +
-      std::chrono::microseconds(t.microseconds);
-}
-
-static int clock_process_cputime(struct timespec* ts) {
-  // Get CPU usage for live threads.
-  task_thread_times_info thread_times_info;
-  mach_msg_type_number_t thread_times_info_count = TASK_THREAD_TIMES_INFO_COUNT;
-  kern_return_t kern_result = task_info(
-      mach_task_self(),
-      TASK_THREAD_TIMES_INFO,
-      (thread_info_t)&thread_times_info,
-      &thread_times_info_count);
-  if (kern_result != KERN_SUCCESS) [[unlikely]] {
-    return -1;
-  }
-
-  // Get CPU usage for terminated threads.
-  mach_task_basic_info task_basic_info;
-  mach_msg_type_number_t task_basic_info_count = MACH_TASK_BASIC_INFO_COUNT;
-  kern_result = task_info(
-      mach_task_self(),
-      MACH_TASK_BASIC_INFO,
-      (thread_info_t)&task_basic_info,
-      &task_basic_info_count);
-  if (kern_result != KERN_SUCCESS) [[unlikely]] {
-    return -1;
-  }
-
-  auto cputime = time_value_to_ns(thread_times_info.user_time) +
-      time_value_to_ns(thread_times_info.system_time) +
-      time_value_to_ns(task_basic_info.user_time) +
-      time_value_to_ns(task_basic_info.system_time);
-  duration_to_ts(cputime, ts);
-  return 0;
-}
-
-static int clock_thread_cputime(struct timespec* ts) {
-  mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
-  thread_basic_info_data_t thread_info_data;
-  thread_act_t thread = mach_thread_self();
-  kern_return_t kern_result = thread_info(
-      thread, THREAD_BASIC_INFO, (thread_info_t)&thread_info_data, &count);
-  mach_port_deallocate(mach_task_self(), thread);
-  if (kern_result != KERN_SUCCESS) [[unlikely]] {
-    return -1;
-  }
-  auto cputime = time_value_to_ns(thread_info_data.system_time) +
-      time_value_to_ns(thread_info_data.user_time);
-  duration_to_ts(cputime, ts);
-  return 0;
-}
-
-FOLLY_ATTR_WEAK int clock_gettime(clockid_t clk_id, struct timespec* ts) {
-  switch (folly::to_underlying(clk_id)) {
-    case CLOCK_REALTIME: {
-      auto now = std::chrono::system_clock::now().time_since_epoch();
-      duration_to_ts(now, ts);
-      return 0;
-    }
-    case CLOCK_MONOTONIC: {
-      auto now = std::chrono::steady_clock::now().time_since_epoch();
-      duration_to_ts(now, ts);
-      return 0;
-    }
-    case CLOCK_PROCESS_CPUTIME_ID:
-      return clock_process_cputime(ts);
-    case CLOCK_THREAD_CPUTIME_ID:
-      return clock_thread_cputime(ts);
-    default:
-      errno = EINVAL;
-      return -1;
-  }
-}
-
-int clock_getres(clockid_t clk_id, struct timespec* ts) {
-  if (clk_id != CLOCK_MONOTONIC) {
-    return -1;
-  }
-
-  static auto info = [] {
-    static mach_timebase_info_data_t info;
-    auto result = (mach_timebase_info(&info) == KERN_SUCCESS) ? &info : nullptr;
-    assert(result);
-    return result;
-  }();
-
-  ts->tv_sec = 0;
-  ts->tv_nsec = info->numer / info->denom;
-
-  return 0;
-}
-#elif defined(_WIN32)
-#include <errno.h>
-#include <locale.h>
-#include <stdint.h>
-#include <stdlib.h>
-
-#include <folly/portability/Windows.h>
 
 using unsigned_nanos = std::chrono::duration<uint64_t, std::nano>;
 
@@ -265,7 +155,7 @@ extern "C" int clock_gettime(clockid_t clock_id, struct timespec* tp) {
       return -1;
   }
 }
-#else
+#elif !defined(__APPLE__)
 #error No clock_gettime(3) compatibility wrapper available for this platform.
 #endif
 #endif

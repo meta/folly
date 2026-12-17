@@ -21,30 +21,8 @@
 
 #include <folly/portability/Config.h>
 
-// OSX is a pain. The XCode 8 SDK always declares clock_gettime
-// even if the target OS version doesn't support it, so you get
-// an error at runtime because it can't resolve the symbol. We
-// solve that by pretending we have it here in the header and
-// then enable our implementation on the source side so that
-// gets linked in instead.
-#if defined(__MACH__) && defined(__CLOCK_AVAILABILITY)
-
-#ifdef FOLLY_HAVE_CLOCK_GETTIME
-#undef FOLLY_HAVE_CLOCK_GETTIME
-#endif
-
-#define FOLLY_HAVE_CLOCK_GETTIME 1
-#define FOLLY_FORCE_CLOCK_GETTIME_DEFINITION 1
-
-#else
-
-#define FOLLY_FORCE_CLOCK_GETTIME_DEFINITION 0
-
-#endif
-
-// These aren't generic implementations, so we can only declare them on
-// platforms we support.
-#if !FOLLY_HAVE_CLOCK_GETTIME && (defined(__MACH__) || defined(_WIN32))
+// Time.cpp implements these for Windows. Other platforms have them in libc.
+#if !FOLLY_HAVE_CLOCK_GETTIME && defined(_WIN32)
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 1
 #define CLOCK_PROCESS_CPUTIME_ID 2
