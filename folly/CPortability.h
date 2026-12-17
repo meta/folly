@@ -91,6 +91,12 @@
 #define FOLLY_SANITIZE_ADDRESS 1
 #endif
 #endif
+// Defining FOLLY_SANITIZE_ADDRESS, _THREAD, _MEMORY, _DATAFLOW or
+// FOLLY_SANITIZE to 0 turns off folly's code for that sanitizer, not the
+// compiler's instrumentation. The value must be a number.
+#if defined(FOLLY_SANITIZE_ADDRESS) && !FOLLY_SANITIZE_ADDRESS
+#undef FOLLY_SANITIZE_ADDRESS
+#endif
 
 /* Define attribute wrapper for function attribute used to disable
  * address sanitizer instrumentation. Unfortunately, this attribute
@@ -126,6 +132,9 @@
 #define FOLLY_SANITIZE_THREAD 1
 #endif
 #endif
+#if defined(FOLLY_SANITIZE_THREAD) && !FOLLY_SANITIZE_THREAD
+#undef FOLLY_SANITIZE_THREAD
+#endif
 
 #ifdef FOLLY_SANITIZE_THREAD
 #define FOLLY_DISABLE_THREAD_SANITIZER \
@@ -143,6 +152,9 @@
 #define FOLLY_SANITIZE_MEMORY 1
 #endif
 #endif
+#if defined(FOLLY_SANITIZE_MEMORY) && !FOLLY_SANITIZE_MEMORY
+#undef FOLLY_SANITIZE_MEMORY
+#endif
 
 #ifdef FOLLY_SANITIZE_MEMORY
 #define FOLLY_DISABLE_MEMORY_SANITIZER \
@@ -159,6 +171,9 @@
 #if FOLLY_HAS_FEATURE(dataflow_sanitizer) || defined(__SANITIZE_DATAFLOW__)
 #define FOLLY_SANITIZE_DATAFLOW 1
 #endif
+#endif
+#if defined(FOLLY_SANITIZE_DATAFLOW) && !FOLLY_SANITIZE_DATAFLOW
+#undef FOLLY_SANITIZE_DATAFLOW
 #endif
 
 #ifdef FOLLY_SANITIZE_DATAFLOW
@@ -196,6 +211,9 @@
     defined(FOLLY_SANITIZE_UNDEFINED_BEHAVIOR)
 #define FOLLY_SANITIZE 1
 #endif
+#endif
+#if defined(FOLLY_SANITIZE) && !FOLLY_SANITIZE
+#undef FOLLY_SANITIZE
 #endif
 
 #define FOLLY_DISABLE_SANITIZERS  \
