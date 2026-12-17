@@ -486,7 +486,9 @@ struct MakeUnsafeVectorSetLargerSize : std::vector<T> {
     // v._Mypair._Myval2._Mylast += (n - v.size());
     const std::size_t n0 = v.size();
     ((v.*Ptr_Mypair).*Ptr_Myval2).*Ptr_Mylast += (n - n0);
-#if _MSC_VER >= 1930 && defined(_INSERT_VECTOR_ANNOTATION)
+#if _MSC_VER >= 1932 && defined(_INSERT_VECTOR_ANNOTATION)
+    // Visual Studio 2022 17.2 to 17.5 declare the two names below in std
+    using namespace std;
     if (_Asan_vector_should_annotate)
       __sanitizer_annotate_contiguous_container(&v[0], &v[0] + v.capacity(),
           &v[0] + n0, &v[0] + n);
