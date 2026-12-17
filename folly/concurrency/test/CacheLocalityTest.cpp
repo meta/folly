@@ -18,6 +18,7 @@
 
 #include <fstream>
 #include <memory>
+#include <set>
 #include <thread>
 #include <unordered_map>
 
@@ -336,7 +337,147 @@ TEST(CacheLocality, FakeSysfs) {
   EXPECT_EQ(expectedLocalityIndexByCpu, parsed.localityIndexByCpu);
 }
 
+namespace {
+
+/// The type and sharing list of each cache of a cpu.
+using Caches = std::vector<std::pair<std::string, std::string>>;
+
+/// Reads a sysfs tree where each cpu has the caches in `cachesByCpu`. As the
+/// kernel does, a cpu without caches is offline and keeps its cpuN directory
+/// but has no cache directory. The cpus in `absent` have no cpuN directory.
+CacheLocality readSysfsTree(
+    const std::vector<Caches>& cachesByCpu,
+    const std::set<size_t>& absent = {}) {
+  folly::test::TemporaryDirectory tmpdir;
+  auto cpuDir = tmpdir.path() / "sys/devices/system/cpu";
+  for (size_t cpu = 0; cpu < cachesByCpu.size(); ++cpu) {
+    if (absent.count(cpu)) {
+      continue;
+    }
+    fs::create_directories(cpuDir / fmt::format("cpu{}", cpu));
+    auto& caches = cachesByCpu[cpu];
+    for (size_t index = 0; index < caches.size(); ++index) {
+      auto dir = cpuDir / fmt::format("cpu{}/cache/index{}", cpu, index);
+      fs::create_directories(dir);
+      std::ofstream((dir / "type").string()) << caches[index].first << "\n";
+      std::ofstream((dir / "shared_cpu_list").string())
+          << caches[index].second << "\n";
+    }
+  }
+  return CacheLocality::readFromSysfsTree(tmpdir.path().string());
+}
+
+/// Reads a sysfs tree for `numCpus` cpus, where each pair of cpus shares a
+/// core and all cpus share the last-level cache. The cpus in `offline` have no
+/// caches, the cpus in `absent` have no cpuN directory, and the sharing lists
+/// leave out both.
+CacheLocality readFakeSysfsTree(
+    size_t numCpus,
+    const std::set<size_t>& offline,
+    const std::set<size_t>& absent = {}) {
+  auto sharingList = [&](size_t first, size_t last) {
+    std::vector<size_t> online;
+    for (auto cpu = first; cpu <= last; ++cpu) {
+      if (!offline.count(cpu) && !absent.count(cpu)) {
+        online.push_back(cpu);
+      }
+    }
+    return fmt::format("{}", fmt::join(online, ","));
+  };
+  std::vector<Caches> cachesByCpu(numCpus);
+  for (size_t cpu = 0; cpu < numCpus; ++cpu) {
+    if (offline.count(cpu) || absent.count(cpu)) {
+      continue;
+    }
+    auto core = sharingList(cpu & ~size_t{1}, cpu | 1);
+    auto all = sharingList(0, numCpus - 1);
+    cachesByCpu[cpu] = {
+        {"Data", core},
+        {"Instruction", core},
+        {"Unified", core},
+        {"Unified", all}};
+  }
+  return readSysfsTree(cachesByCpu, absent);
+}
+
+/// Returns the number of distinct last-level caches of `cpus`, which is what
+/// LLCAccessSpreader counts for a process whose affinity is `cpus`.
+size_t numLastLevelCaches(
+    const CacheLocality& locality, const std::vector<size_t>& cpus) {
+  std::set<size_t> llcs;
+  for (auto cpu : cpus) {
+    llcs.insert(locality.equivClassesByCpu.at(cpu).back());
+  }
+  return llcs.size();
+}
+
+} // namespace
+
+TEST(CacheLocality, FakeSysfsOfflineCpu) {
+  auto parsed = readFakeSysfsTree(4, {1});
+
+  ASSERT_EQ(4, parsed.numCpus);
+  EXPECT_EQ(3, parsed.numOnlineCpus);
+  EXPECT_EQ((std::vector<bool>{true, false, true, true}), parsed.onlineByCpu);
+  // cpu 1 shares cpu 0's caches, so it adds none.
+  EXPECT_EQ((std::vector<size_t>{2, 2, 1}), parsed.numCachesByLevel);
+  EXPECT_EQ((std::vector<size_t>{0, 1, 2, 3}), parsed.localityIndexByCpu);
+  EXPECT_EQ(parsed.equivClassesByCpu[0], parsed.equivClassesByCpu[1]);
+  EXPECT_EQ(1, numLastLevelCaches(parsed, {2, 3}));
+}
+
+TEST(CacheLocality, FakeSysfsOfflineFirstCpu) {
+  auto parsed = readFakeSysfsTree(4, {0});
+
+  ASSERT_EQ(4, parsed.numCpus);
+  // cpu 0 shares cpu 1's caches, the first online cpu.
+  EXPECT_EQ((std::vector<size_t>{2, 2, 1}), parsed.numCachesByLevel);
+  EXPECT_EQ(4, parsed.localityIndexByCpu.size());
+  EXPECT_EQ(parsed.equivClassesByCpu[1], parsed.equivClassesByCpu[0]);
+  EXPECT_EQ(1, numLastLevelCaches(parsed, {1, 2, 3}));
+}
+
+TEST(CacheLocality, FakeSysfsOfflineLastCpu) {
+  auto parsed = readFakeSysfsTree(4, {3});
+
+  ASSERT_EQ(4, parsed.numCpus);
+  EXPECT_EQ((std::vector<size_t>{2, 2, 1}), parsed.numCachesByLevel);
+  EXPECT_EQ((std::vector<size_t>{0, 1, 2, 3}), parsed.localityIndexByCpu);
+  EXPECT_EQ(parsed.equivClassesByCpu[2], parsed.equivClassesByCpu[3]);
+}
+
+TEST(CacheLocality, FakeSysfsAllOnline) {
+  auto parsed = readFakeSysfsTree(4, {});
+
+  ASSERT_EQ(4, parsed.numCpus);
+  EXPECT_EQ(4, parsed.numOnlineCpus);
+  EXPECT_EQ((std::vector<size_t>{2, 2, 1}), parsed.numCachesByLevel);
+  EXPECT_EQ((std::vector<size_t>{0, 1, 2, 3}), parsed.localityIndexByCpu);
+}
+
+TEST(CacheLocality, FakeSysfsSparseCpuIds) {
+  auto parsed = readFakeSysfsTree(4, {}, {2});
+
+  // The scan stops at the first cpu without a cpuN directory.
+  ASSERT_EQ(2, parsed.numCpus);
+  EXPECT_EQ((std::vector<size_t>{1, 1, 1}), parsed.numCachesByLevel);
+  EXPECT_EQ((std::vector<size_t>{0, 1}), parsed.localityIndexByCpu);
+}
+
 #endif
+
+TEST(CacheLocality, ProcCpuOfflineCpu) {
+  // /proc/cpuinfo lists only online cpus, so a gap in the processor ids makes
+  // readSystemLocalityInfo use sysfs instead.
+  std::vector<std::string> lines;
+  for (size_t cpu : {0, 2}) {
+    lines.emplace_back(fmt::format("processor\t: {}", cpu));
+    lines.emplace_back("physical id\t: 0");
+    lines.emplace_back(fmt::format("core id\t\t: {}", cpu));
+  }
+  EXPECT_THROW(
+      CacheLocality::readFromProcCpuinfoLines(lines), std::runtime_error);
+}
 
 static const std::vector<std::string> fakeProcCpuinfo = {
     "processor	: 0",
@@ -1215,6 +1356,113 @@ TEST(AccessSpreader, ConcurrentAccessCached) {
   }
 
 DECLARE_SPREADER_TAG(ManualTag, CacheLocality::uniform(16), testingGetcpu)
+DECLARE_SPREADER_TAG(
+    ProcCpuTag,
+    CacheLocality::readFromProcCpuinfoLines(fakeProcCpuinfo),
+    testingGetcpu)
+
+template <template <typename> class Tag>
+std::vector<size_t> stripesByCpu(size_t numStripes) {
+  std::vector<size_t> stripes;
+  for (size_t cpu = 0; cpu < CacheLocality::system<Tag>().numCpus; ++cpu) {
+    testingCpu = cpu;
+    stripes.push_back(AccessSpreader<Tag>::current(numStripes));
+  }
+  return stripes;
+}
+
+template <template <typename> class Tag>
+void expectStripesByLocalityIndex() {
+  auto& locality = CacheLocality::system<Tag>();
+  for (size_t numStripes = 1;
+       numStripes <= AccessSpreader<Tag>::maxStripeValue();
+       ++numStripes) {
+    std::vector<size_t> expected;
+    for (auto index : locality.localityIndexByCpu) {
+      expected.push_back(index * numStripes / locality.numCpus);
+    }
+    EXPECT_EQ(expected, stripesByCpu<Tag>(numStripes))
+        << "numStripes=" << numStripes;
+  }
+}
+
+TEST(AccessSpreader, StripesWithAllCpusOnline) {
+  expectStripesByLocalityIndex<ManualTag>();
+  expectStripesByLocalityIndex<ProcCpuTag>();
+}
+
+#if !defined(_WIN32)
+
+std::set<size_t> cpuRange(size_t first, size_t last) {
+  std::set<size_t> cpus;
+  for (auto cpu = first; cpu <= last; ++cpu) {
+    cpus.insert(cpu);
+  }
+  return cpus;
+}
+
+DECLARE_SPREADER_TAG(
+    OfflineInteriorTag, readFakeSysfsTree(8, {1, 2, 3}), testingGetcpu)
+DECLARE_SPREADER_TAG(
+    OfflineLastCpuTag, readFakeSysfsTree(4, {3}), testingGetcpu)
+DECLARE_SPREADER_TAG(
+    OfflineTailTag, readFakeSysfsTree(128, cpuRange(8, 127)), testingGetcpu)
+// cpu 0 is offline and shares the caches of cpu 1, which has one more level
+// than cpus 2 and 3, so the locality order is 2, 3, 0, 1.
+DECLARE_SPREADER_TAG(
+    OfflineFirstMixedDepthTag,
+    readSysfsTree(
+        {{},
+         {{"Unified", "1"}, {"Unified", "1"}, {"Unified", "1"}},
+         {{"Unified", "2-3"}, {"Unified", "2-3"}},
+         {{"Unified", "2-3"}, {"Unified", "2-3"}}}),
+    testingGetcpu)
+
+// An offline cpu has the stripe of the online cpu whose caches it shares.
+
+TEST(AccessSpreader, StripesWithOfflineInteriorCpus) {
+  EXPECT_EQ(
+      (std::vector<size_t>{0, 0, 0, 0, 1, 2, 3, 4}),
+      stripesByCpu<OfflineInteriorTag>(5));
+}
+
+TEST(AccessSpreader, StripesWithOfflineLastCpu) {
+  EXPECT_EQ(
+      (std::vector<size_t>{0, 0, 1, 1}), stripesByCpu<OfflineLastCpuTag>(2));
+  EXPECT_EQ(
+      (std::vector<size_t>{0, 1, 2, 2}), stripesByCpu<OfflineLastCpuTag>(3));
+}
+
+TEST(AccessSpreader, StripesWithOfflineTail) {
+  std::vector<size_t> expected4 = {0, 0, 1, 1, 2, 2, 3, 3};
+  expected4.resize(128, 3);
+  EXPECT_EQ(expected4, stripesByCpu<OfflineTailTag>(4));
+  std::vector<size_t> expected8 = {0, 1, 2, 3, 4, 5, 6, 7};
+  expected8.resize(128, 7);
+  EXPECT_EQ(expected8, stripesByCpu<OfflineTailTag>(8));
+}
+
+TEST(AccessSpreader, StripesWithOfflineFirstCpuOfMixedDepth) {
+  auto& locality = CacheLocality::system<OfflineFirstMixedDepthTag>();
+  ASSERT_EQ((std::vector<size_t>{2, 3, 0, 1}), locality.localityIndexByCpu);
+  EXPECT_EQ(
+      (std::vector<size_t>{1, 1, 0, 0}),
+      stripesByCpu<OfflineFirstMixedDepthTag>(2));
+  EXPECT_EQ(
+      (std::vector<size_t>{2, 2, 0, 1}),
+      stripesByCpu<OfflineFirstMixedDepthTag>(3));
+  EXPECT_EQ(
+      (std::vector<size_t>{4, 4, 0, 2}),
+      stripesByCpu<OfflineFirstMixedDepthTag>(6));
+  for (size_t numStripes = 1; numStripes <=
+       AccessSpreader<OfflineFirstMixedDepthTag>::maxStripeValue();
+       ++numStripes) {
+    auto stripes = stripesByCpu<OfflineFirstMixedDepthTag>(numStripes);
+    EXPECT_EQ(stripes[1], stripes[0]) << "numStripes=" << numStripes;
+  }
+}
+
+#endif
 
 TEST(AccessSpreader, Wrapping) {
   // this test won't pass unless locality.numCpus divides kMaxCpus

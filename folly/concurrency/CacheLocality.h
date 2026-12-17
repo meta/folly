@@ -59,6 +59,15 @@ struct CacheLocality {
   /// by the processors.
   size_t numCpus;
 
+  /// The number of cpus that were online when the topology was read.
+  /// AccessSpreader divides its stripes among these.
+  size_t numOnlineCpus = 0;
+
+  /// Whether each cpu was online, that is had cache information, when the
+  /// topology was read. An offline cpu has the equivClassesByCpu of the online
+  /// cpu before it, or of the first online cpu.
+  std::vector<bool> onlineByCpu;
+
   /// NOTE: The information below may be a heuristic approximation based on the
   /// available mechanisms to parse cpu topology.
 
@@ -138,6 +147,7 @@ struct CacheLocality {
   static CacheLocality uniform(size_t numCpus);
 
  private:
+  /// An empty list of equivalence classes marks an offline cpu.
   explicit CacheLocality(std::vector<std::vector<size_t>> equivClasses);
 };
 
@@ -333,7 +343,8 @@ struct AccessSpreader : private detail::AccessSpreaderBase {
   static size_t localityIndexForStripe(size_t numStripes, size_t stripe) {
     assert(stripe < numStripes);
     return stripe *
-        std::min(size_t(kMaxCpus), CacheLocality::system<Atom>().numCpus) /
+        std::min(
+               size_t(kMaxCpus), CacheLocality::system<Atom>().numOnlineCpus) /
         numStripes;
   }
 

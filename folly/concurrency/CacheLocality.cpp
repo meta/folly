@@ -25,6 +25,7 @@
 #endif
 #include <string.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -104,8 +105,44 @@ const CacheLocality& CacheLocality::system<std::atomic>() {
   return *value;
 }
 
+namespace {
+
+// Returns the cpu whose caches each cpu shares: itself if online, otherwise the
+// online cpu before it, or the first online cpu.
+std::vector<size_t> donorByCpu(const std::vector<bool>& onlineByCpu) {
+  auto first = std::find(onlineByCpu.begin(), onlineByCpu.end(), true);
+  size_t donor =
+      first == onlineByCpu.end() ? 0 : to_unsigned(first - onlineByCpu.begin());
+  std::vector<size_t> donors(onlineByCpu.size());
+  for (size_t cpu = 0; cpu < onlineByCpu.size(); ++cpu) {
+    if (onlineByCpu[cpu]) {
+      donor = cpu;
+    }
+    donors[cpu] = donor;
+  }
+  return donors;
+}
+
+} // namespace
+
 CacheLocality::CacheLocality(std::vector<std::vector<size_t>> equivClasses) {
   numCpus = equivClasses.size();
+
+  onlineByCpu.resize(numCpus);
+  for (size_t cpu = 0; cpu < numCpus; ++cpu) {
+    if (!equivClasses[cpu].empty()) {
+      onlineByCpu[cpu] = true;
+      ++numOnlineCpus;
+    }
+  }
+  // An offline cpu shares its donor's caches: that adds no caches to count, and
+  // leaves it next to its donor in locality order.
+  auto donors = donorByCpu(onlineByCpu);
+  for (size_t cpu = 0; cpu < numCpus; ++cpu) {
+    if (!onlineByCpu[cpu]) {
+      equivClasses[cpu] = equivClasses[donors[cpu]];
+    }
+  }
 
   for (size_t cpu = 0; cpu < numCpus; ++cpu) {
     for (size_t level = 0; level < equivClasses[cpu].size(); ++level) {
@@ -245,7 +282,13 @@ CacheLocality CacheLocality::readFromSysfsTree(
         ::openat(allfd, cpuroot.c_str(), O_DIRECTORY | O_CLOEXEC, O_RDONLY);
     if (cpufd < 0) {
       checkNoEnt(cpuroot);
-      break;
+      // An offline cpu keeps its cpuN directory but has no cpuN/cache.
+      auto cpudir = fmt::format(FMT_COMPILE("cpu{}"), cpu);
+      if (::faccessat(allfd, cpudir.c_str(), F_OK, 0) != 0) {
+        break;
+      }
+      equivClassesByCpu.emplace_back();
+      continue;
     }
     SCOPE_EXIT {
       ::close(cpufd);
@@ -274,15 +317,13 @@ CacheLocality CacheLocality::readFromSysfsTree(
       levels.push_back(equiv);
     }
     maxindex = std::max(maxindex, levels.size());
-
-    if (levels.empty()) {
-      // no levels at all for this cpu, we must be done
-      break;
-    }
     equivClassesByCpu.emplace_back(std::move(levels));
   }
 
-  if (equivClassesByCpu.empty()) {
+  if (std::all_of(
+          equivClassesByCpu.begin(), equivClassesByCpu.end(), [](auto& levels) {
+            return levels.empty();
+          })) {
     throw std::runtime_error("unable to load cache sharing info");
   }
 
@@ -480,6 +521,32 @@ struct AccessSpreaderStaticInit {
 };
 AccessSpreaderStaticInit AccessSpreaderStaticInit::instance;
 
+namespace {
+
+// Returns the rank of each cpu among the online cpus in locality order. An
+// offline cpu has the rank of its donor, whose caches it shares.
+std::vector<size_t> onlineRankByCpu(const CacheLocality& cacheLocality) {
+  auto n = cacheLocality.numCpus;
+  std::vector<size_t> cpuByLocalityIndex(n);
+  for (size_t cpu = 0; cpu < n; ++cpu) {
+    cpuByLocalityIndex[cacheLocality.localityIndexByCpu[cpu]] = cpu;
+  }
+  std::vector<size_t> rankByCpu(n);
+  size_t numOnline = 0;
+  for (auto cpu : cpuByLocalityIndex) {
+    if (cacheLocality.onlineByCpu[cpu]) {
+      rankByCpu[cpu] = numOnline++;
+    }
+  }
+  auto donors = donorByCpu(cacheLocality.onlineByCpu);
+  for (size_t cpu = 0; cpu < n; ++cpu) {
+    rankByCpu[cpu] = rankByCpu[donors[cpu]];
+  }
+  return rankByCpu;
+}
+
+} // namespace
+
 bool AccessSpreaderBase::initialize(
     GlobalState& state,
     Getcpu::Func (&pickGetcpuFunc)(),
@@ -488,16 +555,18 @@ bool AccessSpreaderBase::initialize(
   constexpr auto relaxed = std::memory_order_relaxed;
   auto& cacheLocality = system();
   auto n = cacheLocality.numCpus;
+  auto numOnline = cacheLocality.numOnlineCpus;
+  auto rankByCpu = onlineRankByCpu(cacheLocality);
   for (size_t width = 0; width <= kMaxCpus; ++width) {
     auto& row = state.table[width];
     auto numStripes = std::max(size_t{1}, width);
     for (size_t cpu = 0; cpu < kMaxCpus && cpu < n; ++cpu) {
-      auto index = cacheLocality.localityIndexByCpu[cpu];
-      assert(index < n);
-      // as index goes from 0..n, post-transform value goes from
+      auto rank = rankByCpu[cpu];
+      assert(rank < numOnline);
+      // as rank goes from 0..numOnline, post-transform value goes from
       // 0..numStripes
       make_atomic_ref(row[cpu]).store(
-          static_cast<CompactStripe>((index * numStripes) / n), relaxed);
+          static_cast<CompactStripe>((rank * numStripes) / numOnline), relaxed);
       assert(make_atomic_ref(row[cpu]).load(relaxed) < numStripes);
     }
     size_t filled = n;
@@ -554,7 +623,8 @@ LLCAccessSpreader::LLCAccessSpreader(PrivateTag) {
     stripeByCpu_[cpu] = it->second;
   }
 
-  numStripes_ = cacheIdx.size();
+  // An affinity outside the cpus that sysfs lists still gets one stripe.
+  numStripes_ = std::max(size_t{1}, cacheIdx.size());
 #else
   numStripes_ = 1;
   (void)getcpu_;
