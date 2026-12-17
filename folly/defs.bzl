@@ -354,7 +354,7 @@ def folly_xplat_cxx_test(name, srcs = [], raw_headers = [], headers = [], deps =
         include_directories = _compute_include_directories(),
         deps = deps
         + [
-            "//xplat/folly/test/common:test_main",
+            "//xplat/folly/testing/common:test_main",
         ],
         platforms = (CXX,),
         **extra_kwargs,
