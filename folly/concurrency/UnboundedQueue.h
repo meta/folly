@@ -18,8 +18,13 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
+#include <new>
+#include <type_traits>
+#include <utility>
 
 #include <glog/logging.h>
 
@@ -58,6 +63,31 @@ namespace folly {
 struct UnboundedQueueOptions {
   uint8_t retire_buffer_limit = hazptr_obj_cohort_options{}.retire_buffer_limit;
 };
+
+namespace detail {
+
+struct UnboundedQueueTestAccess;
+
+template <typename T>
+struct UnboundedQueueSplitItem {
+  static void* tryAllocateMetadata(size_t size) noexcept {
+    return std::malloc(size);
+  }
+};
+
+template <typename T>
+struct UnboundedQueueItemTraits {
+  using type = T;
+  static constexpr bool split = false;
+};
+
+template <typename T>
+struct UnboundedQueueItemTraits<UnboundedQueueSplitItem<T>> {
+  using type = T;
+  static constexpr bool split = true;
+};
+
+} // namespace detail
 
 /// UnboundedQueue supports a variety of options for unbounded
 /// dynamically expanding an shrinking queues, including variations of:
@@ -244,7 +274,7 @@ struct UnboundedQueueOptions {
 ///     the happens-before relation, then A preceded B in the queue.
 
 template <
-    typename T,
+    typename Item,
     bool SingleProducer,
     bool SingleConsumer,
     bool MayBlock,
@@ -252,9 +282,26 @@ template <
     size_t LgAlign = constexpr_log2(hardware_destructive_interference_size),
     template <typename> class Atom = std::atomic>
 class UnboundedQueue {
+  friend struct detail::UnboundedQueueTestAccess;
+
+  using ItemTraits = detail::UnboundedQueueItemTraits<Item>;
+  using T = typename ItemTraits::type;
+  static constexpr bool ReleaseDrainedItems = ItemTraits::split;
+
   using Ticket = uint64_t;
+  using ItemStorage = aligned_storage_for_t<T>;
   class Entry;
   class Segment;
+  class InlineSegment;
+  class SplitSegment;
+
+  struct SplitSegmentDeleter {
+    void operator()(Segment* s) const noexcept { s->destroy(); }
+  };
+  using SegmentDeleter = std::conditional_t<
+      ReleaseDrainedItems,
+      SplitSegmentDeleter,
+      std::default_delete<Segment>>;
 
   static constexpr bool SPSC = SingleProducer && SingleConsumer;
   static constexpr size_t Stride = SPSC || (LgSegmentSize <= 1) ? 1 : 27;
@@ -266,6 +313,9 @@ class UnboundedQueue {
   static_assert((Stride & 1) == 1, "Stride must be odd");
   static_assert(LgSegmentSize < 32, "LgSegmentSize must be < 32");
   static_assert(LgAlign < 16, "LgAlign must be < 16");
+  static_assert(
+      !ReleaseDrainedItems || (!SingleProducer && SingleConsumer && !MayBlock),
+      "Early item release requires a nonblocking MPSC queue");
 
   using Sem = folly::SaturatingSemaphore<MayBlock, Atom>;
 
@@ -295,7 +345,7 @@ class UnboundedQueue {
   UnboundedQueue() : UnboundedQueue(UnboundedQueueOptions{}) {}
 
   explicit UnboundedQueue(UnboundedQueueOptions options)
-      : c_(new Segment(0),
+      : c_(Segment::create(0),
            {.retire_buffer_limit = options.retire_buffer_limit}),
         p_(c_.head.load(std::memory_order_relaxed)) {}
 
@@ -374,7 +424,7 @@ class UnboundedQueue {
     return tryDequeueUntil(std::chrono::steady_clock::now() + duration);
   }
 
-  /** try_peek */
+  /** try_peek: the returned pointer is valid only until dequeue. */
   FOLLY_ALWAYS_INLINE const T* try_peek() noexcept {
     static_assert(SingleConsumer, "not single-consumer");
     return tryPeekUntil(std::chrono::steady_clock::time_point::min());
@@ -419,9 +469,7 @@ class UnboundedQueue {
     }
     DCHECK_GE(t, s->minTicket());
     DCHECK_LT(t, s->minTicket() + SegmentSize);
-    size_t idx = index(t);
-    Entry& e = s->entry(idx);
-    e.putItem(std::forward<Arg>(arg));
+    s->entry(index(t)).putItem(std::forward<Arg>(arg));
     if (responsibleForAlloc(t)) {
       allocNextSegment(s);
     }
@@ -605,12 +653,17 @@ class UnboundedQueue {
 
   /** allocNextSegment */
   Segment* allocNextSegment(Segment* s) {
+    if constexpr (ReleaseDrainedItems) {
+      if (auto* next = s->nextSegment()) {
+        return next;
+      }
+    }
     auto t = s->minTicket() + SegmentSize;
-    Segment* next = new Segment(t);
+    Segment* next = Segment::create(t);
     next->set_cohort_no_tag(&c_.cohort); // defined in hazptr_obj
     next->acquire_ref_safe(); // defined in hazptr_obj_base_linked
     if (!s->casNextSegment(next)) {
-      delete next;
+      SegmentDeleter{}(next);
       next = s->nextSegment();
     }
     DCHECK(next);
@@ -671,6 +724,11 @@ class UnboundedQueue {
       Segment* next = s->nextSegment();
       DCHECK(next);
       setHead(next);
+      if constexpr (ReleaseDrainedItems) {
+        // The nonblocking post is each producer's last access to its entry.
+        // The sole consumer has acquired every post before releasing entries.
+        s->releaseEntries();
+      }
       reclaimSegment(s);
     } else {
       while (s->minTicket() < t) {
@@ -687,7 +745,7 @@ class UnboundedQueue {
   /** reclaimSegment */
   void reclaimSegment(Segment* s) noexcept {
     if (SPSC) {
-      delete s;
+      SegmentDeleter{}(s);
     } else {
       s->retire(); // defined in hazptr_obj_base_linked
     }
@@ -702,9 +760,7 @@ class UnboundedQueue {
         s = s->nextSegment();
       }
       DCHECK_LT(t, (s->minTicket() + SegmentSize));
-      auto idx = index(t);
-      auto& e = s->entry(idx);
-      e.destroyItem();
+      s->entry(index(t)).destroyItem();
     }
   }
 
@@ -716,7 +772,7 @@ class UnboundedQueue {
     reclaimSegment(h);
     while (s) {
       auto next = s->nextSegment();
-      delete s;
+      SegmentDeleter{}(s);
       s = next;
     }
   }
@@ -804,7 +860,7 @@ class UnboundedQueue {
    */
   class Entry {
     Sem flag_;
-    aligned_storage_for_t<T> item_;
+    ItemStorage item_;
 
    public:
     template <typename Arg>
@@ -815,7 +871,9 @@ class UnboundedQueue {
 
     FOLLY_ALWAYS_INLINE T takeItem() noexcept {
       flag_.wait();
-      return getItem();
+      T ret = std::move(*itemPtr());
+      destroyItem();
+      return ret;
     }
 
     FOLLY_ALWAYS_INLINE bool ready() noexcept { return flag_.try_wait(); }
@@ -837,12 +895,6 @@ class UnboundedQueue {
     FOLLY_ALWAYS_INLINE void destroyItem() noexcept { itemPtr()->~T(); }
 
    private:
-    FOLLY_ALWAYS_INLINE T getItem() noexcept {
-      T ret = std::move(*(itemPtr()));
-      destroyItem();
-      return ret;
-    }
-
     FOLLY_ALWAYS_INLINE T* itemPtr() noexcept {
       return static_cast<T*>(static_cast<void*>(&item_));
     }
@@ -851,13 +903,69 @@ class UnboundedQueue {
   /**
    *  Segment
    */
-  class Segment : public hazptr_obj_base_linked<Segment, Atom> {
+  struct InlineStorage {
+    Entry entries[SegmentSize];
+  };
+
+  class Segment : public hazptr_obj_base_linked<Segment, Atom, SegmentDeleter> {
+    friend struct detail::UnboundedQueueTestAccess;
+
+    struct SplitStorage {
+      bool separate{false};
+    };
+    using Storage =
+        std::conditional_t<ReleaseDrainedItems, SplitStorage, InlineStorage>;
+
+    static constexpr size_t StorageAlignment = ReleaseDrainedItems ||
+            alignof(Storage) > Align
+        ? alignof(Storage)
+        : Align;
     Atom<Segment*> next_{nullptr};
     const Ticket min_;
-    alignas(Align) Entry b_[SegmentSize];
+    alignas(StorageAlignment) Storage storage_;
+
+   protected:
+    explicit Segment(Ticket t, bool separate = false) noexcept : min_(t) {
+      if constexpr (ReleaseDrainedItems) {
+        storage_.separate = separate;
+      }
+    }
 
    public:
-    explicit Segment(const Ticket t) noexcept : min_(t) {}
+    static Segment* create(Ticket t) {
+      if constexpr (!ReleaseDrainedItems) {
+        return new Segment(t);
+      } else {
+        // The mandatory inline allocation can still throw, as for stock.
+        auto inlineSegment = std::make_unique<InlineSegment>(t);
+        if constexpr (alignof(SplitSegment) <= alignof(std::max_align_t)) {
+          if (auto* raw = Item::tryAllocateMetadata(sizeof(SplitSegment))) {
+            return new (raw) SplitSegment(t, std::move(inlineSegment));
+          }
+        }
+        return inlineSegment.release();
+      }
+    }
+
+    void destroy() noexcept {
+      if constexpr (!ReleaseDrainedItems) {
+        delete this;
+      } else if (storage_.separate) {
+        auto* split = static_cast<SplitSegment*>(this);
+        split->~SplitSegment();
+        std::free(split);
+      } else {
+        delete static_cast<InlineSegment*>(this);
+      }
+    }
+
+    void releaseEntries() noexcept {
+      if constexpr (ReleaseDrainedItems) {
+        if (storage_.separate) {
+          static_cast<SplitSegment*>(this)->data_.reset();
+        }
+      }
+    }
 
     Segment* nextSegment() const noexcept {
       return next_.load(std::memory_order_acquire);
@@ -879,7 +987,13 @@ class UnboundedQueue {
     }
 
     FOLLY_ALWAYS_INLINE Entry& entry(size_t index) noexcept {
-      return b_[index];
+      if constexpr (!ReleaseDrainedItems) {
+        return storage_.entries[index];
+      } else if (storage_.separate) {
+        return static_cast<SplitSegment*>(this)->data_->storage_.entries[index];
+      } else {
+        return static_cast<InlineSegment*>(this)->storage_.entries[index];
+      }
     }
 
     template <typename F>
@@ -892,6 +1006,25 @@ class UnboundedQueue {
       }
     }
   }; // Segment
+
+  class InlineSegment final : public Segment {
+    friend class Segment;
+    alignas(alignof(InlineStorage) > Align ? alignof(InlineStorage) : Align)
+        InlineStorage storage_;
+
+   public:
+    explicit InlineSegment(Ticket t) noexcept : Segment(t) {}
+  };
+
+  class SplitSegment final : public Segment {
+    friend class Segment;
+    friend struct detail::UnboundedQueueTestAccess;
+    std::unique_ptr<InlineSegment> data_;
+
+   public:
+    SplitSegment(Ticket t, std::unique_ptr<InlineSegment> data) noexcept
+        : Segment(t, true), data_(std::move(data)) {}
+  };
 
 }; // UnboundedQueue
 
@@ -914,6 +1047,27 @@ template <
     template <typename> class Atom = std::atomic>
 using UMPSCQueue =
     UnboundedQueue<T, false, true, MayBlock, LgSegmentSize, LgAlign, Atom>;
+
+/// Nonblocking MPSC queue whose consumer releases drained entries before
+/// hazard-pointer reclamation of their segment metadata. If that metadata
+/// cannot be allocated or needs over-aligned storage, the queue keeps the
+/// entries inline for that segment. Like the stock queue, allocation of the
+/// mandatory segment storage can throw; a noexcept caller cannot recover
+/// from that failure. The fallback only covers optional metadata.
+/// A pointer returned by peek is valid only until that item is dequeued.
+template <
+    typename T,
+    size_t LgSegmentSize = 8,
+    size_t LgAlign = constexpr_log2(hardware_destructive_interference_size),
+    template <typename> class Atom = std::atomic>
+using UMPSCQueueWithSplitStorage = UnboundedQueue<
+    detail::UnboundedQueueSplitItem<T>,
+    false,
+    true,
+    false,
+    LgSegmentSize,
+    LgAlign,
+    Atom>;
 
 template <
     typename T,

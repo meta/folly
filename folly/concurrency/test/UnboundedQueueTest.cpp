@@ -26,8 +26,25 @@
 #include <folly/synchronization/test/Barrier.h>
 
 #include <atomic>
+#include <cstdint>
+#include <cstdlib>
+#include <future>
 #include <iomanip>
+#include <memory>
+#include <new>
 #include <thread>
+#include <type_traits>
+#include <utility>
+
+// Compile the class bodies, including members ordinary calls do not
+// instantiate.
+template class folly::UnboundedQueue<int, false, true, false, 2>;
+template class folly::UnboundedQueue<
+    folly::detail::UnboundedQueueSplitItem<int>,
+    false,
+    true,
+    false,
+    2>;
 
 DEFINE_bool(bench, false, "run benchmark");
 DEFINE_int32(reps, 10, "number of reps");
@@ -241,6 +258,342 @@ TEST(UnboundedQueue, cleanupOnDestruction) {
   EXPECT_EQ(count, num);
 }
 
+namespace {
+
+struct alignas(64) SplitQueueAllocationProbe {
+  int value;
+  static inline thread_local bool failNextMetadata = false;
+  static inline thread_local folly::test::Barrier* metadataPause = nullptr;
+};
+
+struct SplitQueueTicketProbe {
+  const void* ticket;
+  std::promise<bool> reached;
+  std::future<void> resume;
+  uint64_t reserved = 0;
+};
+
+thread_local SplitQueueTicketProbe* ticketProbe = nullptr;
+
+template <typename T>
+struct SplitQueueTestAtomic : std::atomic<T> {
+  using Base = std::atomic<T>;
+  using Base::Base;
+
+  template <typename U>
+  T fetch_add(
+      U increment,
+      std::memory_order order = std::memory_order_seq_cst) noexcept {
+    const auto ticket = Base::fetch_add(increment, order);
+    if constexpr (std::is_same_v<T, uint64_t>) {
+      if (ticketProbe && this == ticketProbe->ticket) {
+        auto* probe = std::exchange(ticketProbe, nullptr);
+        probe->reserved = ticket;
+        probe->reached.set_value(true);
+        probe->resume.wait();
+      }
+    }
+    return ticket;
+  }
+};
+
+} // namespace
+
+namespace folly {
+
+template <>
+struct atomic_thread_fence_traits<SplitQueueTestAtomic>
+    : atomic_thread_fence_traits<std::atomic> {};
+
+} // namespace folly
+
+namespace folly::detail {
+
+template <>
+struct UnboundedQueueSplitItem<SplitQueueAllocationProbe> {
+  static void* tryAllocateMetadata(size_t size) noexcept {
+    if (auto* phase =
+            std::exchange(SplitQueueAllocationProbe::metadataPause, nullptr)) {
+      phase->wait();
+      phase->wait();
+    }
+    if (std::exchange(SplitQueueAllocationProbe::failNextMetadata, false)) {
+      return nullptr;
+    }
+    return std::malloc(size);
+  }
+};
+
+struct UnboundedQueueTestAccess {
+  template <typename Queue>
+  static const void* producerTicketAddress(Queue& q) {
+    return &q.p_.ticket;
+  }
+  template <typename Queue, typename Holder>
+  static auto pinHead(Queue& q, Holder& holder) {
+    return holder.protect(q.c_.head);
+  }
+
+  template <typename Queue>
+  static bool hasSplitEntries(const typename Queue::Segment& segment) {
+    return segment.storage_.separate &&
+        static_cast<const typename Queue::SplitSegment&>(segment).data_;
+  }
+
+  template <typename Queue>
+  static auto inlineAllocationLayout() {
+    using Segment = std::conditional_t<
+        Queue::ReleaseDrainedItems,
+        typename Queue::InlineSegment,
+        typename Queue::Segment>;
+    return std::pair{sizeof(Segment), alignof(Segment)};
+  }
+
+  template <typename Queue>
+  static bool entryReady(Queue& q, uint64_t ticket) {
+    return q.head()->entry(q.index(ticket)).ready();
+  }
+
+  template <typename Queue>
+  static void enqueueFromPinnedAncestor(Queue& q, folly::test::Barrier& phase) {
+    auto holder = make_hazard_pointer();
+    auto* ancestor = holder.protect(q.p_.tail);
+    phase.wait();
+    phase.wait();
+    auto* segment = q.findSegment(ancestor, q.producerTicket());
+    phase.wait();
+    phase.wait();
+
+    ASSERT_NE(ancestor, segment);
+    ASSERT_EQ(segment->minTicket(), 4);
+    ASSERT_FALSE(hasSplitEntries<Queue>(*segment));
+    ASSERT_NE(segment->nextSegment(), nullptr);
+    q.enqueueCommon(ancestor, 42);
+  }
+};
+
+} // namespace folly::detail
+
+TEST(UnboundedQueue, splitStorageReleasesEntriesWhileHeadMetadataIsPinned) {
+  using Queue = folly::UMPSCQueueWithSplitStorage<int, 2>;
+  using Access = folly::detail::UnboundedQueueTestAccess;
+  Queue q(folly::UnboundedQueueOptions{.retire_buffer_limit = 0});
+  auto holder = folly::make_hazard_pointer();
+  const auto* first = Access::pinHead(q, holder);
+  ASSERT_TRUE(Access::hasSplitEntries<Queue>(*first));
+  for (int value : {12, 34, 56, 78}) {
+    q.enqueue(value);
+  }
+  for (int value : {12, 34, 56}) {
+    EXPECT_EQ(q.dequeue(), value);
+  }
+  EXPECT_TRUE(Access::hasSplitEntries<Queue>(*first));
+  EXPECT_EQ(q.dequeue(), 78);
+  folly::hazptr_cleanup();
+  EXPECT_FALSE(Access::hasSplitEntries<Queue>(*first));
+  const auto* next = first->nextSegment();
+  ASSERT_NE(next, nullptr);
+  EXPECT_TRUE(Access::hasSplitEntries<Queue>(*next));
+  q.enqueue(90);
+  EXPECT_EQ(q.dequeue(), 90);
+}
+
+TEST(UnboundedQueue, splitStorageKeepsTraversedMetadataViaPinnedAncestor) {
+  folly::UMPSCQueueWithSplitStorage<int, 2> q(
+      folly::UnboundedQueueOptions{.retire_buffer_limit = 0});
+  folly::test::Barrier phase(2);
+  std::thread delayedProducer([&] {
+    folly::detail::UnboundedQueueTestAccess::enqueueFromPinnedAncestor(
+        q, phase);
+  });
+  phase.wait(); // The producer pinned the initial tail, not its successor.
+  for (int value : {0, 1, 2, 3}) {
+    q.enqueue(value);
+    EXPECT_EQ(q.dequeue(), value);
+  }
+  phase.wait(); // Let the producer traverse to its unreserved next ticket.
+  phase
+      .wait(); // The producer reached its successor without reserving a ticket.
+  for (int value : {4, 5, 6, 7}) {
+    q.enqueue(value);
+    EXPECT_EQ(q.dequeue(), value);
+  }
+  folly::hazptr_cleanup();
+  phase.wait(); // Metadata must survive even after the consumer retires it.
+  delayedProducer.join();
+  EXPECT_EQ(q.try_dequeue(), 42);
+  EXPECT_TRUE(q.empty());
+}
+
+TEST(UnboundedQueue, splitStorageRetainsEntriesUntilReservedItemIsPosted) {
+  constexpr size_t kLgSegmentSize = 2;
+  constexpr int kItemsPerSegment = 1 << kLgSegmentSize;
+  using Queue = folly::UMPSCQueueWithSplitStorage<
+      int,
+      kLgSegmentSize,
+      folly::constexpr_log2(folly::hardware_destructive_interference_size),
+      SplitQueueTestAtomic>;
+  using Access = folly::detail::UnboundedQueueTestAccess;
+  Queue q(folly::UnboundedQueueOptions{.retire_buffer_limit = 0});
+  auto holder = folly::make_hazard_pointer<SplitQueueTestAtomic>();
+  const auto* first = Access::pinHead(q, holder);
+  ASSERT_TRUE(Access::hasSplitEntries<Queue>(*first));
+  for (int value = 0; value < kItemsPerSegment - 1; ++value) {
+    q.enqueue(value);
+  }
+  std::promise<void> resume;
+  SplitQueueTicketProbe probe{
+      Access::producerTicketAddress(q), {}, resume.get_future()};
+  auto reached = probe.reached.get_future();
+  std::thread delayedProducer([&] {
+    ticketProbe = &probe;
+    q.enqueue(42);
+    if (std::exchange(ticketProbe, nullptr)) {
+      probe.reached.set_value(false);
+    }
+  });
+  if (!reached.get()) {
+    delayedProducer.join();
+    FAIL() << "enqueue did not reach its producer ticket reservation";
+  }
+  q.enqueue(43);
+  for (int value = 0; value < kItemsPerSegment - 1; ++value) {
+    EXPECT_EQ(q.try_dequeue(), value);
+  }
+  EXPECT_EQ(probe.reserved, kItemsPerSegment - 1);
+  EXPECT_FALSE(Access::entryReady(q, probe.reserved));
+  folly::hazptr_cleanup<SplitQueueTestAtomic>();
+  EXPECT_TRUE(Access::hasSplitEntries<Queue>(*first));
+  resume.set_value();
+  delayedProducer.join();
+  EXPECT_EQ(q.try_dequeue(), 42);
+  EXPECT_FALSE(Access::hasSplitEntries<Queue>(*first));
+  EXPECT_EQ(q.try_dequeue(), 43);
+  EXPECT_FALSE(q.try_dequeue().has_value());
+}
+
+TEST(UnboundedQueue, splitStorageFallsBackToInlineWhenMetadataIsUnavailable) {
+  using Item = SplitQueueAllocationProbe;
+  using Queue = folly::UMPSCQueueWithSplitStorage<Item, 2>;
+  using Access = folly::detail::UnboundedQueueTestAccess;
+  struct RecorderSizedItem {
+    uint64_t words[8];
+  };
+  EXPECT_EQ(
+      Access::inlineAllocationLayout<
+          folly::UMPSCQueueWithSplitStorage<RecorderSizedItem>>(),
+      (Access::inlineAllocationLayout<
+          folly::UMPSCQueue<RecorderSizedItem, false>>()));
+  EXPECT_EQ(
+      Access::inlineAllocationLayout<Queue>(),
+      (Access::inlineAllocationLayout<folly::UMPSCQueue<Item, false, 2>>()));
+  const auto enqueue = [](Queue& queue, int value) noexcept {
+    const Item item{value};
+    queue.enqueue(item);
+  };
+  for (const bool failInitial : {true, false}) {
+    Item::failNextMetadata = failInitial;
+    Queue q;
+    auto holder = folly::make_hazard_pointer();
+    const auto* first = Access::pinHead(q, holder);
+    EXPECT_EQ(Access::hasSplitEntries<Queue>(*first), !failInitial);
+    Item::failNextMetadata = !failInitial;
+    enqueue(q, 0); // Allocates the successor, including its mandatory entries.
+    EXPECT_FALSE(std::exchange(Item::failNextMetadata, false));
+    const auto* next = first->nextSegment();
+    ASSERT_NE(next, nullptr);
+    EXPECT_EQ(Access::hasSplitEntries<Queue>(*next), failInitial);
+    for (int value : {1, 2, 3, 4, 5, 6, 7, 8}) {
+      enqueue(q, value);
+    }
+    const auto* third = next->nextSegment();
+    ASSERT_NE(third, nullptr);
+    EXPECT_TRUE(Access::hasSplitEntries<Queue>(*third));
+    for (int value : {0, 1, 2, 3, 4, 5, 6, 7, 8}) {
+      const auto* peek = q.try_peek();
+      ASSERT_NE(peek, nullptr);
+      EXPECT_EQ(reinterpret_cast<uintptr_t>(peek) % alignof(Item), 0u);
+      const auto item = q.try_dequeue();
+      ASSERT_TRUE(item.has_value());
+      EXPECT_EQ(item->value, value);
+    }
+    EXPECT_FALSE(q.try_dequeue().has_value());
+  }
+}
+
+TEST(UnboundedQueue, splitStorageRetiresOnlyThePublishedSuccessor) {
+  using Item = SplitQueueAllocationProbe;
+  using Queue = folly::UMPSCQueueWithSplitStorage<Item, 2>;
+  using Access = folly::detail::UnboundedQueueTestAccess;
+  for (const bool inlineWins : {false, true}) {
+    Queue q;
+    folly::test::Barrier phase(2);
+    auto holder = folly::make_hazard_pointer();
+    const auto* first = Access::pinHead(q, holder);
+    std::thread delayedProducer([&] {
+      Item::failNextMetadata = !inlineWins;
+      Item::metadataPause = &phase;
+      q.enqueue(Item{0});
+    });
+    phase.wait(); // Ticket 0 was posted, but its successor is still private.
+    Item::failNextMetadata = inlineWins;
+    for (int value : {1, 2, 3, 4}) {
+      q.enqueue(Item{value});
+    }
+    EXPECT_FALSE(std::exchange(Item::failNextMetadata, false));
+    const auto* next = first->nextSegment();
+    EXPECT_NE(next, nullptr);
+    if (next) {
+      EXPECT_EQ(Access::hasSplitEntries<Queue>(*next), !inlineWins);
+    }
+    phase.wait();
+    delayedProducer.join();
+    EXPECT_EQ(first->nextSegment(), next);
+    for (int value : {0, 1, 2, 3, 4}) {
+      const auto item = q.try_dequeue();
+      ASSERT_TRUE(item.has_value());
+      EXPECT_EQ(item->value, value);
+    }
+    EXPECT_FALSE(q.try_dequeue().has_value());
+  }
+}
+
+TEST(UnboundedQueue, splitStorageDrainsSegmentsAndDestroysPendingItems) {
+  struct Deleter {
+    int* count;
+    void operator()(int* value) const noexcept {
+      ++*count;
+      delete value;
+    }
+  };
+  using Item = std::unique_ptr<int, Deleter>;
+  constexpr int kItemsPerSegment = 4;
+  int destroyed = 0;
+  {
+    folly::UMPSCQueueWithSplitStorage<Item, 2> q;
+    const auto enqueue = [&](int value) {
+      q.enqueue(Item(new int(value), Deleter{&destroyed}));
+    };
+    for (int i = 0; i < 2 * kItemsPerSegment + 1; ++i) {
+      enqueue(i);
+    }
+    for (int i = 0; i < kItemsPerSegment; ++i) {
+      const auto* next = q.try_peek();
+      ASSERT_NE(next, nullptr);
+      EXPECT_EQ(**next, i);
+      const auto popped = q.try_dequeue();
+      ASSERT_TRUE(popped.has_value());
+      EXPECT_EQ(**popped, i);
+    }
+    EXPECT_EQ(destroyed, kItemsPerSegment);
+    enqueue(2 * kItemsPerSegment + 1);
+    const auto* next = q.try_peek();
+    ASSERT_NE(next, nullptr);
+    EXPECT_EQ(**next, kItemsPerSegment);
+  }
+  EXPECT_EQ(destroyed, 2 * kItemsPerSegment + 2);
+}
+
 template <typename ProdFunc, typename ConsFunc, typename EndFunc>
 inline uint64_t run_once(
     int nprod,
@@ -296,7 +649,11 @@ inline uint64_t run_once(
   return std::chrono::duration_cast<std::chrono::nanoseconds>(dur).count();
 }
 
-template <bool SingleProducer, bool SingleConsumer, bool MayBlock>
+template <
+    bool SingleProducer,
+    bool SingleConsumer,
+    bool MayBlock,
+    bool ReleaseDrainedItems = false>
 void enq_deq_test(const int nprod, const int ncons) {
   if (SingleProducer) {
     ASSERT_EQ(nprod, 1);
@@ -306,7 +663,11 @@ void enq_deq_test(const int nprod, const int ncons) {
   }
 
   int ops = 1000;
-  folly::UnboundedQueue<int, SingleProducer, SingleConsumer, MayBlock, 4> q;
+  using Queue = std::conditional_t<
+      ReleaseDrainedItems,
+      folly::UMPSCQueueWithSplitStorage<int, 4>,
+      folly::UnboundedQueue<int, SingleProducer, SingleConsumer, MayBlock, 4>>;
+  Queue q;
   std::atomic<uint64_t> sum(0);
 
   auto prod = [&](int tid) {
@@ -359,6 +720,10 @@ void enq_deq_test(const int nprod, const int ncons) {
     ASSERT_EQ(expected, actual);
   };
   run_once(nprod, ncons, prod, cons, endfn);
+}
+
+TEST(UnboundedQueue, splitStorageConcurrentProducers) {
+  enq_deq_test<false, true, false, true>(4, 1);
 }
 
 TEST(UnboundedQueue, enqDeq) {
