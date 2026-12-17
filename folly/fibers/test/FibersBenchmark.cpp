@@ -178,7 +178,7 @@ void runTimeoutsBenchmark(std::vector<size_t> timeouts) {
     manager.addTask([i, &iter, &timeouts, &batons] {
       while (iter < kNumIters) {
         auto tmo = timeouts[iter++ % timeouts.size()];
-        batons[i].timed_wait(std::chrono::milliseconds(tmo));
+        batons[i].try_wait_for(std::chrono::milliseconds(tmo));
         batons[i].reset();
       }
     });

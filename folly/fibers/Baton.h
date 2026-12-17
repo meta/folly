@@ -164,33 +164,6 @@ class Baton {
       const std::chrono::time_point<Clock, Duration>& deadline,
       F&& mainContextFunc);
 
-  /// Alias to try_wait_for. Deprecated.
-  template <typename Rep, typename Period>
-  bool timed_wait(const std::chrono::duration<Rep, Period>& timeout) {
-    return try_wait_for(timeout);
-  }
-
-  /// Alias to try_wait_for. Deprecated.
-  template <typename Rep, typename Period, typename F>
-  bool timed_wait(
-      const std::chrono::duration<Rep, Period>& timeout, F&& mainContextFunc) {
-    return try_wait_for(timeout, static_cast<F&&>(mainContextFunc));
-  }
-
-  /// Alias to try_wait_until. Deprecated.
-  template <typename Clock, typename Duration>
-  bool timed_wait(const std::chrono::time_point<Clock, Duration>& deadline) {
-    return try_wait_until(deadline);
-  }
-
-  /// Alias to try_wait_until. Deprecated.
-  template <typename Clock, typename Duration, typename F>
-  bool timed_wait(
-      const std::chrono::time_point<Clock, Duration>& deadline,
-      F&& mainContextFunc) {
-    return try_wait_until(deadline, static_cast<F&&>(mainContextFunc));
-  }
-
   /**
    * Wakes up Fiber which was waiting on this Baton (or if no Fiber is waiting,
    * next wait() call will return immediately).

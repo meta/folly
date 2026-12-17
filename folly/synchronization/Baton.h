@@ -213,10 +213,11 @@ class Baton {
   /// try_wait has the following semantics:
   /// - It is ok to call try_wait any number times on the same baton until
   ///   try_wait reports that the baton has been posted.
-  /// - It is ok to call timed_wait or wait on the same baton if try_wait
-  ///   reports that baton hasn't been posted.
+  /// - It is ok to call try_wait_for, try_wait_until or wait on the same
+  ///   baton if try_wait reports that baton hasn't been posted.
   /// - If try_wait indicates that the baton has been posted, it is invalid to
-  ///   call wait, try_wait or timed_wait on the same baton without resetting
+  ///   call wait, try_wait, try_wait_for or try_wait_until on the same baton
+  ///   without resetting
   ///
   /// @return       True if baton has been posted, false othewise
   FOLLY_ALWAYS_INLINE bool try_wait() noexcept {
@@ -274,26 +275,6 @@ class Baton {
     }
 
     return tryWaitSlow(deadline, opt);
-  }
-
-  /// @methodset Deprecated
-  ///
-  /// @overloadbrief Aliases to try_wait_for and try_wait_until
-  ///
-  /// Alias to try_wait_for. Deprecated.
-  template <typename Rep, typename Period>
-  FOLLY_ALWAYS_INLINE bool timed_wait(
-      const std::chrono::duration<Rep, Period>& timeout) noexcept {
-    return try_wait_for(timeout);
-  }
-
-  /// @methodset Deprecated
-  ///
-  /// Alias to try_wait_until. Deprecated.
-  template <typename Clock, typename Duration>
-  FOLLY_ALWAYS_INLINE bool timed_wait(
-      const std::chrono::time_point<Clock, Duration>& deadline) noexcept {
-    return try_wait_until(deadline);
   }
 
  private:

@@ -452,7 +452,7 @@ TEST(Observer, SetCallback) {
   callbackHandle.cancel();
 
   observable.setValue(44);
-  EXPECT_FALSE(baton.timed_wait(std::chrono::milliseconds{100}));
+  EXPECT_FALSE(baton.try_wait_for(std::chrono::milliseconds{100}));
   EXPECT_EQ(43, callbackValue);
   EXPECT_EQ(2, callbackCallsCount);
 }
