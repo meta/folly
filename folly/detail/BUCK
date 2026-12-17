@@ -54,6 +54,29 @@ fb_dirsync_cpp_library(
 )
 
 fb_dirsync_cpp_library(
+    name = "execution_local",
+    srcs = ["ExecutionLocal.cpp"],
+    headers = ["ExecutionLocal.h"],
+    apple_sdks = (IOS, APPLETVOS, MACOSX, WATCHOS),
+    force_static = select({
+        "DEFAULT": select({
+            "DEFAULT": None,
+            "ovr_config//os:macos": True,
+        }),
+        # @fb-only[end= ]: "ovr_config//build_mode:arvr_mode[enabled]": True,
+    }),
+    shared_under_folly_linkage = True,
+    use_raw_headers = True,
+    deps = [
+        "//folly:indestructible",
+    ],
+    exported_deps = [
+        "//folly:c_portability",
+        "//folly/lang:pretty",
+    ],
+)
+
+fb_dirsync_cpp_library(
     name = "file_util_detail",
     srcs = ["FileUtilDetail.cpp"],
     headers = ["FileUtilDetail.h"],

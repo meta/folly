@@ -50,6 +50,16 @@ folly_add_library(
 )
 
 folly_add_library(
+  NAME execution_local
+  SRCS ExecutionLocal.cpp
+  HEADERS ExecutionLocal.h
+  DEPS folly_indestructible
+  EXPORTED_DEPS
+    folly_c_portability
+    folly_lang_pretty
+)
+
+folly_add_library(
   NAME file_util_detail
   SRCS FileUtilDetail.cpp
   HEADERS FileUtilDetail.h

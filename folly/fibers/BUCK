@@ -99,6 +99,7 @@ fb_dirsync_cpp_library(
         "//folly:try",
         "//folly/coro:coroutine",
         "//folly/detail:async_trace",
+        "//folly/detail:execution_local",
         "//folly/detail:futex",
         "//folly/executors:execution_observer",
         "//folly/functional:invoke",

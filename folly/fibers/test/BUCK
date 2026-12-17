@@ -34,6 +34,7 @@ fb_dirsync_cpp_unittest(
         "//folly/coro:gtest_helpers",
         "//folly/coro:timeout",
         "//folly/coro:with_cancellation",
+        "//folly/detail:execution_local",
         "//folly/executors:cpu_thread_pool_executor",
         "//folly/fibers:add_tasks",
         "//folly/fibers:atomic_batch_dispatcher",

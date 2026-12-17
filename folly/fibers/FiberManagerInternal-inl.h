@@ -25,6 +25,7 @@
 #include <folly/Portability.h>
 #include <folly/ScopeGuard.h>
 #include <folly/Try.h>
+#include <folly/detail/ExecutionLocal.h>
 #include <folly/fibers/Baton.h>
 #include <folly/fibers/Fiber.h>
 #include <folly/fibers/LoopController.h>
@@ -70,6 +71,8 @@ inline void FiberManager::ensureLoopScheduled() {
 
 inline void FiberManager::activateFiber(Fiber* fiber) {
   DCHECK_EQ(activeFiber_, (Fiber*)nullptr);
+  folly::detail::execution_local_activation executionLocals(
+      fiber->executionLocals_);
 
 #if FOLLY_LIBRARY_SANITIZE_ADDRESS
   DCHECK(!fiber->asanMainStackBase_);
@@ -193,6 +196,7 @@ inline void FiberManager::runReadyFiber(
 
     fiber->localData_.reset();
     fiber->rcontext_.reset();
+    assert(fiber->executionLocals_.empty());
 
     if (fibersPoolSize_ < options_.maxFibersPoolSize ||
         options_.fibersPoolResizePeriodMs > 0) {

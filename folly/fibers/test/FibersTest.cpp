@@ -18,6 +18,7 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <thread>
 #include <vector>
 
@@ -27,6 +28,7 @@
 #include <folly/coro/GtestHelpers.h>
 #include <folly/coro/Timeout.h>
 #include <folly/coro/WithCancellation.h>
+#include <folly/detail/ExecutionLocal.h>
 #include <folly/executors/CPUThreadPoolExecutor.h>
 #include <folly/fibers/AddTasks.h>
 #include <folly/fibers/AtomicBatchDispatcher.h>
@@ -51,6 +53,103 @@
 using namespace folly::fibers;
 
 using folly::Try;
+
+namespace folly::fibers::test {
+
+struct execution_local_test_tag {
+  using value_type = int;
+};
+
+struct other_execution_local_test_tag {
+  using value_type = int;
+};
+
+} // namespace folly::fibers::test
+
+TEST(FiberManager, scopedExecutionLocalsRemoteTaskCleanup) {
+  using Key = folly::detail::execution_local_key<
+      folly::fibers::test::execution_local_test_tag>;
+  struct BoundValue {
+    int value{42};
+    decltype(Key{}.bind(nullptr, value)) binding{Key{}.bind(nullptr, value)};
+  };
+
+  constexpr Key key;
+  bool ran = false;
+  std::weak_ptr<BoundValue> ownership;
+  FiberManager manager(std::make_unique<SimpleLoopController>());
+  manager.addTaskRemote([&, owned = std::shared_ptr<BoundValue>{}]() mutable {
+    owned = std::make_shared<BoundValue>();
+    ownership = owned;
+    EXPECT_EQ(key.find(nullptr), &owned->value);
+    ran = true;
+  });
+  manager.loopUntilNoReady();
+  EXPECT_TRUE(ran);
+  EXPECT_TRUE(ownership.expired());
+
+  manager.addTask([&] { EXPECT_EQ(key.find(nullptr), nullptr); });
+  manager.loopUntilNoReady();
+}
+
+TEST(FiberManager, scopedExecutionLocals) {
+  using Key = folly::detail::execution_local_key<
+      folly::fibers::test::execution_local_test_tag>;
+  constexpr Key key;
+  constexpr Key sameKey;
+  constexpr folly::detail::execution_local_key<
+      folly::fibers::test::other_execution_local_test_tag>
+      otherKey;
+  FiberManager manager(std::make_unique<SimpleLoopController>());
+  int root = 0;
+  auto rootBinding = key.bind(nullptr, root);
+  Baton resumeA;
+  Baton resumeB;
+  bool finishedA = false;
+  bool finishedB = false;
+
+  manager.addTask([&] {
+    EXPECT_EQ(key.find(nullptr), nullptr);
+    int value = 1;
+    auto binding = key.bind(nullptr, value);
+    int other = 2;
+    {
+      auto otherBinding = otherKey.bind(nullptr, other);
+      EXPECT_EQ(sameKey.find(nullptr), &value);
+      EXPECT_EQ(otherKey.find(nullptr), &other);
+      EXPECT_EQ(key.find(&manager), nullptr);
+    }
+    EXPECT_EQ(otherKey.find(nullptr), nullptr);
+    runInMainContext([&] { EXPECT_EQ(key.find(nullptr), &root); });
+    resumeA.wait();
+    EXPECT_EQ(key.find(nullptr), &value);
+    finishedA = true;
+  });
+  manager.addTask([&] {
+    EXPECT_EQ(key.find(nullptr), nullptr);
+    int value = 3;
+    auto binding = key.bind(nullptr, value);
+    resumeB.wait();
+    EXPECT_EQ(key.find(nullptr), &value);
+    finishedB = true;
+  });
+
+  manager.loopUntilNoReady();
+  EXPECT_FALSE(finishedA);
+  EXPECT_FALSE(finishedB);
+  EXPECT_EQ(key.find(nullptr), &root);
+  resumeA.post();
+  manager.loopUntilNoReady();
+  EXPECT_TRUE(finishedA);
+  EXPECT_FALSE(finishedB);
+  resumeB.post();
+  manager.loopUntilNoReady();
+  EXPECT_TRUE(finishedB);
+  EXPECT_EQ(key.find(nullptr), &root);
+
+  manager.addTask([&] { EXPECT_EQ(key.find(nullptr), nullptr); });
+  manager.loopUntilNoReady();
+}
 
 TEST(FiberManager, batonTimedWaitTimeout) {
   bool taskAdded = false;

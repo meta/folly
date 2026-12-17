@@ -25,6 +25,7 @@
 #include <folly/Function.h>
 #include <folly/IntrusiveList.h>
 #include <folly/Portability.h>
+#include <folly/detail/ExecutionLocal.h>
 #include <folly/fibers/FiberImpl.h>
 #include <folly/io/async/Request.h>
 #include <folly/lang/Thunk.h>
@@ -159,6 +160,7 @@ class Fiber {
   FiberImpl fiberImpl_; /**< underlying fiber implementation */
   std::shared_ptr<RequestContext> rcontext_; /**< current RequestContext */
   folly::AsyncStackRoot* asyncRoot_ = nullptr;
+  folly::detail::execution_local_state executionLocals_;
   folly::Function<void()> func_; /**< task function */
   std::chrono::steady_clock::time_point currStartTime_;
   std::chrono::steady_clock::duration prevDuration_{0};

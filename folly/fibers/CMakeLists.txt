@@ -83,6 +83,7 @@ folly_add_library(
     folly_c_portability
     folly_coro_coroutine
     folly_detail_async_trace
+    folly_detail_execution_local
     folly_detail_futex
     folly_executor
     folly_executors_execution_observer
