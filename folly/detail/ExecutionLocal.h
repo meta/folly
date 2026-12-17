@@ -113,8 +113,8 @@ class execution_local_key {
 
   class binding : public execution_local_binding {
    public:
-    binding(execution_local_id key, void const* instance, T& value) noexcept
-        : execution_local_binding{key, instance, nullptr},
+    binding(execution_local_id key, void const* owner, T& value) noexcept
+        : execution_local_binding{key, owner, nullptr},
           head_(execution_local_current_head()),
           value_(std::addressof(value)) {
       prev = std::exchange(head_, this);
