@@ -25,6 +25,7 @@
 #include <folly/fibers/FiberManagerInternal.h>
 #include <folly/portability/SysSyscall.h>
 #include <folly/portability/Unistd.h>
+#include <folly/synchronization/SanitizeThread.h>
 
 namespace folly {
 namespace fibers {
@@ -67,10 +68,7 @@ Fiber::Fiber(FiberManager& fiberManager)
       fiberStackLimit_(fiberManager_.stackAllocator_.allocate(fiberStackSize_)),
       fiberImpl_([this] { fiberFunc(); }, fiberStackLimit_, fiberStackSize_) {
   fiberManager_.allFibers_.push_back(*this);
-
-#ifdef FOLLY_SANITIZE_THREAD
-  tsanCtx_ = __tsan_create_fiber(0);
-#endif
+  setTsanContext(folly::tsan_create_fiber(0));
 }
 
 void Fiber::init(bool recordStackUsed) {
@@ -107,10 +105,7 @@ Fiber::~Fiber() {
   fiberManager_.unpoisonFiberStack(this);
 #endif
 
-#ifdef FOLLY_SANITIZE_THREAD
-  __tsan_destroy_fiber(tsanCtx_);
-#endif
-
+  folly::tsan_destroy_fiber(getTsanContext());
   fiberManager_.stackAllocator_.deallocate(fiberStackLimit_, fiberStackSize_);
 }
 

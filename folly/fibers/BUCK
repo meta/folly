@@ -80,7 +80,6 @@ fb_dirsync_cpp_library(
         "//folly/portability:config",
         "//folly/portability:sys_syscall",
         "//folly/portability:unistd",
-        "//folly/synchronization:sanitize_thread",
     ],
     exported_deps = [
         ":fiber_impl",
@@ -107,6 +106,7 @@ fb_dirsync_cpp_library(
         "//folly/io/async:request_context",
         "//folly/lang:thunk",
         "//folly/portability:pthread",
+        "//folly/synchronization:sanitize_thread",
         "//folly/tracing:async_stack",
     ],
 )

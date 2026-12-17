@@ -29,6 +29,7 @@
 #include <folly/fibers/Fiber.h>
 #include <folly/fibers/LoopController.h>
 #include <folly/fibers/Promise.h>
+#include <folly/synchronization/SanitizeThread.h>
 #include <folly/tracing/AsyncStack.h>
 
 namespace folly {
@@ -85,16 +86,10 @@ inline void FiberManager::activateFiber(Fiber* fiber) {
 
   activeFiber_ = fiber;
 
-#ifdef FOLLY_SANITIZE_THREAD
-  auto tsanCtx = __tsan_get_current_fiber();
-  __tsan_switch_to_fiber(fiber->tsanCtx_, 0);
-#endif
-
+  auto tsanCtx = folly::tsan_get_current_fiber();
+  folly::tsan_switch_to_fiber(fiber->getTsanContext(), 0);
   fiber->fiberImpl_.activate();
-
-#ifdef FOLLY_SANITIZE_THREAD
-  __tsan_switch_to_fiber(tsanCtx, 0);
-#endif
+  folly::tsan_switch_to_fiber(tsanCtx, 0);
 }
 
 inline void FiberManager::deactivateFiber(Fiber* fiber) {

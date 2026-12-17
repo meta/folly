@@ -26,6 +26,14 @@ extern "C" void __tsan_acquire(void* addr);
 
 extern "C" void __tsan_release(void* addr);
 
+extern "C" void* __tsan_get_current_fiber();
+
+extern "C" void* __tsan_create_fiber(unsigned flags);
+
+extern "C" void __tsan_destroy_fiber(void* fiber);
+
+extern "C" void __tsan_switch_to_fiber(void* fiber, unsigned flags);
+
 extern "C" void AnnotateRWLockCreate(
     char const* f, int l, const volatile void* addr);
 
@@ -65,6 +73,16 @@ namespace {
 FOLLY_CREATE_EXTERN_ACCESSOR(tsan_acquire_access_v, __tsan_acquire);
 
 FOLLY_CREATE_EXTERN_ACCESSOR(tsan_release_access_v, __tsan_release);
+
+FOLLY_CREATE_EXTERN_ACCESSOR(
+    tsan_get_current_fiber_access_v, __tsan_get_current_fiber);
+
+FOLLY_CREATE_EXTERN_ACCESSOR(tsan_create_fiber_access_v, __tsan_create_fiber);
+
+FOLLY_CREATE_EXTERN_ACCESSOR(tsan_destroy_fiber_access_v, __tsan_destroy_fiber);
+
+FOLLY_CREATE_EXTERN_ACCESSOR(
+    tsan_switch_to_fiber_access_v, __tsan_switch_to_fiber);
 
 FOLLY_CREATE_EXTERN_ACCESSOR(
     annotate_rwlock_create_access_v, AnnotateRWLockCreate);
@@ -112,6 +130,18 @@ namespace detail {
 constinit tsan_acquire_t* const tsan_acquire_v = tsan_acquire_access_v<E>;
 
 constinit tsan_release_t* const tsan_release_v = tsan_release_access_v<E>;
+
+constinit tsan_get_current_fiber_t* const tsan_get_current_fiber_v =
+    tsan_get_current_fiber_access_v<E>;
+
+constinit tsan_create_fiber_t* const tsan_create_fiber_v =
+    tsan_create_fiber_access_v<E>;
+
+constinit tsan_destroy_fiber_t* const tsan_destroy_fiber_v =
+    tsan_destroy_fiber_access_v<E>;
+
+constinit tsan_switch_to_fiber_t* const tsan_switch_to_fiber_v =
+    tsan_switch_to_fiber_access_v<E>;
 
 constinit annotate_rwlock_cd_t* const annotate_rwlock_create_v =
     annotate_rwlock_create_access_v<E>;

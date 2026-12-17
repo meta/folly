@@ -29,6 +29,10 @@ namespace detail {
 
 using tsan_acquire_t = void(void*);
 using tsan_release_t = void(void*);
+using tsan_get_current_fiber_t = void*();
+using tsan_create_fiber_t = void*(unsigned);
+using tsan_destroy_fiber_t = void(void*);
+using tsan_switch_to_fiber_t = void(void*, unsigned);
 using annotate_rwlock_cd_t = void(char const*, int, void const volatile*);
 using annotate_rwlock_ar_t = void(char const*, int, void const volatile*, long);
 using annotate_benign_race_sized_t =
@@ -37,6 +41,10 @@ using annotate_ignore_t = void(char const*, int);
 
 extern tsan_acquire_t* const tsan_acquire_v;
 extern tsan_release_t* const tsan_release_v;
+extern tsan_get_current_fiber_t* const tsan_get_current_fiber_v;
+extern tsan_create_fiber_t* const tsan_create_fiber_v;
+extern tsan_destroy_fiber_t* const tsan_destroy_fiber_v;
+extern tsan_switch_to_fiber_t* const tsan_switch_to_fiber_v;
 extern annotate_rwlock_cd_t* const annotate_rwlock_create_v;
 extern annotate_rwlock_cd_t* const annotate_rwlock_create_static_v;
 extern annotate_rwlock_cd_t* const annotate_rwlock_destroy_v;
@@ -72,6 +80,49 @@ FOLLY_ALWAYS_INLINE static void tsan_acquire(void* const addr) {
 FOLLY_ALWAYS_INLINE static void tsan_release(void* const addr) {
   auto fun = detail::tsan_release_v;
   return kIsSanitizeThread && fun ? fun(addr) : void();
+}
+
+/// tsan_get_current_fiber
+///
+/// Returns the current TSan fiber context, or nullptr without TSan.
+FOLLY_ALWAYS_INLINE static void* tsan_get_current_fiber() {
+  if constexpr (kIsSanitizeThread) {
+    auto fun = detail::tsan_get_current_fiber_v;
+    return fun ? fun() : nullptr;
+  }
+  return nullptr;
+}
+
+/// tsan_create_fiber
+///
+/// Creates a TSan fiber context, or returns nullptr without TSan.
+FOLLY_ALWAYS_INLINE static void* tsan_create_fiber(unsigned const flags) {
+  if constexpr (kIsSanitizeThread) {
+    auto fun = detail::tsan_create_fiber_v;
+    return fun ? fun(flags) : nullptr;
+  }
+  return nullptr;
+}
+
+/// tsan_destroy_fiber
+///
+/// Destroys a context created by tsan_create_fiber. A no-op without TSan.
+FOLLY_ALWAYS_INLINE static void tsan_destroy_fiber(void* const fiber) {
+  if constexpr (kIsSanitizeThread) {
+    auto fun = detail::tsan_destroy_fiber_v;
+    return fun ? fun(fiber) : void();
+  }
+}
+
+/// tsan_switch_to_fiber
+///
+/// Notifies TSan of a switch to another fiber context. A no-op without TSan.
+FOLLY_ALWAYS_INLINE static void tsan_switch_to_fiber(
+    void* const fiber, unsigned const flags) {
+  if constexpr (kIsSanitizeThread) {
+    auto fun = detail::tsan_switch_to_fiber_v;
+    return fun ? fun(fiber, flags) : void();
+  }
 }
 
 FOLLY_ALWAYS_INLINE static void annotate_rwlock_create(

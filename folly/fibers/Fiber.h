@@ -30,11 +30,6 @@
 #include <folly/lang/Thunk.h>
 #include <folly/portability/PThread.h>
 
-// include after CPortability.h defines this
-#ifdef FOLLY_SANITIZE_THREAD
-#include <sanitizer/tsan_interface.h>
-#endif
-
 namespace folly {
 struct AsyncStackRoot;
 
@@ -137,6 +132,22 @@ class Fiber {
    * registers with the FiberManager (for monitoring).
    */
   void recordStackPosition();
+
+  FOLLY_ALWAYS_INLINE void setTsanContext(void* ctx) {
+#ifdef FOLLY_SANITIZE_THREAD
+    tsanCtx_ = ctx;
+#else
+    (void)ctx;
+#endif
+  }
+
+  FOLLY_ALWAYS_INLINE void* getTsanContext() const {
+#ifdef FOLLY_SANITIZE_THREAD
+    return tsanCtx_;
+#else
+    return nullptr;
+#endif
+  }
 
   TaskOptions taskOptions_;
   bool recordStackUsed_{false};

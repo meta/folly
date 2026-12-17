@@ -78,7 +78,6 @@ folly_add_library(
     folly_portability_sys_syscall
     folly_portability_unistd
     folly_singleton_thread_local
-    folly_synchronization_sanitize_thread
   EXPORTED_DEPS
     folly_atomic_linked_list
     folly_c_portability
@@ -103,6 +102,7 @@ folly_add_library(
     folly_portability
     folly_portability_pthread
     folly_scope_guard
+    folly_synchronization_sanitize_thread
     folly_tracing_async_stack
     folly_try
 )
