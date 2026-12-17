@@ -32,6 +32,7 @@
 #include <folly/Singleton.h>
 #include <folly/SpinLock.h>
 #include <folly/Synchronized.h>
+#include <folly/hash/Hash.h>
 #include <folly/portability/SysMman.h>
 #include <folly/portability/Unistd.h>
 
@@ -212,10 +213,11 @@ class StackCache {
   /**
    * For each [b, e) range in this set, the bytes in the range were mprotected.
    */
-  static folly::Synchronized<std::unordered_set<std::pair<intptr_t, intptr_t>>>&
+  using Range = std::pair<intptr_t, intptr_t>;
+  static folly::Synchronized<std::unordered_set<Range, folly::hasher<Range>>>&
   protectedRanges() {
     static auto instance = new folly::Synchronized<
-        std::unordered_set<std::pair<intptr_t, intptr_t>>>();
+        std::unordered_set<Range, folly::hasher<Range>>>();
     return *instance;
   }
 };

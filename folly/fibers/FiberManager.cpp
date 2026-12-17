@@ -27,6 +27,7 @@
 
 #include <folly/ConstexprMath.h>
 #include <folly/SingletonThreadLocal.h>
+#include <folly/hash/Hash.h>
 #include <folly/memory/SanitizeAddress.h>
 #include <folly/portability/Config.h>
 #include <folly/portability/SysSyscall.h>
@@ -37,7 +38,10 @@ namespace std {
 template <>
 struct hash<folly::fibers::FiberManager::Options> {
   ssize_t operator()(const folly::fibers::FiberManager::Options& opts) const {
-    return hash<decltype(opts.hash())>()(opts.hash());
+    // The hash std::hash<std::tuple> gives, without relying on it.
+    return []<typename... Ts>(const std::tuple<Ts...>& t) {
+      return folly::TupleHasher<sizeof...(Ts) - 1, Ts...>{}(t);
+    }(opts.hash());
   }
 };
 } // namespace std

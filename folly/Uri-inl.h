@@ -86,8 +86,10 @@ namespace std {
 template <>
 struct hash<folly::Uri> {
   std::size_t operator()(const folly::Uri& k) const {
-    return std::hash<folly::uri_detail::UriTuple>{}(
-        folly::uri_detail::as_tuple(k));
+    // The hash std::hash<std::tuple> gives, without relying on it.
+    return []<typename... Ts>(const std::tuple<Ts...>& t) {
+      return folly::TupleHasher<sizeof...(Ts) - 1, Ts...>{}(t);
+    }(folly::uri_detail::as_tuple(k));
   }
 };
 

@@ -407,6 +407,7 @@ size_t hash_combine_test(const T& t, const Ts&... ts) {
   return hash_combine_generic(TestHasher{}, t, ts...);
 }
 
+#if FOLLY_STD_HASH_PAIR_TUPLE
 TEST(Hash, pair) {
   auto a = std::make_pair(1, 2);
   auto b = std::make_pair(3, 4);
@@ -434,6 +435,7 @@ TEST(Hash, pair) {
   // Again, 1 + 2 == 2 + 1
   EXPECT_EQ(hash_combine_test(a, b), hash_combine_test(d, b));
 }
+#endif // FOLLY_STD_HASH_PAIR_TUPLE
 
 TEST(Hash, hashCombine) {
   EXPECT_TRUE(noexcept(hash_combine(1, 2)));
@@ -473,6 +475,7 @@ TEST(Hash, hashBool10) {
   EXPECT_EQ(values.size(), 1 << 10);
 }
 
+#if FOLLY_STD_HASH_PAIR_TUPLE
 TEST(Hash, stdTuple) {
   using tuple3 = std::tuple<int64_t, std::string, int32_t>;
   tuple3 t(42, "foo", 1);
@@ -481,6 +484,7 @@ TEST(Hash, stdTuple) {
   m[t] = "bar";
   EXPECT_EQ("bar", m[t]);
 }
+#endif // FOLLY_STD_HASH_PAIR_TUPLE
 
 TEST(Hash, stdEmptyTuple) {
   std::unordered_map<std::tuple<>, std::string, folly::Hash> m;
@@ -574,6 +578,7 @@ TEST(Hash, commutativeHashCombine) {
       commutative_hash_combine(6789, 12345));
 }
 
+#if FOLLY_STD_HASH_PAIR_TUPLE
 TEST(Hash, stdTupleDifferentHash) {
   using tuple3 = std::tuple<int64_t, std::string, int32_t>;
   tuple3 t1(42, "foo", 1);
@@ -583,6 +588,7 @@ TEST(Hash, stdTupleDifferentHash) {
   EXPECT_NE(std::hash<tuple3>()(t1), std::hash<tuple3>()(t2));
   EXPECT_NE(std::hash<tuple3>()(t1), std::hash<tuple3>()(t3));
 }
+#endif // FOLLY_STD_HASH_PAIR_TUPLE
 
 TEST(Hash, Strings) {
   using namespace folly;
@@ -789,6 +795,7 @@ static_assert( //
         folly::transparent<std::hash<std::string>>,
         std::string>::value);
 
+#if FOLLY_STD_HASH_PAIR_TUPLE
 // these come from folly/hash/Hash.h
 static_assert( //
     folly::IsAvalanchingHasher<
@@ -809,6 +816,7 @@ static_assert( //
     folly::IsAvalanchingHasher<
         std::hash<std::tuple<int, int, int>>,
         std::tuple<int, int, int>>::value);
+#endif // FOLLY_STD_HASH_PAIR_TUPLE
 
 static_assert(
     k32Bit == folly::IsAvalanchingHasher<folly::Hash, uint8_t>::value);
@@ -955,6 +963,7 @@ void verifyAvalanching(T initialValue, F const& advance) {
 }
 } // namespace
 
+#if FOLLY_STD_HASH_PAIR_TUPLE
 TEST(Traits, stdHashPairAvalances) {
   verifyAvalanching<std::hash<std::pair<int, int>>>(
       std::make_pair(0, 0), [](std::pair<int, int>& v) { v.first++; });
@@ -965,6 +974,7 @@ TEST(Traits, stdHashTuple2Avalances) {
       std::make_tuple(0, 0),
       [](std::tuple<int, int>& v) { std::get<0>(v) += 1; });
 }
+#endif // FOLLY_STD_HASH_PAIR_TUPLE
 
 TEST(Traits, stdHashStringAvalances) {
   verifyAvalanching<std::hash<std::string>, std::string>(

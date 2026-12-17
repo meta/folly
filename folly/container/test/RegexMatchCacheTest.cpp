@@ -276,7 +276,10 @@ struct RegexMatchCacheTest : testing::Test {
    private:
     using base = RegexMatchCache::ConsistencyReportMatcher;
     using key = std::tuple<regex_key, string_pointer>;
-    using map = std::unordered_map<key, bool>;
+    using map = std::unordered_map<
+        key,
+        bool,
+        folly::TupleHasher<1, regex_key, string_pointer>>;
     map cache_;
 
    public:

@@ -26,6 +26,7 @@
 #include <folly/Optional.h>
 #include <folly/Singleton.h>
 #include <folly/String.h>
+#include <folly/hash/Hash.h>
 #include <folly/json/json.h>
 
 namespace folly {
@@ -95,7 +96,8 @@ struct ValidationContext {
   }
 
  private:
-  std::unordered_set<std::pair<const IValidator*, const dynamic*>> seen;
+  using Seen = std::pair<const IValidator*, const dynamic*>;
+  std::unordered_set<Seen, folly::hasher<Seen>> seen;
 };
 
 /**

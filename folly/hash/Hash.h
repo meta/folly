@@ -854,6 +854,15 @@ struct __is_fast_hash<::folly::hasher<T>>
     : ::folly::detail::libstdcxx_is_fast_hash_t<::folly::hasher<T>> {};
 #endif
 
+// Specializing std::hash for standard types such as std::pair and std::tuple
+// is undefined behavior and conflicts with other libraries that do the same.
+// Define FOLLY_STD_HASH_PAIR_TUPLE to 0 to leave them out; folly::hasher hashes
+// pairs and tuples.
+#ifndef FOLLY_STD_HASH_PAIR_TUPLE
+#define FOLLY_STD_HASH_PAIR_TUPLE 1
+#endif
+
+#if FOLLY_STD_HASH_PAIR_TUPLE
 // Hash function for pairs. Requires default hash functions for both
 // items in the pair.
 template <typename T1, typename T2>
@@ -885,6 +894,7 @@ struct hash<std::tuple<Ts...>> {
     return hasher(key);
   }
 };
+#endif // FOLLY_STD_HASH_PAIR_TUPLE
 } // namespace std
 
 namespace folly {

@@ -25,6 +25,7 @@
 #include <folly/SingletonThreadLocal.h>
 #include <folly/Synchronized.h>
 #include <folly/container/F14Map.h>
+#include <folly/hash/Hash.h>
 #include <folly/synchronization/RelaxedAtomic.h>
 
 namespace folly {
@@ -121,7 +122,11 @@ class GlobalCache {
   using MapKey = std::tuple<EventBaseT*, ssize_t, std::type_index>;
 
   std::mutex mutex_;
-  std::unordered_map<MapKey, std::unique_ptr<FiberManager>> map_;
+  std::unordered_map<
+      MapKey,
+      std::unique_ptr<FiberManager>,
+      folly::TupleHasher<2, EventBaseT*, ssize_t, std::type_index>>
+      map_;
   TypeMap types_; // can have multiple type_info obj's for one type_index
 };
 
@@ -204,7 +209,8 @@ class ThreadLocalCache {
     });
   }
 
-  folly::F14FastMap<Key<EventBaseT>, FiberManager*> map_;
+  using KeyHasher = folly::hasher<Key<EventBaseT>>;
+  folly::F14FastMap<Key<EventBaseT>, FiberManager*, KeyHasher> map_;
   relaxed_atomic<bool> eraseRequested_{false};
 
   struct EraseInfo {
