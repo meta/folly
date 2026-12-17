@@ -305,6 +305,10 @@ template <>
 struct atomic_thread_fence_traits<SplitQueueTestAtomic>
     : atomic_thread_fence_traits<std::atomic> {};
 
+template <>
+struct asymmetric_thread_fence_traits<SplitQueueTestAtomic>
+    : asymmetric_thread_fence_traits<std::atomic> {};
+
 } // namespace folly
 
 namespace folly::detail {
