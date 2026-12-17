@@ -12,6 +12,7 @@ fb_dirsync_cpp_library(
         "//folly:executor",
         "//folly:mpmc_queue",
         "//folly:range",
+        "//folly/portability:sys_types",
         "//folly/synchronization:lifo_sem",
     ],
 )
@@ -34,6 +35,8 @@ fb_dirsync_cpp_library(
     exported_deps = [
         ":blocking_queue",
         "//folly:mpmc_queue",
+        "//folly/lang:exception",
+        "//folly/portability:sys_types",
         "//folly/synchronization:lifo_sem",
     ],
 )

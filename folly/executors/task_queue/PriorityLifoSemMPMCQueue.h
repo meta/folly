@@ -18,6 +18,7 @@
 
 #include <glog/logging.h>
 
+#include <algorithm>
 #include <stdexcept>
 
 #include <folly/Executor.h>
@@ -25,6 +26,7 @@
 #include <folly/Range.h>
 #include <folly/executors/task_queue/BlockingQueue.h>
 #include <folly/lang/Exception.h>
+#include <folly/portability/SysTypes.h>
 #include <folly/synchronization/LifoSem.h>
 
 namespace folly {
@@ -130,6 +132,16 @@ class PriorityLifoSemMPMCQueue : public BlockingQueue<T> {
   }
 
   size_t size() override { return sem_.valueGuess(); }
+
+  size_t capacityAtPriority(uint8_t index) override {
+    return queues_.at(index).capacity();
+  }
+
+  folly::Optional<size_t> sizeGuessAtPriority(uint8_t index) override {
+    // sizeGuess() can be briefly negative while a read is in flight.
+    return static_cast<size_t>(
+        std::max<ssize_t>(queues_.at(index).sizeGuess(), 0));
+  }
 
  private:
   Semaphore sem_;

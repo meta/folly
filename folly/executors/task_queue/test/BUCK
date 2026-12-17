@@ -42,6 +42,7 @@ fb_dirsync_cpp_unittest(
     deps = [
         "//folly:range",
         "//folly/container:enumerate",
+        "//folly/executors/task_queue:lifo_sem_mpmc_queue",
         "//folly/executors/task_queue:priority_lifo_sem_mpmc_queue",
         "//folly/portability:gtest",
     ],

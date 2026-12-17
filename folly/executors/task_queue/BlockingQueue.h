@@ -59,6 +59,19 @@ class BlockingQueue {
   virtual T take() = 0;
   virtual folly::Optional<T> try_take_for(std::chrono::milliseconds time) = 0;
   virtual size_t size() = 0;
+
+  // Per-priority introspection, for monitoring. `index` selects one of the
+  // getNumPriorities() queues, lowest priority first; it is a queue index, not
+  // an Executor priority. Queues that cannot report a value return the
+  // defaults. Implementations may throw std::out_of_range for an index not
+  // below getNumPriorities().
+
+  // Capacity of the queue at `index`, or 0 if it is unbounded or unknown.
+  virtual size_t capacityAtPriority(uint8_t /* index */) { return 0; }
+  // Approximate number of items in the queue at `index`, or none if unknown.
+  virtual folly::Optional<size_t> sizeGuessAtPriority(uint8_t /* index */) {
+    return folly::none;
+  }
 };
 
 } // namespace folly

@@ -16,8 +16,13 @@
 
 #pragma once
 
+#include <algorithm>
+#include <stdexcept>
+
 #include <folly/MPMCQueue.h>
 #include <folly/executors/task_queue/BlockingQueue.h>
+#include <folly/lang/Exception.h>
+#include <folly/portability/SysTypes.h>
 #include <folly/synchronization/LifoSem.h>
 
 namespace folly {
@@ -70,7 +75,24 @@ class LifoSemMPMCQueue : public BlockingQueue<T> {
 
   size_t size() override { return sem_.valueGuess(); }
 
+  size_t capacityAtPriority(uint8_t index) override {
+    checkIndex(index);
+    return queue_.capacity();
+  }
+
+  folly::Optional<size_t> sizeGuessAtPriority(uint8_t index) override {
+    checkIndex(index);
+    // sizeGuess() can be briefly negative while a read is in flight.
+    return static_cast<size_t>(std::max<ssize_t>(queue_.sizeGuess(), 0));
+  }
+
  private:
+  static void checkIndex(uint8_t index) {
+    if (index != 0) {
+      throw_exception<std::out_of_range>("LifoSemMPMCQueue has one queue");
+    }
+  }
+
   Semaphore sem_;
   folly::MPMCQueue<T> queue_;
 };

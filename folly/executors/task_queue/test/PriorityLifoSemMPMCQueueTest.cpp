@@ -21,6 +21,7 @@
 
 #include <folly/Range.h>
 #include <folly/container/Enumerate.h>
+#include <folly/executors/task_queue/LifoSemMPMCQueue.h>
 #include <folly/portability/GTest.h>
 
 using namespace folly;
@@ -59,4 +60,53 @@ TEST(PriorityLifoSemMPMCQueue, Capacities) {
     }
     EXPECT_THROW(q.addWithPriority(0, pri), QueueFullException) << *capacity;
   }
+}
+
+TEST(PriorityLifoSemMPMCQueue, ReportsEachPriorityQueue) {
+  const std::vector<size_t> capacities = {2, 4};
+  PriorityLifoSemMPMCQueue<int, QueueBehaviorIfFull::THROW> q(
+      folly::range(capacities));
+  q.addWithPriority(0, Executor::LO_PRI);
+  for (int i = 0; i < 3; ++i) {
+    q.addWithPriority(0, Executor::HI_PRI);
+  }
+
+  EXPECT_EQ(q.capacityAtPriority(0), 2);
+  EXPECT_EQ(q.capacityAtPriority(1), 4);
+  EXPECT_EQ(q.sizeGuessAtPriority(0), size_t{1});
+  EXPECT_EQ(q.sizeGuessAtPriority(1), size_t{3});
+
+  q.take();
+  EXPECT_EQ(q.sizeGuessAtPriority(1), size_t{2});
+}
+
+TEST(LifoSemMPMCQueue, ReportsItsQueue) {
+  LifoSemMPMCQueue<int, QueueBehaviorIfFull::THROW> q(5);
+  q.add(0);
+  q.add(0);
+
+  EXPECT_EQ(q.capacityAtPriority(0), 5);
+  EXPECT_EQ(q.sizeGuessAtPriority(0), size_t{2});
+}
+
+TEST(LifoSemMPMCQueue, RejectsAnIndexPastItsQueue) {
+  LifoSemMPMCQueue<int, QueueBehaviorIfFull::THROW> q(5);
+
+  EXPECT_THROW(q.capacityAtPriority(1), std::out_of_range);
+  EXPECT_THROW(q.sizeGuessAtPriority(1), std::out_of_range);
+}
+
+TEST(BlockingQueue, ReportsNothingByDefault) {
+  struct MinimalQueue : BlockingQueue<int> {
+    BlockingQueueAddResult add(int&&) override { return {}; }
+    int take() override { return 0; }
+    folly::Optional<int> try_take_for(std::chrono::milliseconds) override {
+      return folly::none;
+    }
+    size_t size() override { return 0; }
+  };
+  MinimalQueue q;
+
+  EXPECT_EQ(q.capacityAtPriority(0), 0);
+  EXPECT_EQ(q.sizeGuessAtPriority(0), folly::none);
 }

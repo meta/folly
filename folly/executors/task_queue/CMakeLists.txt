@@ -28,7 +28,9 @@ folly_add_library(
   HEADERS LifoSemMPMCQueue.h
   EXPORTED_DEPS
     folly_executors_task_queue_blocking_queue
+    folly_lang_exception
     folly_mpmc_queue
+    folly_portability_sys_types
     folly_synchronization_lifo_sem
 )
 
@@ -40,6 +42,7 @@ folly_add_library(
     folly_executor
     folly_executors_task_queue_blocking_queue
     folly_mpmc_queue
+    folly_portability_sys_types
     folly_range
     folly_synchronization_lifo_sem
 )
