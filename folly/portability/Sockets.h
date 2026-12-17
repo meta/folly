@@ -150,6 +150,20 @@ using ::socket;
 } // namespace portability
 } // namespace folly
 
+#ifndef _WIN32
+#ifdef __APPLE__
+// CMSG_SPACE as a constant expression: macOS SDKs before 11 align through a
+// pointer cast, which isn't one.
+#define FOLLY_DETAIL_CMSG_ALIGN32(len) \
+  ((static_cast<size_t>(len) + __DARWIN_ALIGNBYTES32) & ~__DARWIN_ALIGNBYTES32)
+#define FOLLY_DETAIL_CMSG_SPACE(len)                   \
+  (FOLLY_DETAIL_CMSG_ALIGN32(sizeof(struct cmsghdr)) + \
+   FOLLY_DETAIL_CMSG_ALIGN32(len))
+#else
+#define FOLLY_DETAIL_CMSG_SPACE(len) CMSG_SPACE(len)
+#endif
+#endif
+
 #ifdef _WIN32
 // Add our helpers to the overload set.
 FOLLY_PUSH_WARNING

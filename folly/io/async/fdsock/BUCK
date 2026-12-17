@@ -16,6 +16,7 @@ fb_dirsync_cpp_library(
         ":socket_fds",
         "//folly/io/async:async_socket",
         "//folly/portability:gtest_prod",
+        "//folly/portability:sockets",
     ],
 )
 

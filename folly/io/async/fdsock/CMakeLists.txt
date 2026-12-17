@@ -23,6 +23,7 @@ folly_add_library(
     folly_io_async_async_socket
     folly_io_async_fdsock_socket_fds
     folly_portability_gtest_prod
+    folly_portability_sockets
 )
 
 folly_add_library(

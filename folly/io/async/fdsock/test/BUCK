@@ -13,5 +13,6 @@ fb_dirsync_cpp_unittest(
         "//folly/io/async/testing:async_socket_test_callbacks",
         "//folly/portability:gmock",
         "//folly/portability:gtest",
+        "//folly/portability:sockets",
     ],
 )

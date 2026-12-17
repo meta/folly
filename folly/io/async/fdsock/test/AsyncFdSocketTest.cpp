@@ -19,6 +19,7 @@
 #include <folly/io/async/testing/AsyncSocketTestCallbacks.h>
 #include <folly/portability/GMock.h> // for matchers like HasSubstr
 #include <folly/portability/GTest.h>
+#include <folly/portability/Sockets.h>
 
 namespace folly { // required for FRIEND_TEST to work
 
@@ -101,6 +102,12 @@ struct AsyncFdSocketTest : public testing::Test {
   test::ReadCallback rcb_; // NB: `~AsyncSocket` calls `rcb.readEOF`
   std::unique_ptr<AsyncFdSocket> recvSock_;
 };
+
+TEST(CmsgSpaceTest, MatchesCmsgSpace) {
+  for (size_t len : std::vector<size_t>{0, 1, 3, 4, 5, sizeof(int) * 253}) {
+    EXPECT_EQ(CMSG_SPACE(len), FOLLY_DETAIL_CMSG_SPACE(len)) << len;
+  }
+}
 
 TEST(AsyncFdSocketFactoryTest, CreatesAsyncFdSockets) {
   EventBase evb;

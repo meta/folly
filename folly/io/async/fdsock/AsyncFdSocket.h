@@ -19,6 +19,7 @@
 #include <folly/io/async/AsyncSocket.h>
 #include <folly/io/async/fdsock/SocketFds.h>
 #include <folly/portability/GTestProd.h>
+#include <folly/portability/Sockets.h>
 
 namespace folly {
 
@@ -251,7 +252,9 @@ class AsyncFdSocket : public AsyncSocket {
     static constexpr size_t kMaxFdsPerSocketMsg{253};
 
     AsyncFdSocket* socket_;
-    std::array<uint8_t, CMSG_SPACE(sizeof(int) * kMaxFdsPerSocketMsg)>
+    std::array<
+        uint8_t,
+        FOLLY_DETAIL_CMSG_SPACE(sizeof(int) * kMaxFdsPerSocketMsg)>
         ancillaryDataCtrlBuffer_;
   };
 
