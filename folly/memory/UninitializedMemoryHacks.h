@@ -24,7 +24,7 @@
 
 #include <folly/Traits.h>
 
-// On MSVC an incorrect <version> header get's picked up
+// On MSVC an incorrect <version> header gets picked up
 #if !defined(_MSC_VER) && __has_include(<version>)
 #include <version>
 #endif
@@ -306,11 +306,33 @@ struct MakeUnsafeStringSetLargerSize {
 
 #elif defined(_MSC_VER)
 
+// The condition under which the MSVC STL annotates strings for ASan.
+#if defined(_ANNOTATE_STRING) || !defined(_DISABLE_STRING_ANNOTATION)
+#ifdef __SANITIZE_ADDRESS__
+#define FOLLY_DETAIL_MSVC_ANNOTATE_STRING
+#elif defined(__clang__)
+#if __has_feature(address_sanitizer)
+#define FOLLY_DETAIL_MSVC_ANNOTATE_STRING
+#endif
+#endif
+#endif
+
 template <typename Tag, typename T, typename A, A Ptr_Eos>
 struct MakeUnsafeStringSetLargerSize {
   friend void unsafeStringSetLargerSizeImpl(
       std::basic_string<T>& s, std::size_t n) {
+#if _MSC_VER >= 1938 && defined(FOLLY_DETAIL_MSVC_ANNOTATE_STRING)
+    const std::size_t n0 = s.size();
+#endif
     (s.*Ptr_Eos)(n);
+#if _MSC_VER >= 1938 && defined(FOLLY_DETAIL_MSVC_ANNOTATE_STRING)
+    // The STL annotates only strings that outgrow the small-string buffer.
+    if (_Asan_string_should_annotate &&
+        s.capacity() > std::basic_string<T>().capacity()) {
+      __sanitizer_annotate_contiguous_container(
+          &s[0], &s[0] + s.capacity() + 1, &s[0] + n0 + 1, &s[0] + n + 1);
+    }
+#endif
   }
 };
 
@@ -455,6 +477,17 @@ void unsafeVectorSetLargerSize(std::vector<T>& v, std::size_t n) {
 
 #elif defined(_MSC_VER)
 
+// The condition under which the MSVC STL annotates vectors for ASan.
+#if defined(_ANNOTATE_VECTOR) || !defined(_DISABLE_VECTOR_ANNOTATION)
+#ifdef __SANITIZE_ADDRESS__
+#define FOLLY_DETAIL_MSVC_ANNOTATE_VECTOR
+#elif defined(__clang__)
+#if __has_feature(address_sanitizer)
+#define FOLLY_DETAIL_MSVC_ANNOTATE_VECTOR
+#endif
+#endif
+#endif
+
 template <
     typename Tag,
     typename T,
@@ -467,7 +500,16 @@ template <
 struct MakeUnsafeVectorSetLargerSize : std::vector<T> {
   friend void unsafeVectorSetLargerSizeImpl(std::vector<T>& v, std::size_t n) {
     // v._Mypair._Myval2._Mylast += (n - v.size());
-    ((v.*Ptr_Mypair).*Ptr_Myval2).*Ptr_Mylast += (n - v.size());
+    const std::size_t n0 = v.size();
+    ((v.*Ptr_Mypair).*Ptr_Myval2).*Ptr_Mylast += (n - n0);
+#if _MSC_VER >= 1932 && defined(FOLLY_DETAIL_MSVC_ANNOTATE_VECTOR)
+    // Visual Studio 2022 17.2 to 17.5 declare the two names below in std.
+    using namespace std;
+    if (_Asan_vector_should_annotate) {
+      __sanitizer_annotate_contiguous_container(
+          &v[0], &v[0] + v.capacity(), &v[0] + n0, &v[0] + n);
+    }
+#endif
   }
 };
 
@@ -490,6 +532,9 @@ struct MakeUnsafeVectorSetLargerSize : std::vector<T> {
 
 } // namespace detail
 } // namespace folly
+
+#undef FOLLY_DETAIL_MSVC_ANNOTATE_STRING
+#undef FOLLY_DETAIL_MSVC_ANNOTATE_VECTOR
 
 #if defined(FOLLY_DECLARE_VECTOR_RESIZE_WITHOUT_INIT)
 FOLLY_DECLARE_VECTOR_RESIZE_WITHOUT_INIT(char)
