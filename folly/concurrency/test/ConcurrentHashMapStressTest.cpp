@@ -96,9 +96,10 @@ TYPED_TEST_P(ConcurrentHashMapStressTest, StressTestReclamation) {
   // Stress node reclamation with many concurrent threads churning a single
   // segment. The count is kept modest because the SIMD table variant runs far
   // slower here than the bucket variant and must stay within the test runner's
-  // time budget.
+  // time budget. On macOS, 4096 workers and the main thread would exceed the
+  // default per-process limit of 4096 threads (kern.num_taskthreads).
   static constexpr uint64_t num_threads =
-      folly::kIsSanitize ? (1u << 10) : (1u << 12);
+      (folly::kIsSanitize || folly::kIsApple) ? (1u << 10) : (1u << 12);
   static constexpr uint64_t iters = 100;
   // Separately allocating the thread args would be costly. This cost can be
   // optimized by allocating them all together.
