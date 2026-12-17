@@ -119,6 +119,7 @@ fb_dirsync_cpp_library(
     apple_sdks = (IOS, APPLETVOS, MACOSX, WATCHOS),
     use_raw_headers = True,
     exported_deps = [
+        ":memory_resource",
         "//folly:traits",
     ],
 )

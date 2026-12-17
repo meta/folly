@@ -19,11 +19,13 @@
 #include <algorithm>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include <folly/Random.h>
 #include <folly/Traits.h>
+#include <folly/memory/MemoryResource.h>
 #include <folly/portability/GTest.h>
 
 #include <glog/logging.h>
@@ -313,6 +315,49 @@ TEST(UninitializedMemoryHacks, randomStringWChar) {
 TEST(UninitializedMemoryHacks, randomStringSChar) {
   testRandom<std::basic_string<char8_t>>();
 }
+
+#if FOLLY_HAS_MEMORY_RESOURCE
+
+template <>
+void check<std::pmr::string>(std::pmr::string& target) {
+  genericCheck(target);
+  EXPECT_EQ(target.c_str(), target.data());
+  EXPECT_EQ(target.c_str()[target.size()], '\0');
+}
+
+TEST(UninitializedMemoryHacks, simplePmrString) {
+  testSimple<std::pmr::string>();
+}
+
+TEST(UninitializedMemoryHacks, randomPmrString) {
+  testRandom<std::pmr::string>();
+}
+
+TEST(UninitializedMemoryHacks, pmrStringKeepsResource) {
+  std::pmr::monotonic_buffer_resource arena;
+  std::pmr::string target("abc", &arena);
+  folly::resizeWithoutInitialization(target, 100);
+  std::fill(target.begin() + 3, target.end(), 'x');
+  EXPECT_EQ(target.get_allocator().resource(), &arena);
+  EXPECT_EQ(std::string_view(target), "abc" + std::string(97, 'x'));
+  check(target);
+}
+
+#if defined(_LIBCPP_STRING) || \
+    (defined(_GLIBCXX_STRING) && _GLIBCXX_USE_CXX11_ABI)
+// The new chars keep the arena's bytes: no resize() fallback here.
+TEST(UninitializedMemoryHacks, pmrStringSkipsInitialization) {
+  std::vector<char> buffer(1024, 'Z');
+  std::pmr::monotonic_buffer_resource arena(
+      buffer.data(), buffer.size(), std::pmr::null_memory_resource());
+  std::pmr::string target(&arena);
+  target.reserve(100);
+  folly::resizeWithoutInitialization(target, 100);
+  EXPECT_EQ(target[50], 'Z');
+}
+#endif
+
+#endif // FOLLY_HAS_MEMORY_RESOURCE
 
 TEST(UninitializedMemoryHacks, randomVectorChar) {
   testRandom<std::vector<char>>();

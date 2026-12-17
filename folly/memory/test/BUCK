@@ -156,6 +156,7 @@ fb_dirsync_cpp_unittest(
         "fbsource//third-party/glog:glog",
         "//folly:random",
         "//folly:traits",
+        "//folly/memory:memory_resource",
         "//folly/memory:uninitialized_memory_hacks",
         "//folly/portability:gtest",
     ],

@@ -23,6 +23,7 @@
 #include <vector>
 
 #include <folly/Traits.h>
+#include <folly/memory/MemoryResource.h>
 
 // On MSVC an incorrect <version> header gets picked up
 #if !defined(_MSC_VER) && __has_include(<version>)
@@ -46,7 +47,11 @@ namespace detail {
 // declares, so that only those strings are detected.
 template <typename T, typename Alloc>
 inline constexpr bool is_string_resize_without_init_allocator_v =
-    std::is_same_v<Alloc, std::allocator<T>>;
+    std::is_same_v<Alloc, std::allocator<T>>
+#if FOLLY_HAS_MEMORY_RESOURCE
+    || std::is_same_v<Alloc, std::pmr::polymorphic_allocator<T>>
+#endif
+    ;
 
 template <typename T, typename Alloc>
 void unsafeStringSetLargerSize(
@@ -58,8 +63,8 @@ void unsafeVectorSetLargerSize(std::vector<T>& v, std::size_t n);
 /*
  * This file provides helper functions resizeWithoutInitialization()
  * that can resize containers without constructing or initializing new
- * elements.  Support is provided for std::basic_string, std::vector, and
- * any container that exposes resize_without_initialization().
+ * elements.  Support is provided for std::basic_string, std::pmr::basic_string,
+ * std::vector, and any container that exposes resize_without_initialization().
  *
  * IMPORTANT: These functions can be unsafe if used improperly.  If you
  * don't write to an element with index >= oldSize and < newSize, reading
@@ -362,9 +367,38 @@ struct MakeUnsafeStringSetLargerSize {
 } // namespace detail
 } // namespace folly
 
+// std::pmr::basic_string is not an extern template, so unlike
+// std::basic_string its setter needs no explicit instantiation. Where folly
+// has no access to the setter, the new chars are initialized.
+#if !FOLLY_HAS_MEMORY_RESOURCE
+#define FOLLY_DETAIL_DECLARE_PMR_STRING_RESIZE_WITHOUT_INIT(TYPE)
+#elif defined(FOLLY_DETAIL_DECLARE_STRING_RESIZE_WITHOUT_INIT)
+#define FOLLY_DETAIL_DECLARE_PMR_STRING_RESIZE_WITHOUT_INIT(TYPE) \
+  FOLLY_DETAIL_DECLARE_STRING_RESIZE_WITHOUT_INIT(                \
+      TYPE, std::pmr::polymorphic_allocator<TYPE>)
+#else
+#define FOLLY_DETAIL_DECLARE_PMR_STRING_RESIZE_WITHOUT_INIT(TYPE)         \
+  namespace folly {                                                       \
+  namespace detail {                                                      \
+  template <>                                                             \
+  inline void                                                             \
+  unsafeStringSetLargerSize<TYPE, std::pmr::polymorphic_allocator<TYPE>>( \
+      std::basic_string<                                                  \
+          TYPE,                                                           \
+          std::char_traits<TYPE>,                                         \
+          std::pmr::polymorphic_allocator<TYPE>> &                        \
+          s,                                                              \
+      std::size_t n) {                                                    \
+    s.resize(n);                                                          \
+  }                                                                       \
+  }                                                                       \
+  }
+#endif
+
 #if defined(FOLLY_DETAIL_DECLARE_STD_STRING_RESIZE_WITHOUT_INIT)
-#define FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT(TYPE) \
-  FOLLY_DETAIL_DECLARE_STD_STRING_RESIZE_WITHOUT_INIT(TYPE)
+#define FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT(TYPE)      \
+  FOLLY_DETAIL_DECLARE_STD_STRING_RESIZE_WITHOUT_INIT(TYPE) \
+  FOLLY_DETAIL_DECLARE_PMR_STRING_RESIZE_WITHOUT_INIT(TYPE)
 #endif
 
 #if defined(FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT)
