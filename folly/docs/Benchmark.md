@@ -314,6 +314,19 @@ negligible. At that point the time is collected, and the time per
 iteration is computed. As mentioned, the minimum time per iteration
 over all epochs is the final result.
 
+In the default `--bm_mode=best-of`, flags control this loop. Each
+epoch starts at `--bm_min_iters` iterations (default 1) and doubles
+the count, staying below `--bm_max_iters`, until one run takes at
+least `--bm_slice_usec` microseconds (default 1000, and never less
+than 100). A benchmark whose single iteration already takes that long
+runs only `--bm_min_iters` iterations per epoch, so raise
+`--bm_min_iters` to give it more; raise `--bm_slice_usec` for longer
+measurements. Epochs repeat until `--bm_max_trials` of them (default
+1000) have run or the benchmark has used `--bm_max_secs` seconds
+(default 1), checked after each epoch, so raising `--bm_max_secs`
+gives more epochs, not more iterations per epoch. `--bm_min_usec` is
+a deprecated alias for `--bm_slice_usec`.
+
 The timer function used is `clock_gettime` with the `CLOCK_REALTIME`
 clock id. Note that you must use a recent Linux kernel (2.6.38 or
 newer), otherwise the resolution of `CLOCK_REALTIME` is inadequate.
