@@ -116,11 +116,6 @@ Py_Weak(int) PyFrame_GetLasti(PyFrameObject*);
 
 // Runtime State
 Py_Weak(int) Py_IsInitialized(void);
-#if PY_VERSION_HEX >= 0x030d0000 // >= 3.13
-Py_Weak(int) Py_IsFinalizing(void);
-#else
-Py_Weak(int) _Py_IsFinalizing(void);
-#endif
 
 // Python Types
 Py_Weak(PyTypeObject) PyFrame_Type;
@@ -141,11 +136,6 @@ inline int PyFrame_GetLasti(PyFrameObject* frame) {
 }
 #endif
 
-#if PY_VERSION_HEX < 0x030d0000 // < 3.13
-inline int Py_IsFinalizing() {
-  return _Py_IsFinalizing();
-}
-#endif
 #endif // PYTHONCAPI_COMPAT
 
 namespace folly::python {
@@ -166,9 +156,7 @@ inline bool isLinked() {
 
 // The interpreter may be absent at runtime even where it is available at
 // build time; only consult the finalization state when linked.
-inline bool isFinalizing() {
-  return isLinked() && (Py_IsFinalizing() != 0);
-}
+bool isFinalizing();
 
 // This thread's attached thread state, or nullptr if it has none. Callers
 // that touch a particular object compare its interpreter themselves.

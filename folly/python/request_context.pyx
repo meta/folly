@@ -186,12 +186,12 @@ if sys.version_info >= (3, 14) or "+meta" in sys.version or "+fb" in sys.version
 
 cdef extern from "folly/python/Weak.h":
     PyThreadState* PyGILState_GetThisThreadState() nogil
-    int Py_IsFinalizing() nogil
     int Py_IsInitialized() nogil
 
 
 cdef extern from "folly/python/Weak.h" namespace "folly::python":
     bint isAttachedToInterpreter(int64_t interpreterId) nogil
+    bint isFinalizing() nogil
 
 
 cdef extern from "Python.h":
@@ -214,7 +214,7 @@ cdef void _setContextWatcher(const shared_ptr[RequestContext]& prev_ctx, const s
         # We already set the contextvar, so we don't need to do anything
         return
 
-    if not Py_IsInitialized() or Py_IsFinalizing():
+    if not Py_IsInitialized() or isFinalizing():
         # The python runtime is either not initialized after a finalize, or its currently finalizing
         return
 

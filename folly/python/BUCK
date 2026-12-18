@@ -537,6 +537,7 @@ fb_dirsync_cpp_library(
 fb_dirsync_cpp_library(
     # @autodeps-skip
     name = "weak",
+    srcs = ["Weak.cpp"],
     headers = [
         "Weak.h",
     ],

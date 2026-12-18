@@ -57,7 +57,7 @@ struct PyBufferData {
 // False when no executor is available any more, so the caller must fall back.
 bool scheduleDecref(const PyBufferData& py_data, PyObject* pyObject) {
   auto decref = [pyObject]() {
-    if (!Py_IsFinalizing()) {
+    if (!isFinalizing()) {
       PyGILState_STATE gil_state = PyGILState_Ensure();
       Py_DECREF(pyObject);
       PyGILState_Release(gil_state);
@@ -86,7 +86,7 @@ void releasePyBuffer(void* /* buf */, void* userData) {
   auto* pyObject = py_data->py_object;
   // First of all make sure python is not finalizing, in that case don't
   // bother taking care of memory the process is about to die anyway.
-  if (!Py_IsFinalizing()) {
+  if (!isFinalizing()) {
     // Only a thread attached to the interpreter that owns the object may
     // decref it inline. `PyGILState_Check()` cannot tell: CPython stops
     // checking once any subinterpreter has been created and then reports true

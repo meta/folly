@@ -131,6 +131,7 @@ add_custom_target(
 add_library(
   folly_python_cpp
   AsyncioExecutor.cpp
+  Weak.cpp
   error.cpp
   executor.cpp
   iobuf.cpp

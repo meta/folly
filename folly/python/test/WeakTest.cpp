@@ -31,7 +31,7 @@ TEST(WeakPython, isLinked) {
 TEST(WeakPython, isFinalizing) {
   // This should always be false, since we never finalize an interperter
   // And never SEGFAULT
-  EXPECT_EQ(false, folly::python::isLinked() && Py_IsFinalizing());
+  EXPECT_EQ(false, folly::python::isFinalizing());
 }
 
 TEST(WeakPython, noThreadStateWithoutInterpreter) {

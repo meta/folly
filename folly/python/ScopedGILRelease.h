@@ -85,7 +85,7 @@ class ScopedGILRelease {
     // to exit, so do not release then. The helper goes first because it is
     // the check that tolerates Python not being linked.
     return (attachedThreadState() != nullptr) && (Py_IsInitialized() != 0) &&
-        !Py_IsFinalizing();
+        !isFinalizing();
 #else
     // The helper cannot tell a thread attached through a thread state other
     // than its `PyGILState` one, which may release, from one that has
@@ -93,7 +93,7 @@ class ScopedGILRelease {
     // These checks keep releasing for the former and, once a subinterpreter
     // has existed, also accept the latter, which then fails in
     // `PyEval_SaveThread()`.
-    return isLinked() && (Py_IsInitialized() != 0) && !Py_IsFinalizing() &&
+    return isLinked() && (Py_IsInitialized() != 0) && !isFinalizing() &&
         (PyGILState_GetThisThreadState() != nullptr) &&
         (PyGILState_Check() != 0);
 #endif
