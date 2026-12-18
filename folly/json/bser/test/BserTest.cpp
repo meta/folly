@@ -230,5 +230,139 @@ TEST(Bser, MultiWidthHeaderRoundTrip) {
   }
 }
 
+TEST(Bser, RejectsNegativeArrayAndObjectCounts) {
+  // Array count = -1 (Int8(-1) = 0xff)
+  const uint8_t negArr[] = {0x00, 0x01, 0x03, 0x03, 0x00, 0x03, 0xff};
+  EXPECT_THROW(
+      folly::bser::parseBser(folly::ByteRange(negArr, sizeof(negArr))),
+      folly::bser::BserDecodeError);
+
+  // Array count = INT64_MIN (without a negative check, while (size-- > 0)
+  // triggers signed integer overflow UB on INT64_MIN - 1)
+  const uint8_t minInt64Arr[] = {
+      0x00,
+      0x01,
+      0x03,
+      0x0a,
+      0x00,
+      0x06,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x80,
+  };
+  EXPECT_THROW(
+      folly::bser::parseBser(
+          folly::ByteRange(minInt64Arr, sizeof(minInt64Arr))),
+      folly::bser::BserDecodeError);
+
+  // Object count = -1 (Int8(-1) = 0xff)
+  const uint8_t negObj[] = {0x00, 0x01, 0x03, 0x03, 0x01, 0x03, 0xff};
+  EXPECT_THROW(
+      folly::bser::parseBser(folly::ByteRange(negObj, sizeof(negObj))),
+      folly::bser::BserDecodeError);
+
+  // Object count = INT64_MIN (same signed integer overflow UB without check)
+  const uint8_t minInt64Obj[] = {
+      0x00,
+      0x01,
+      0x03,
+      0x0a,
+      0x01,
+      0x06,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x80,
+  };
+  EXPECT_THROW(
+      folly::bser::parseBser(
+          folly::ByteRange(minInt64Obj, sizeof(minInt64Obj))),
+      folly::bser::BserDecodeError);
+}
+
+TEST(Bser, RejectsOversizedArrayAndObjectCounts) {
+  // Array count = 127 with only 1 element byte remaining
+  const uint8_t hugeArr[] = {0x00, 0x01, 0x03, 0x04, 0x00, 0x03, 0x7f, 0x0a};
+  EXPECT_THROW(
+      folly::bser::parseBser(folly::ByteRange(hugeArr, sizeof(hugeArr))),
+      folly::bser::BserDecodeError);
+
+  // Array count = INT64_MAX with 0 element bytes remaining
+  const uint8_t maxInt64Arr[] = {
+      0x00,
+      0x01,
+      0x03,
+      0x0a,
+      0x00,
+      0x06,
+      0xff,
+      0xff,
+      0xff,
+      0xff,
+      0xff,
+      0xff,
+      0xff,
+      0x7f,
+  };
+  EXPECT_THROW(
+      folly::bser::parseBser(
+          folly::ByteRange(maxInt64Arr, sizeof(maxInt64Arr))),
+      folly::bser::BserDecodeError);
+
+  // Object count = 1 with only 3 bytes remaining (missing value tag)
+  const uint8_t truncObj[] = {
+      0x00, 0x01, 0x03, 0x06, 0x01, 0x03, 0x01, 0x02, 0x03, 0x00};
+  EXPECT_THROW(
+      folly::bser::parseBser(folly::ByteRange(truncObj, sizeof(truncObj))),
+      folly::bser::BserDecodeError);
+
+  // Object count = INT64_MAX with 0 bytes remaining (overflow-safe bound)
+  const uint8_t maxInt64Obj[] = {
+      0x00,
+      0x01,
+      0x03,
+      0x0a,
+      0x01,
+      0x06,
+      0xff,
+      0xff,
+      0xff,
+      0xff,
+      0xff,
+      0xff,
+      0xff,
+      0x7f,
+  };
+  EXPECT_THROW(
+      folly::bser::parseBser(
+          folly::ByteRange(maxInt64Obj, sizeof(maxInt64Obj))),
+      folly::bser::BserDecodeError);
+}
+
+TEST(Bser, EmptyAndMinimalCollectionsRoundTrip) {
+  folly::bser::serialization_opts opts;
+  const dynamic cases[] = {
+      dynamic::array(),
+      dynamic::array(nullptr),
+      dynamic::array(0),
+      dynamic::object(),
+      dynamic::object("", nullptr),
+      dynamic::object("", 0),
+  };
+  for (const auto& expected : cases) {
+    auto encoded = folly::bser::toBser(expected, opts);
+    EXPECT_EQ(expected, folly::bser::parseBser(encoded));
+  }
+}
+
 /* vim:ts=2:sw=2:et:
  */

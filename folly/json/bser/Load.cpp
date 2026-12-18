@@ -104,6 +104,14 @@ static std::string decodeString(Cursor& curs) {
 static dynamic decodeArray(Cursor& curs, size_t remaining_depth) {
   dynamic arr = dynamic::array();
   auto size = decodeInt(curs);
+  if (size < 0) {
+    throwDecodeError(curs, "array length must not be negative");
+  }
+  // Each array element consumes at least 1 byte (e.g. Null/True/False tag).
+  if (uint64_t(size) > std::numeric_limits<size_t>::max() ||
+      !curs.canAdvance(size_t(size))) {
+    throwDecodeError(curs, "not enough data for array elements");
+  }
   while (size-- > 0) {
     arr.push_back(parseBser(curs, remaining_depth));
   }
@@ -113,6 +121,17 @@ static dynamic decodeArray(Cursor& curs, size_t remaining_depth) {
 static dynamic decodeObject(Cursor& curs, size_t remaining_depth) {
   dynamic obj = dynamic::object;
   auto size = decodeInt(curs);
+  if (size < 0) {
+    throwDecodeError(curs, "object length must not be negative");
+  }
+  // Each object entry consumes at least 4 bytes: String tag (1), Int8 length
+  // tag and value (2), and value tag (1).
+  constexpr size_t kMinObjectEntryBytes = 4;
+  if (uint64_t(size) >
+          std::numeric_limits<size_t>::max() / kMinObjectEntryBytes ||
+      !curs.canAdvance(size_t(size) * kMinObjectEntryBytes)) {
+    throwDecodeError(curs, "not enough data for object entries");
+  }
   while (size-- > 0) {
     if ((BserType)curs.read<int8_t>() != BserType::String) {
       throwDecodeError(curs, "expected String");
