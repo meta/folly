@@ -136,7 +136,22 @@ struct PerThreadState {
   DSchedThreadId threadId{};
   AuxAct aux_act{};
 };
-using TLState = SingletonThreadLocal<PerThreadState>;
+struct TLState {
+  static PerThreadState& get() {
+    using STL = SingletonThreadLocal<PerThreadState>;
+    if (auto* state = STL::try_get()) {
+      return *state;
+    }
+    // Another thread-local's destructor (e.g. ~hazptr_tc) can get here after
+    // this state is destroyed; beforeThreadExit() already reset it, so idle is
+    // equivalent; recreating it would trip DCHECK(!dying())
+    if (threadlocal_detail::StaticMetaBase::dying()) {
+      static PerThreadState idle;
+      return idle;
+    }
+    return STL::get();
+  }
+};
 
 } // namespace
 
