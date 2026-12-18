@@ -1761,18 +1761,6 @@ SYNCHRONIZED_macro_is_deprecated {};
  * functions instead.  In the future it will be marked with a deprecation
  * attribute to emit build-time warnings, and then it will be removed entirely.
  *
- * Similar to SYNCHRONIZED, but only uses a read lock.
- */
-#define SYNCHRONIZED_CONST(...)            \
-  SYNCHRONIZED(                            \
-      FB_VA_GLUE(FB_ARG_1, (__VA_ARGS__)), \
-      std::as_const(FB_VA_GLUE(FB_ARG_2_OR_1, (__VA_ARGS__))))
-
-/**
- * NOTE: This API is deprecated.  Use lock(), wlock(), rlock() or the withLock
- * functions instead.  In the future it will be marked with a deprecation
- * attribute to emit build-time warnings, and then it will be removed entirely.
- *
  * Synchronizes two Synchronized objects (they may encapsulate
  * different data). Synchronization is done in increasing address of
  * object order, so there is no deadlock risk.
