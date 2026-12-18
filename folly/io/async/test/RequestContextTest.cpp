@@ -1778,7 +1778,7 @@ TEST_F(
   // even on a local-only context.
   struct NonClearableData : public RequestData {
     explicit NonClearableData(int v) : val(v) {}
-    bool hasCallback() override { return false; }
+    bool hasCallback() noexcept override { return false; }
     bool clearable() override { return false; }
     int val;
   };
@@ -1908,7 +1908,7 @@ TEST_F(RequestContextTest, CaptureFromOnSetPreservesConcurrentWrite) {
         const std::future<void>& written)
         : handle(handle), captured(captured), written(written) {}
 
-    bool hasCallback() override { return true; }
+    bool hasCallback() noexcept override { return true; }
 
     void onSet() override {
       captured.set_value(handle.capture());
@@ -2052,7 +2052,7 @@ TEST_F(
     TrackedData(int v, int* cleared, int* deleted)
         : value(v), clearedCount(cleared), deletedCount(deleted) {}
     ~TrackedData() override { ++(*deletedCount); }
-    bool hasCallback() override { return false; }
+    bool hasCallback() noexcept override { return false; }
     void onClear() override { ++(*clearedCount); }
   };
 
