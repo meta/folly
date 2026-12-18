@@ -93,7 +93,7 @@ class RequestData {
 
   // hasCallback() applies only to onSet() and onUnset().
   // onClear() is always executed exactly once.
-  virtual bool hasCallback() = 0;
+  virtual bool hasCallback() noexcept = 0;
   // Callback executed when setting RequestContext. Make sure your RequestData
   // instance overrides the hasCallback method to return true otherwise
   // the callback will not be executed
