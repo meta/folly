@@ -153,18 +153,16 @@ opt-level = "{}"
                 if override not in cargo_content:
                     new_content += override
 
-            if self.build_opts.fbsource_dir:
-                # Point to vendored crates.io if possible
-                try:
-                    from .facebook.rust import vendored_crates
+        if self.build_opts.fbsource_dir:
+            # Point to vendored crates.io if possible
+            try:
+                from .facebook.rust import vendored_crates
 
-                    new_content = vendored_crates(
-                        self.build_opts.fbsource_dir, new_content
-                    )
-                except ImportError:
-                    # This FB internal module isn't shippped to github,
-                    # so just rely on cargo downloading crates on it's own
-                    pass
+                new_content = vendored_crates(self.build_opts.fbsource_dir, new_content)
+            except ImportError:
+                # This FB internal module isn't shippped to github,
+                # so just rely on cargo downloading crates on it's own
+                pass
 
         if new_content != cargo_content:
             with open(cargo_config_file, "w") as f:

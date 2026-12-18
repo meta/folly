@@ -1,0 +1,27 @@
+# The SCIP to Glean converter, built with Cargo as Glean's GitHub CI builds
+# it. Buck and Cargo can disagree (for example on the Rust edition), so this
+# catches Cargo-only breaks before they reach GitHub.
+[manifest]
+name = glean-scip-to-glean
+fbsource_path = fbcode/glean/lang/scip/indexer/scip_to_glean
+shipit_project = facebookincubator/Glean
+
+[git]
+repo_url = https://github.com/facebookincubator/Glean.git
+
+[build]
+builder = cargo
+
+[cargo]
+workspace_dir = glean/lang/scip/indexer/scip_to_glean
+
+[shipit.pathmap]
+fbcode/glean/lang/scip/indexer/scip_to_glean = glean/lang/scip/indexer/scip_to_glean
+
+# Build against the crates vendored in fbsource, which can differ from the
+# versions pinned for GitHub.
+[shipit.strip]
+^fbcode/glean/lang/scip/indexer/scip_to_glean/Cargo\.lock$
+
+[dependencies.fbsource=on]
+rust
