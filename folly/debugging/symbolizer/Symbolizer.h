@@ -309,12 +309,7 @@ class SafeStackTracePrinter {
  *
  * NOT async-signal-safe.
  */
-std::string getStackTraceStr(StackTraceStrOptions options);
-
-/**
- * Same as getStackTraceStr({.show_full_info = showFullInfo, .skip = skip}).
- */
-std::string getStackTraceStr(bool showFullInfo = false, size_t skip = 0);
+std::string getStackTraceStr(StackTraceStrOptions options = {});
 
 /**
  * Gets the async stack trace for the current thread, skipping the top `skip`
@@ -339,12 +334,7 @@ std::vector<std::string> getSuspendedStackTraces();
 // Define these in the header, as headers are always available, but not all
 // platforms can link against the symbolizer library cpp sources.
 
-inline std::string getStackTraceStr(StackTraceStrOptions /*options*/) {
-  return "";
-}
-
-inline std::string getStackTraceStr(
-    bool /*showFullInfo*/ = false, size_t /*skip*/ = 0) {
+inline std::string getStackTraceStr(StackTraceStrOptions /*options*/ = {}) {
   return "";
 }
 
@@ -373,26 +363,13 @@ inline std::string getStackTraceStr(
  */
 template <size_t N>
 FOLLY_ALWAYS_INLINE std::string getStackTraceStr(
-    FrameArray<N>& fa, StackTraceStrOptions options);
+    FrameArray<N>& fa, StackTraceStrOptions options = {});
 
 template <size_t N>
 inline std::string getStackTraceStr(
     FrameArray<N>& fa, StackTraceStrOptions options) {
   return detail::getStackTraceStr(
       fa.addresses, fa.frames, fa.frameCount, options);
-}
-
-/**
- * Same as getStackTraceStr(fa, {.show_full_info = showFullInfo, .skip = skip}).
- */
-template <size_t N>
-FOLLY_ALWAYS_INLINE std::string getStackTraceStr(
-    FrameArray<N>& fa, bool showFullInfo = false, size_t skip = 0);
-
-template <size_t N>
-inline std::string getStackTraceStr(
-    FrameArray<N>& fa, bool showFullInfo, size_t skip) {
-  return getStackTraceStr(fa, {.show_full_info = showFullInfo, .skip = skip});
 }
 
 #if FOLLY_HAVE_SWAPCONTEXT

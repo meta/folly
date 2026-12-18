@@ -640,12 +640,6 @@ std::string getStackTraceStr(StackTraceStrOptions options) {
       getStackTrace<kMaxStackTraceDepth>, options);
 }
 
-std::string getStackTraceStr(bool showFullInfo, size_t skip) {
-  return getStackTraceStrImpl<kMaxStackTraceDepth>(
-      getStackTrace<kMaxStackTraceDepth>,
-      {.show_full_info = showFullInfo, .skip = skip});
-}
-
 std::string getAsyncStackTraceStr(size_t skip) {
   return getStackTraceStrImpl<kMaxStackTraceDepth>(
       getAsyncStackTraceSafe<kMaxStackTraceDepth>, {.skip = skip});
