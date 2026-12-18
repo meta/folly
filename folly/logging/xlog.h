@@ -671,13 +671,13 @@ FOLLY_EXPORT FOLLY_ALWAYS_INLINE bool xlogFirstNExactImpl(std::size_t n) {
   namespace folly {                                                          \
   namespace detail {                                                         \
   namespace custom {                                                         \
-  namespace {                                                                \
   struct xlog_correct_usage;                                                 \
   static_assert(                                                             \
       ::std::is_same<                                                        \
           xlog_correct_usage,                                                \
           ::folly::detail::custom::xlog_correct_usage>::value,               \
       "XLOG_SET_CATEGORY_NAME() should not be used within namespace scope"); \
+  namespace {                                                                \
   XLOG_SET_CATEGORY_CHECK                                                    \
   consteval inline StringPiece getXlogCategoryName(StringPiece, int) {       \
     return category;                                                         \
@@ -1030,8 +1030,15 @@ namespace detail {
  * implementation of the following functions and variables.
  */
 namespace custom {
-namespace {
+/*
+ * XLOG_SET_CATEGORY_NAME() redeclares this to check that it is used at global
+ * scope. It stays outside the unnamed namespace: when this header is imported
+ * as a C++20 header unit, the header unit's unnamed namespace and the
+ * importing file's are different namespaces, so a name in both is ambiguous.
+ */
 struct xlog_correct_usage;
+
+namespace {
 
 /**
  * The default getXlogCategoryName() function.
