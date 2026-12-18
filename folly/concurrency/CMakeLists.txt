@@ -62,6 +62,7 @@ folly_add_library(
     folly_container_heterogeneous_access
     folly_lang_align
     folly_lang_exception
+    folly_lang_safe_assert
     folly_optional
     folly_scope_guard
     folly_synchronization_hazptr

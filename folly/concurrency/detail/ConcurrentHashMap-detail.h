@@ -18,15 +18,21 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <new>
+#include <tuple>
+#include <utility>
 
 #include <folly/ScopeGuard.h>
 #include <folly/container/HeterogeneousAccess.h>
 #include <folly/container/detail/F14Mask.h>
 #include <folly/lang/Align.h>
 #include <folly/lang/Exception.h>
+#include <folly/lang/SafeAssert.h>
 #include <folly/synchronization/Hazptr.h>
 
 #if FOLLY_AARCH64 && FOLLY_F14_CRC_INTRINSIC_AVAILABLE
@@ -49,9 +55,13 @@ namespace detail {
 
 namespace concurrenthashmap {
 
-template <typename Class, typename ValueType, typename Allocator>
+template <
+    typename Class,
+    typename ValueType,
+    typename Allocator,
+    size_t MinAlignment = 1>
 class alignas(alignof(ValueType)) AlignedStorage {
-  struct alignas(alignof(Class)) Dummy {};
+  struct alignas(std::max(alignof(Class), MinAlignment)) Dummy {};
 
   using DummyAllocator =
       typename std::allocator_traits<Allocator>::template rebind_alloc<Dummy>;
@@ -358,19 +368,18 @@ class alignas(64) BucketTable {
         (isPowTwo(max_size_) &&
          (folly::popcount(max_size_ - 1) + ShardBits <= 32)));
     auto buckets = Buckets::create(initial_buckets, cohort);
-    buckets_.store(buckets, std::memory_order_release);
+    packed_buckets_.store(
+        packBuckets(buckets, initial_buckets), std::memory_order_release);
     load_factor_nodes_ =
         to_integral(static_cast<float>(initial_buckets) * load_factor_);
-    bucket_count_.store(initial_buckets, std::memory_order_relaxed);
   }
 
   ~BucketTable() {
-    auto buckets = buckets_.load(std::memory_order_relaxed);
+    auto const [buckets, count] = loadBucketsAndCount();
     // To catch use-after-destruction bugs in user code.
-    buckets_.store(nullptr, std::memory_order_release);
+    packed_buckets_.store(nullptr, std::memory_order_release);
     // We can delete and not retire() here, since users must have
     // their own synchronization around destruction.
-    auto count = bucket_count_.load(std::memory_order_relaxed);
     buckets->unlink_and_reclaim_nodes(count);
     buckets->destroy(count);
   }
@@ -419,13 +428,12 @@ class alignas(64) BucketTable {
 
   // Must hold lock.
   void rehash(size_t bucket_count, hazptr_obj_cohort<Atom>* cohort) {
-    auto oldcount = bucket_count_.load(std::memory_order_relaxed);
+    auto const [buckets, oldcount] = loadBucketsAndCount();
     // bucket_count must be a power of 2
     DCHECK_EQ(bucket_count & (bucket_count - 1), 0);
     if (bucket_count <= oldcount) {
       return; // Rehash only if expanding.
     }
-    auto buckets = buckets_.load(std::memory_order_relaxed);
     DCHECK(buckets); // Use-after-destruction by user.
     auto newbuckets = Buckets::create(bucket_count, cohort);
     load_factor_nodes_ =
@@ -468,13 +476,9 @@ class alignas(64) BucketTable {
       }
     }
 
-    auto oldbuckets = buckets_.load(std::memory_order_relaxed);
-    DCHECK(oldbuckets); // Use-after-destruction by user.
-    seqlock_.fetch_add(1, std::memory_order_release);
-    bucket_count_.store(bucket_count, std::memory_order_release);
-    buckets_.store(newbuckets, std::memory_order_release);
-    seqlock_.fetch_add(1, std::memory_order_release);
-    oldbuckets->retire(concurrenthashmap::HazptrTableDeleter(oldcount));
+    packed_buckets_.store(
+        packBuckets(newbuckets, bucket_count), std::memory_order_release);
+    buckets->retire(concurrenthashmap::HazptrTableDeleter(oldcount));
   }
 
   template <typename K>
@@ -505,8 +509,7 @@ class alignas(64) BucketTable {
     {
       std::lock_guard g(m_);
 
-      size_t bcount = bucket_count_.load(std::memory_order_relaxed);
-      auto buckets = buckets_.load(std::memory_order_relaxed);
+      auto const [buckets, bcount] = loadBucketsAndCount();
       DCHECK(buckets); // Use-after-destruction by user.
       auto idx = getIdx(bcount, h);
       auto head = &buckets->array()[idx]();
@@ -559,10 +562,12 @@ class alignas(64) BucketTable {
     Buckets* buckets;
     {
       std::lock_guard g(m_);
-      bcount = bucket_count_.load(std::memory_order_relaxed);
+      auto const snapshot = loadBucketsAndCount();
+      buckets = snapshot.buckets;
+      bcount = snapshot.count;
       auto newbuckets = Buckets::create(bcount, cohort);
-      buckets = buckets_.load(std::memory_order_relaxed);
-      buckets_.store(newbuckets, std::memory_order_release);
+      packed_buckets_.store(
+          packBuckets(newbuckets, bcount), std::memory_order_release);
       clearSize();
     }
     DCHECK(buckets); // Use-after-destruction by user.
@@ -572,8 +577,7 @@ class alignas(64) BucketTable {
   void max_load_factor(float factor) {
     std::lock_guard g(m_);
     load_factor_ = factor;
-    load_factor_nodes_ =
-        bucket_count_.load(std::memory_order_relaxed) * load_factor_;
+    load_factor_nodes_ = loadBucketsAndCount().count * load_factor_;
   }
 
   FOLLY_ALWAYS_INLINE Iterator cbegin() {
@@ -589,19 +593,30 @@ class alignas(64) BucketTable {
   Iterator cend() { return Iterator(nullptr); }
 
  private:
+  // The tag must encode every exponent from zero to the count width minus one.
+  static constexpr size_t kBucketAlignment =
+      std::bit_ceil(size_t{std::numeric_limits<size_t>::digits});
+  static constexpr std::uintptr_t kBucketCountMask = kBucketAlignment - 1;
   using BucketRoot = hazptr_root<Node, Atom>;
   class Buckets
       : public hazptr_obj_base<
             Buckets,
             Atom,
             concurrenthashmap::HazptrTableDeleter>,
-        public AlignedStorage<Buckets, BucketRoot, Allocator> {
+        public AlignedStorage<
+            Buckets,
+            BucketRoot,
+            Allocator,
+            kBucketAlignment> {
     Buckets() = default;
     ~Buckets() = default;
 
    public:
     static Buckets* create(size_t count, hazptr_obj_cohort<Atom>* cohort) {
       auto* buf = Buckets::allocate(count);
+      FOLLY_SAFE_CHECK(
+          (reinterpret_cast<std::uintptr_t>(buf) & kBucketCountMask) == 0,
+          "ConcurrentHashMap bucket allocation is under-aligned");
       auto* buckets = new (buf) Buckets();
       DCHECK(cohort);
       buckets->set_cohort_tag(cohort); // defined in hazptr_obj
@@ -728,17 +743,41 @@ class alignas(64) BucketTable {
   uint64_t getIdx(size_t bucket_count, size_t hash) {
     return (hash >> ShardBits) & (bucket_count - 1);
   }
+  static Buckets* packBuckets(Buckets* buckets, size_t count) noexcept {
+    DCHECK(isPowTwo(count));
+    auto const address = reinterpret_cast<std::uintptr_t>(buckets);
+    auto const exponent = static_cast<std::uintptr_t>(std::countr_zero(count));
+    return reinterpret_cast<Buckets*>(address | exponent);
+  }
+
+  static Buckets* untagBuckets(Buckets* packed) noexcept {
+    return reinterpret_cast<Buckets*>(
+        reinterpret_cast<std::uintptr_t>(packed) & ~kBucketCountMask);
+  }
+
+  struct BucketSnapshot {
+    Buckets* buckets;
+    size_t count;
+  };
+
+  static BucketSnapshot unpackBuckets(Buckets* packed) noexcept {
+    auto const exponent =
+        reinterpret_cast<std::uintptr_t>(packed) & kBucketCountMask;
+    return {untagBuckets(packed), size_t{1} << exponent};
+  }
+
+  BucketSnapshot loadBucketsAndCount() const noexcept {
+    return unpackBuckets(packed_buckets_.load(std::memory_order_relaxed));
+  }
+
   void getBucketsAndCount(
       size_t& bcount, Buckets*& buckets, hazptr_holder<Atom>& hazptr) {
-    while (true) {
-      auto seqlock = seqlock_.load(std::memory_order_acquire);
-      bcount = bucket_count_.load(std::memory_order_acquire);
-      buckets = hazptr.protect(buckets_);
-      auto seqlock2 = seqlock_.load(std::memory_order_acquire);
-      if (!(seqlock & 1) && (seqlock == seqlock2)) {
-        break;
-      }
-    }
+    // Protect the allocation address, but validate the entire packed word.
+    auto* const packed = hazptr.protect(
+        packed_buckets_, [](Buckets* p) noexcept { return untagBuckets(p); });
+    auto const snapshot = unpackBuckets(packed);
+    buckets = snapshot.buckets;
+    bcount = snapshot.count;
     DCHECK(buckets) << "Use-after-destruction by user.";
   }
 
@@ -754,8 +793,7 @@ class alignas(64) BucketTable {
       Args&&... args) {
     std::unique_lock g(m_);
 
-    size_t bcount = bucket_count_.load(std::memory_order_relaxed);
-    auto buckets = buckets_.load(std::memory_order_relaxed);
+    auto [buckets, bcount] = loadBucketsAndCount();
     // Check for rehash needed for DOES_NOT_EXIST
     if (size() >= load_factor_nodes_ &&
         (type == InsertType::DOES_NOT_EXIST ||
@@ -765,8 +803,9 @@ class alignas(64) BucketTable {
         throw_exception<std::bad_alloc>();
       }
       rehash(bcount << 1, cohort);
-      buckets = buckets_.load(std::memory_order_relaxed);
-      bcount = bucket_count_.load(std::memory_order_relaxed);
+      auto const snapshot = loadBucketsAndCount();
+      buckets = snapshot.buckets;
+      bcount = snapshot.count;
     }
 
     DCHECK(buckets) << "Use-after-destruction by user.";
@@ -833,9 +872,10 @@ class alignas(64) BucketTable {
       rehash(bcount << 1, cohort);
 
       // Reload correct bucket.
-      buckets = buckets_.load(std::memory_order_relaxed);
+      auto const snapshot = loadBucketsAndCount();
+      buckets = snapshot.buckets;
+      bcount = snapshot.count;
       DCHECK(buckets); // Use-after-destruction by user.
-      bcount <<= 1;
       hazbuckets.reset_protection(buckets);
       idx = getIdx(bcount, h);
       head = &buckets->array()[idx]();
@@ -866,10 +906,8 @@ class alignas(64) BucketTable {
   Atom<size_t> size_{0};
   size_t const max_size_;
 
-  // Fields needed for read-only access, on separate cacheline.
-  alignas(64) Atom<Buckets*> buckets_{nullptr};
-  std::atomic<uint64_t> seqlock_{0};
-  Atom<size_t> bucket_count_;
+  // Read-side table metadata, on a separate cache line.
+  alignas(64) Atom<Buckets*> packed_buckets_{nullptr};
 };
 
 } // namespace bucket

@@ -67,6 +67,7 @@ fb_dirsync_cpp_library(
         "//folly/container/detail:f14_mask",
         "//folly/lang:align",
         "//folly/lang:exception",
+        "//folly/lang:safe_assert",
         "//folly/synchronization:hazptr",
     ],
 )

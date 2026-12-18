@@ -222,6 +222,36 @@ TYPED_TEST_P(ConcurrentHashMapTest, MapResizeTest) {
   foomap.reserve(0);
 }
 
+TEST(ConcurrentHashMapScalarTest, IteratorKeepsOriginalBucketsAcrossReserve) {
+  using Map = ConcurrentHashMap<
+      unsigned,
+      unsigned,
+      std::hash<unsigned>,
+      std::equal_to<unsigned>,
+      std::allocator<uint8_t>,
+      0>;
+  Map map(4);
+  const std::vector<Map::key_type> expected{0, 1, 2, 3};
+  for (auto key : expected) {
+    ASSERT_TRUE(map.insert(key, key + 1).second);
+  }
+
+  auto original = map.cbegin();
+  map.reserve(128);
+  for (auto key : expected) {
+    auto current = map.find(key);
+    ASSERT_NE(current, map.cend());
+    EXPECT_EQ(current->second, key + 1);
+  }
+
+  std::vector<Map::key_type> visited;
+  for (; original != map.cend(); ++original) {
+    visited.push_back(original->first);
+  }
+  std::sort(visited.begin(), visited.end());
+  EXPECT_EQ(visited, expected);
+}
+
 TYPED_TEST_P(ConcurrentHashMapTest, ReserveTest) {
   CHM<uint64_t, uint64_t> foomap;
   int64_t insert_count = 0;
