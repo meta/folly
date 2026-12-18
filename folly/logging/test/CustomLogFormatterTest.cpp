@@ -432,6 +432,15 @@ TEST(CustomLogFormatter, validFormatStringsEdgeCases) {
       formatMsg("{{{L}}}", LogLevel::ERR, "msg", "file", "fun", 99));
 }
 
+TEST(CustomLogFormatterTest, RejectsExcessiveWidthModifier) {
+  EXPECT_THROW(
+      CustomLogFormatter("{L:1000000000}", false), std::invalid_argument);
+  EXPECT_THROW(
+      CustomLogFormatter("{L:.1000000000}", false), std::invalid_argument);
+  // Reasonable widths remain accepted.
+  EXPECT_NO_THROW(CustomLogFormatter("{L:16}", false));
+}
+
 int main(int argc, char* argv[]) {
   testing::InitGoogleTest(&argc, argv);
   folly::Init init(&argc, &argv);

@@ -132,6 +132,7 @@ void CustomLogFormatter::parseFormatString(StringPiece input) {
   std::string output;
   output.reserve(input.size());
   const char* varNameStart = nullptr;
+  std::size_t modifierNumber = 0;
 
   enum StateEnum {
     LITERAL,
@@ -203,6 +204,7 @@ void CustomLogFormatter::parseFormatString(StringPiece input) {
           // continue processing literals.
           if (*p == ':') {
             state = FMT_MODIFIERS;
+            modifierNumber = 0;
           } else {
             state = LITERAL;
           }
@@ -211,7 +213,19 @@ void CustomLogFormatter::parseFormatString(StringPiece input) {
       // In case we have started processing a format modifier (after :)
       case FMT_MODIFIERS:
         // Modifiers are just copied as is and are not considered to determine
-        // the estimatedWidth.
+        // the estimatedWidth. Bound numeric width/precision specifiers so a
+        // crafted format such as "{L:1000000000}" cannot trigger gigabyte-scale
+        // allocations on every log message.
+        if (*p >= '0' && *p <= '9') {
+          constexpr size_t kMaxFormatModifierWidth = 1024;
+          modifierNumber = modifierNumber * 10 + static_cast<size_t>(*p - '0');
+          if (modifierNumber > kMaxFormatModifierWidth) {
+            throw std::invalid_argument(
+                "CustomLogFormatter: format width/precision exceeds limit");
+          }
+        } else {
+          modifierNumber = 0;
+        }
         output.append(p, 1);
         if (*p == '}') {
           state = LITERAL;

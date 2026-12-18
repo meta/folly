@@ -470,9 +470,37 @@ LogCategory* LoggerDB::getOrCreateCategoryLocked(
     return it->second.get();
   }
 
-  StringPiece parentName = LogName::getParent(name);
-  LogCategory* parent = getOrCreateCategoryLocked(loggersByName, parentName);
-  return createCategoryLocked(loggersByName, name, parent);
+  // Enforce an absolute hierarchy depth cap (not just missing segments) so
+  // callers cannot construct arbitrarily deep category trees in incremental
+  // steps across multiple calls.
+  constexpr size_t kMaxCategoryDepth = 256;
+  size_t totalDepth = 0;
+  for (StringPiece probe = name; !probe.empty();
+       probe = LogName::getParent(probe)) {
+    if (++totalDepth > kMaxCategoryDepth) {
+      throw std::invalid_argument(
+          "LoggerDB: log category nesting depth exceeds limit");
+    }
+  }
+
+  std::vector<StringPiece> pending;
+  StringPiece cur = name;
+  LogCategory* parent = nullptr;
+  while (true) {
+    pending.push_back(cur);
+    StringPiece parentName = LogName::getParent(cur);
+    auto parentIt = loggersByName.find(parentName);
+    if (parentIt != loggersByName.end()) {
+      parent = parentIt->second.get();
+      break;
+    }
+    cur = parentName;
+  }
+
+  for (auto rit = pending.rbegin(); rit != pending.rend(); ++rit) {
+    parent = createCategoryLocked(loggersByName, *rit, parent);
+  }
+  return parent;
 }
 
 LogCategory* LoggerDB::createCategoryLocked(

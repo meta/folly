@@ -202,3 +202,31 @@ TEST(LoggerDB, contextCallbackConcurrentAddAndRead) {
     reader.join();
   }
 }
+
+TEST(LoggerDBTest, DeeplyNestedCategoryDoesNotStackOverflow) {
+  LoggerDB db{LoggerDB::TESTING};
+  std::string deepName;
+  deepName.reserve(200000);
+  for (int i = 0; i < 100000; ++i) {
+    if (i > 0) {
+      deepName.push_back('.');
+    }
+    deepName.push_back('a');
+  }
+  EXPECT_THROW(db.getCategory(deepName), std::invalid_argument);
+
+  // Incremental creation past the absolute depth cap must also be rejected.
+  std::string step1;
+  for (int i = 0; i < 200; ++i) {
+    if (i > 0) {
+      step1.push_back('.');
+    }
+    step1.push_back('b');
+  }
+  ASSERT_NE(db.getCategory(step1), nullptr);
+  std::string step2 = step1;
+  for (int i = 0; i < 100; ++i) {
+    step2.append(".b");
+  }
+  EXPECT_THROW(db.getCategory(step2), std::invalid_argument);
+}
