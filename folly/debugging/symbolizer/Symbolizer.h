@@ -39,6 +39,18 @@
 namespace folly {
 namespace symbolizer {
 
+/// StackTraceStrOptions
+///
+/// Options for getStackTraceStr. A struct, so that callers name the options
+/// they set: show_full_info and skip convert to each other, so positional
+/// arguments can be swapped silently.
+struct StackTraceStrOptions {
+  /// Include file names and line numbers, when available.
+  bool show_full_info = false;
+  /// Skip the top `skip` frames.
+  size_t skip = 0;
+};
+
 /**
  * Get stack trace into a given FrameArray, return true on success (and
  * set frameCount to the actual frame count, which may be > N) and false
@@ -63,8 +75,7 @@ std::string getStackTraceStr(
     const uintptr_t* addresses,
     SymbolizedFrame* frames,
     size_t frameCount,
-    bool showFullInfo,
-    size_t skip = 0);
+    StackTraceStrOptions options);
 } // namespace detail
 
 // Always inline these functions; they don't do much, and unittests rely
@@ -292,15 +303,16 @@ class SafeStackTracePrinter {
 #if FOLLY_HAVE_ELF && FOLLY_HAVE_DWARF
 
 /**
- * Gets the stack trace for the current thread, skipping the top `skip` frames,
- * and returns a string representation. Convenience function meant for
- * debugging and logging. Empty string indicates stack trace functionality
- * is not available.
+ * Gets the stack trace for the current thread and returns a string
+ * representation. Convenience function meant for debugging and logging. Empty
+ * string indicates stack trace functionality is not available.
  *
  * NOT async-signal-safe.
- * @param showFullInfo If true, include file names and line numbers (when
- * available).
- * @param skip Skip the top `skip` frames.
+ */
+std::string getStackTraceStr(StackTraceStrOptions options);
+
+/**
+ * Same as getStackTraceStr({.show_full_info = showFullInfo, .skip = skip}).
  */
 std::string getStackTraceStr(bool showFullInfo = false, size_t skip = 0);
 
@@ -327,6 +339,10 @@ std::vector<std::string> getSuspendedStackTraces();
 // Define these in the header, as headers are always available, but not all
 // platforms can link against the symbolizer library cpp sources.
 
+inline std::string getStackTraceStr(StackTraceStrOptions /*options*/) {
+  return "";
+}
+
 inline std::string getStackTraceStr(
     bool /*showFullInfo*/ = false, size_t /*skip*/ = 0) {
   return "";
@@ -345,8 +361,7 @@ inline std::string getStackTraceStr(
     const uintptr_t* /*addresses*/,
     SymbolizedFrame* /*frames*/,
     size_t /*frameCount*/,
-    bool /*showFullInfo*/,
-    size_t /*skip*/) {
+    StackTraceStrOptions /*options*/) {
   return "";
 }
 } // namespace detail
@@ -358,13 +373,26 @@ inline std::string getStackTraceStr(
  */
 template <size_t N>
 FOLLY_ALWAYS_INLINE std::string getStackTraceStr(
+    FrameArray<N>& fa, StackTraceStrOptions options);
+
+template <size_t N>
+inline std::string getStackTraceStr(
+    FrameArray<N>& fa, StackTraceStrOptions options) {
+  return detail::getStackTraceStr(
+      fa.addresses, fa.frames, fa.frameCount, options);
+}
+
+/**
+ * Same as getStackTraceStr(fa, {.show_full_info = showFullInfo, .skip = skip}).
+ */
+template <size_t N>
+FOLLY_ALWAYS_INLINE std::string getStackTraceStr(
     FrameArray<N>& fa, bool showFullInfo = false, size_t skip = 0);
 
 template <size_t N>
 inline std::string getStackTraceStr(
     FrameArray<N>& fa, bool showFullInfo, size_t skip) {
-  return detail::getStackTraceStr(
-      fa.addresses, fa.frames, fa.frameCount, showFullInfo, skip);
+  return getStackTraceStr(fa, {.show_full_info = showFullInfo, .skip = skip});
 }
 
 #if FOLLY_HAVE_SWAPCONTEXT

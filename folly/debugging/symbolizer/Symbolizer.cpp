@@ -600,13 +600,6 @@ void SafeStackTracePrinter::printStackTrace(bool symbolize) {
 namespace {
 constexpr size_t kMaxStackTraceDepth = 100;
 
-// A struct, so that each caller names the options it sets: show_full_info and
-// skip convert to each other, so positional arguments can be swapped silently.
-struct StackTraceStrOptions {
-  bool show_full_info = false;
-  size_t skip = 0;
-};
-
 template <size_t N, typename StackTraceFunc>
 std::string getStackTraceStrImpl(
     StackTraceFunc func, StackTraceStrOptions options) {
@@ -616,11 +609,7 @@ std::string getStackTraceStrImpl(
     return "";
   } else {
     return detail::getStackTraceStr(
-        addresses.addresses,
-        addresses.frames,
-        addresses.frameCount,
-        options.show_full_info,
-        options.skip);
+        addresses.addresses, addresses.frames, addresses.frameCount, options);
   }
 }
 } // namespace
@@ -630,22 +619,26 @@ std::string getStackTraceStr(
     const uintptr_t* addresses,
     SymbolizedFrame* frames,
     size_t frameCount,
-    bool showFullInfo,
-    size_t skip) {
-  if (frameCount == 0 || skip >= frameCount) {
+    StackTraceStrOptions options) {
+  if (frameCount == 0 || options.skip >= frameCount) {
     return {};
   }
 
   LocationInfoMode mode =
-      showFullInfo ? LocationInfoMode::FULL : LocationInfoMode::FAST;
+      options.show_full_info ? LocationInfoMode::FULL : LocationInfoMode::FAST;
   Symbolizer symbolizer(/*cache=*/nullptr, mode, getSharedSymbolCache(mode));
   symbolizer.symbolize(addresses, frames, frameCount);
 
   StringSymbolizePrinter printer;
-  printer.println(frames + skip, frameCount - skip);
+  printer.println(frames + options.skip, frameCount - options.skip);
   return printer.str();
 }
 } // namespace detail
+
+std::string getStackTraceStr(StackTraceStrOptions options) {
+  return getStackTraceStrImpl<kMaxStackTraceDepth>(
+      getStackTrace<kMaxStackTraceDepth>, options);
+}
 
 std::string getStackTraceStr(bool showFullInfo, size_t skip) {
   return getStackTraceStrImpl<kMaxStackTraceDepth>(
