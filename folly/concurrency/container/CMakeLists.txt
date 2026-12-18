@@ -69,4 +69,5 @@ folly_add_library(
   EXPORTED_DEPS
     ${GLOG_LIBRARIES}
     folly_lang_bits
+    folly_synchronization_atomic_ref
 )

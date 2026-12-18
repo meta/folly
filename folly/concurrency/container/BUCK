@@ -74,5 +74,6 @@ fb_dirsync_cpp_library(
     exported_deps = [
         "fbsource//third-party/glog:glog",
         "//folly/lang:bits",
+        "//folly/synchronization:atomic_ref",
     ],
 )

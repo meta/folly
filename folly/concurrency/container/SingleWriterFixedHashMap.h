@@ -17,9 +17,12 @@
 #pragma once
 
 #include <atomic>
+#include <cstring>
 #include <new>
+#include <type_traits>
 
 #include <folly/lang/Bits.h>
+#include <folly/synchronization/AtomicRef.h>
 
 #include <glog/logging.h>
 
@@ -71,15 +74,13 @@ class SingleWriterFixedHashMap {
 
   /// Elem
   class Elem {
-    std::atomic<State> state_;
+    alignas(std::atomic<State>) State state_;
     Key key_;
-    std::atomic<Value> value_;
+    alignas(std::atomic<Value>) Value value_;
 
    public:
-    Elem() : state_(State::EMPTY) {}
-
     FOLLY_ALWAYS_INLINE State state() const {
-      return state_.load(std::memory_order_acquire);
+      return folly::atomic_ref(state_).load(std::memory_order_acquire);
     }
 
     FOLLY_ALWAYS_INLINE bool valid() const { return state() == State::VALID; }
@@ -87,19 +88,29 @@ class SingleWriterFixedHashMap {
     FOLLY_ALWAYS_INLINE Key key() const { return key_; }
 
     FOLLY_ALWAYS_INLINE Value value() const {
-      return value_.load(std::memory_order_relaxed);
+      return folly::atomic_ref(value_).load(std::memory_order_relaxed);
     }
 
     void setKey(Key key) { key_ = key; }
 
     void setValue(Value value) {
-      value_.store(value, std::memory_order_relaxed);
+      folly::atomic_ref(value_).store(value, std::memory_order_relaxed);
     }
 
-    void setValid() { state_.store(State::VALID, std::memory_order_release); }
+    void setValid() {
+      folly::atomic_ref(state_).store(State::VALID, std::memory_order_release);
+    }
 
-    void erase() { state_.store(State::TOMBSTONE, std::memory_order_release); }
+    void erase() {
+      folly::atomic_ref(state_).store(
+          State::TOMBSTONE, std::memory_order_release);
+    }
   }; // Elem
+
+  static_assert(std::is_trivially_default_constructible_v<Elem>);
+  static_assert(std::is_trivially_copyable_v<Elem>);
+  // clearElem() relies on zeroed memory being EMPTY.
+  static_assert(static_cast<uint8_t>(State::EMPTY) == 0);
 
   // Maximum capacity that fits in inline storage.
   static constexpr size_t kInlineCapacity = 4;
@@ -123,7 +134,7 @@ class SingleWriterFixedHashMap {
     if (o.empty()) {
       return;
     }
-    initElem();
+    allocElem();
     if (capacity_ == o.capacity_ &&
         (o.used_ < o.capacity_ || o.size() == o.capacity_)) {
       std::memcpy(
@@ -134,6 +145,7 @@ class SingleWriterFixedHashMap {
       setSize(o.size());
       return;
     }
+    clearElem();
     for (size_t i = 0; i < o.capacity_; ++i) {
       Elem& e = o.elem_[i];
       if (e.valid()) {
@@ -239,15 +251,24 @@ class SingleWriterFixedHashMap {
 
  private:
   void initElem() {
+    allocElem();
+    clearElem();
+  }
+
+  void allocElem() {
     if (capacity_ > kInlineCapacity) {
       elem_ = new Elem[capacity_];
       return;
     }
     auto* storage = reinterpret_cast<Elem*>(inlineStorage_);
     for (size_t i = 0; i < capacity_; ++i) {
-      ::new (static_cast<void*>(storage + i)) Elem();
+      ::new (static_cast<void*>(storage + i)) Elem;
     }
     elem_ = std::launder(storage);
+  }
+
+  void clearElem() {
+    std::memset(static_cast<void*>(elem_), 0, capacity_ * sizeof(Elem));
   }
 
   FOLLY_ALWAYS_INLINE size_t hash(Key key) const {
