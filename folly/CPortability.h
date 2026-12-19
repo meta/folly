@@ -284,6 +284,29 @@
 #define FOLLY_GNU_ATTR_NODEBUG
 #endif
 
+/// FOLLY_UNINITIALIZED
+///
+/// Opts one local variable out of automatic initialization, such as
+/// `-ftrivial-auto-var-init` in Clang and GCC 12+ or InitAll in MSVC, in C and
+/// C++. Use it only where the variable is provably written before any read.
+/// Put it at the start of the declaration: `FOLLY_UNINITIALIZED char buf[256];`
+/// Expands to nothing where the compiler has no such opt-out.
+#if defined(__has_attribute)
+#if __has_attribute(__uninitialized__)
+#define FOLLY_UNINITIALIZED __attribute__((__uninitialized__))
+#endif
+#endif
+#ifndef FOLLY_UNINITIALIZED
+#if defined(_MSC_VER) && !defined(__clang__)
+#define FOLLY_UNINITIALIZED                                 \
+  __pragma(warning(push)) __pragma(warning(disable : 4845)) \
+      __declspec(no_init_all)                               \
+      __pragma(warning(pop))
+#else
+#define FOLLY_UNINITIALIZED
+#endif
+#endif
+
 // An attribute for marking symbols as weak, if supported
 #if FOLLY_HAVE_WEAK_SYMBOLS
 #define FOLLY_ATTR_WEAK __attribute__((__weak__))
