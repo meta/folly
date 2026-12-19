@@ -22,7 +22,9 @@
 #include <folly/portability/GTest.h>
 #include <folly/synchronization/test/Barrier.h>
 
+#include <array>
 #include <atomic>
+#include <cstdint>
 #include <iomanip>
 #include <thread>
 
@@ -31,6 +33,12 @@ DEFINE_int32(reps, 10, "number of reps");
 DEFINE_int32(ops, 1000000, "number of operations per rep");
 
 using SWFHM = folly::SingleWriterFixedHashMap<int, int>;
+
+using WideKeyMap =
+    folly::SingleWriterFixedHashMap<std::array<char, 120>, uint32_t>;
+static_assert(WideKeyMap::elemSize() == 128);
+static_assert(WideKeyMap::elemAlignment() == 128);
+static_assert(alignof(WideKeyMap) == WideKeyMap::elemAlignment());
 
 void basic_test() {
   SWFHM m(32);

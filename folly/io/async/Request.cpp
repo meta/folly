@@ -141,11 +141,23 @@ struct RequestContext::State::Combined : hazptr_obj_base<Combined> {
   static constexpr size_t kInitialCapacity = 4;
   static constexpr size_t kSlackReciprocal = 4; // unused >= 1/4 capacity
 
+  using RequestDataMap = SingleWriterFixedHashMap<RequestToken, RequestData*>;
+  using CallbackDataMap = SingleWriterFixedHashMap<RequestData*, int>;
+
+  static_assert(
+      sizeof(void*) != 8 ||
+      (RequestDataMap::elemSize() == 16 &&
+       RequestDataMap::elemAlignment() == 16));
+  static_assert(
+      sizeof(void*) != 8 ||
+      (CallbackDataMap::elemSize() == 16 &&
+       CallbackDataMap::elemAlignment() == 16));
+
   // This must be optimized for lookup, its hot path is getContextData
   // Efficiency of copying the container also matters in setShallowCopyContext
-  SingleWriterFixedHashMap<RequestToken, RequestData*> requestData_;
+  RequestDataMap requestData_;
   // This must be optimized for iteration, its hot path is setContext
-  SingleWriterFixedHashMap<RequestData*, int> callbackData_;
+  CallbackDataMap callbackData_;
   // Vector of cleared data. Accessed only sequentially by writers.
   std::vector<std::pair<RequestToken, RequestData*>> cleared_;
 

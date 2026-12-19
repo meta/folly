@@ -72,40 +72,52 @@ class SingleWriterFixedHashMap {
 
   enum class State : uint8_t { EMPTY, VALID, TOMBSTONE };
 
+  struct ElemLayout {
+    Key key;
+    alignas(std::atomic<State>) State state;
+    alignas(std::atomic<Value>) Value value;
+  };
+
+  // Align power-of-two slots to their size without increasing the stride.
+  static constexpr size_t kElemAlignment = folly::isPowTwo(sizeof(ElemLayout))
+      ? sizeof(ElemLayout)
+      : alignof(ElemLayout);
+
   /// Elem
-  class Elem {
-    alignas(std::atomic<State>) State state_;
-    Key key_;
-    alignas(std::atomic<Value>) Value value_;
+  class alignas(kElemAlignment) Elem {
+    ElemLayout data_;
 
    public:
     FOLLY_ALWAYS_INLINE State state() const {
-      return folly::atomic_ref(state_).load(std::memory_order_acquire);
+      return folly::atomic_ref(data_.state).load(std::memory_order_acquire);
     }
 
     FOLLY_ALWAYS_INLINE bool valid() const { return state() == State::VALID; }
 
-    FOLLY_ALWAYS_INLINE Key key() const { return key_; }
+    FOLLY_ALWAYS_INLINE Key key() const { return data_.key; }
 
     FOLLY_ALWAYS_INLINE Value value() const {
-      return folly::atomic_ref(value_).load(std::memory_order_relaxed);
+      return folly::atomic_ref(data_.value).load(std::memory_order_relaxed);
     }
 
-    void setKey(Key key) { key_ = key; }
+    void setKey(Key key) { data_.key = key; }
 
     void setValue(Value value) {
-      folly::atomic_ref(value_).store(value, std::memory_order_relaxed);
+      folly::atomic_ref(data_.value).store(value, std::memory_order_relaxed);
     }
 
     void setValid() {
-      folly::atomic_ref(state_).store(State::VALID, std::memory_order_release);
+      folly::atomic_ref(data_.state)
+          .store(State::VALID, std::memory_order_release);
     }
 
     void erase() {
-      folly::atomic_ref(state_).store(
-          State::TOMBSTONE, std::memory_order_release);
+      folly::atomic_ref(data_.state)
+          .store(State::TOMBSTONE, std::memory_order_release);
     }
   }; // Elem
+
+  static_assert(sizeof(Elem) == sizeof(ElemLayout));
 
   static_assert(std::is_trivially_default_constructible_v<Elem>);
   static_assert(std::is_trivially_copyable_v<Elem>);
@@ -123,6 +135,10 @@ class SingleWriterFixedHashMap {
 
  public:
   class Iterator;
+
+  static constexpr size_t elemSize() noexcept { return sizeof(Elem); }
+
+  static constexpr size_t elemAlignment() noexcept { return alignof(Elem); }
 
   explicit SingleWriterFixedHashMap(size_t capacity)
       : capacity_(folly::nextPowTwo(capacity)) {}
