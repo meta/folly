@@ -411,6 +411,35 @@ BENCHMARK(fast_map_64) {
   }
 }
 
+TEST(AtomicUnorderedInsertMap, OverflowingCapacityAndBadLoadFactorRejected) {
+  // With uint64_t IndexType, avail == 1ULL << 62. For sizeof(Slot) == 32,
+  // capacity == (1ULL << 59) + 128 passes capacity <= avail, but
+  // sizeof(Slot) * capacity wraps modulo 2^64 to 4096 bytes before
+  // zeroFillSlots() writes across numSlots_ (~5.7e17) slots.
+  using Map64 = AtomicUnorderedInsertMap<
+      int64_t,
+      int64_t,
+      std::hash<int64_t>,
+      std::equal_to<int64_t>,
+      false,
+      std::atomic,
+      uint64_t>;
+  EXPECT_THROW((Map64(size_t{1} << 59, 1.0f)), std::bad_alloc);
+  EXPECT_THROW((Map64(10, 0.0f)), std::invalid_argument);
+  EXPECT_THROW((Map64(10, -0.5f)), std::invalid_argument);
+  EXPECT_THROW(
+      (Map64(10, std::numeric_limits<float>::quiet_NaN())),
+      std::invalid_argument);
+}
+
+TEST(AtomicUnorderedInsertMap, MaxSizeAtIndexLimitStillRejected) {
+  // maxSize == 1 << 30 was rejected before this hardening; it must stay
+  // rejected instead of building a map with no slack slots.
+  EXPECT_THROW(
+      (AtomicUnorderedInsertMap<int, int>(size_t{1} << 30)),
+      std::invalid_argument);
+}
+
 int main(int argc, char** argv) {
   testing::InitGoogleTest(&argc, argv);
   folly::gflags::ParseCommandLineFlags(&argc, &argv, true);

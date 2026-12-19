@@ -206,16 +206,33 @@ struct AtomicUnorderedInsertMap {
       float maxLoadFactor = 0.8f,
       const Allocator& alloc = Allocator())
       : allocator_(alloc) {
-    size_t capacity = size_t(maxSize / std::min(1.0f, maxLoadFactor) + 128);
-    size_t avail = size_t{1} << (8 * sizeof(IndexType) - 2);
-    if (capacity > avail && maxSize < avail) {
-      // we'll do our best
-      capacity = avail;
+    if (!(maxLoadFactor > 0.0f)) {
+      throw std::invalid_argument(
+          "AtomicUnorderedInsertMap maxLoadFactor must be positive");
     }
-    if (capacity < maxSize || capacity > avail) {
+    size_t avail = size_t{1} << (8 * sizeof(IndexType) - 2);
+    // maxSize == avail was rejected before too: it leaves no slack slots.
+    if (maxSize >= avail) {
       throw std::invalid_argument(
           "AtomicUnorderedInsertMap capacity must fit in IndexType with 2 bits "
           "left over");
+    }
+    const double effLoadFactor =
+        std::min(1.0, static_cast<double>(maxLoadFactor));
+    const double rawCap = static_cast<double>(maxSize) / effLoadFactor + 128.0;
+    size_t capacity = (rawCap >= static_cast<double>(avail))
+        ? avail
+        : std::min(avail, static_cast<size_t>(rawCap));
+    if (capacity < maxSize) {
+      throw std::invalid_argument(
+          "AtomicUnorderedInsertMap capacity must fit in IndexType with 2 bits "
+          "left over");
+    }
+    constexpr size_t kMaxAllocSlots =
+        std::numeric_limits<size_t>::max() / sizeof(Slot);
+    constexpr size_t kMaxMaskSlots = std::numeric_limits<size_t>::max() / 4;
+    if (capacity > kMaxAllocSlots || capacity > kMaxMaskSlots) {
+      throw std::bad_alloc();
     }
 
     numSlots_ = capacity;
