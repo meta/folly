@@ -148,7 +148,7 @@ class TaskPromiseBase : public BasePromise<> {
   friend class folly::coro::TaskWithExecutor;
 
   template <typename>
-  friend class folly::coro::Task;
+  friend class folly::coro::movable_task;
 
   friend coroutine_handle<ScopeExitTaskPromiseBase> tag_invoke(
       cpo_t<co_attachScopeExit> /*unused*/,
@@ -170,7 +170,7 @@ class TaskPromiseCrtpBase
  public:
   using StorageType = detail::lift_lvalue_reference_t<T>;
 
-  Task<T> get_return_object() noexcept;
+  movable_task<T> get_return_object() noexcept;
 
   void unhandled_exception() noexcept {
     result_.emplaceException(exception_wrapper{current_exception()});
@@ -602,9 +602,9 @@ class [[nodiscard]] TaskWithExecutor {
     return Awaiter{std::exchange(coro_, {})};
   }
 
-  std::pair<Task<T>, Executor::KeepAlive<>> unwrap() && {
+  std::pair<movable_task<T>, Executor::KeepAlive<>> unwrap() && {
     auto executor = std::move(coro_.promise().executor_);
-    Task<T> task{std::exchange(coro_, {})};
+    movable_task<T> task{std::exchange(coro_, {})};
     return {std::move(task), std::move(executor)};
   }
 
@@ -614,9 +614,10 @@ class [[nodiscard]] TaskWithExecutor {
     auto [task, taskExecutor] = std::move(taskWithExecutor).unwrap();
     return ViaIfAsyncAwaitable<TaskWithExecutor>(
         std::move(executor),
-        co_withExecutor(std::move(taskExecutor), [](Task<T> t) -> Task<T> {
-          co_yield co_result(co_await co_awaitTry(std::move(t)));
-        }(std::move(task))));
+        co_withExecutor(
+            std::move(taskExecutor), [](movable_task<T> t) -> movable_task<T> {
+              co_yield co_result(co_await co_awaitTry(std::move(t)));
+            }(std::move(task))));
   }
 
   friend TaskWithExecutor co_withCancellation(
@@ -640,13 +641,13 @@ class [[nodiscard]] TaskWithExecutor {
     return std::move(task);
   }
 
-  using folly_private_task_without_executor_t = Task<T>;
+  using folly_private_task_without_executor_t = movable_task<T>;
   // See comment in `Task`, or use `safe_task_with_executor` instead.
   template <safe_alias>
   using folly_private_safe_alias_t = safe_alias_constant<safe_alias::unsafe>;
 
  private:
-  friend class Task<T>;
+  friend class movable_task<T>;
 
   explicit TaskWithExecutor(handle_t coro) noexcept : coro_(coro) {}
 
@@ -701,7 +702,7 @@ class [[nodiscard]] TaskWithExecutor {
 ///
 /// @refcode folly/docs/examples/folly/coro/Task.cpp
 template <typename T>
-class FOLLY_CORO_TASK_ATTRS Task {
+class FOLLY_CORO_TASK_ATTRS movable_task {
  public:
   using promise_type = detail::TaskPromise<T>;
   using StorageType = typename promise_type::StorageType;
@@ -726,24 +727,24 @@ class FOLLY_CORO_TASK_ATTRS Task {
   }
 
  public:
-  Task(const Task& t) = delete;
+  movable_task(const movable_task& t) = delete;
 
   /// Create a Task, invalidating the original Task in the process.
-  Task(Task&& t) noexcept : coro_(std::exchange(t.coro_, {})) {}
+  movable_task(movable_task&& t) noexcept : coro_(std::exchange(t.coro_, {})) {}
 
   /// @private
-  ~Task() {
+  ~movable_task() {
     if (coro_) {
       coro_.destroy();
     }
   }
 
-  Task& operator=(Task t) noexcept {
+  movable_task& operator=(movable_task t) noexcept {
     swap(t);
     return *this;
   }
 
-  void swap(Task& t) noexcept { std::swap(coro_, t.coro_); }
+  void swap(movable_task& t) noexcept { std::swap(coro_, t.coro_); }
 
   /// Specify the executor that this task should execute on:
   ///   co_withExecutor(executor, std::move(task))
@@ -753,7 +754,7 @@ class FOLLY_CORO_TASK_ATTRS Task {
   /// @returns a new TaskWithExecutor object, which represents the existing Task
   /// bound to an executor
   friend TaskWithExecutor<T> co_withExecutor(
-      Executor::KeepAlive<> executor, Task task) noexcept {
+      Executor::KeepAlive<> executor, movable_task task) noexcept {
     task.setExecutor(std::move(executor));
     DCHECK(task.coro_);
     return std::move(task).asTaskWithExecutor();
@@ -788,31 +789,32 @@ class FOLLY_CORO_TASK_ATTRS Task {
   }
 
   friend auto co_viaIfAsync(
-      Executor::KeepAlive<> executor, Task<T>&& t) noexcept {
+      Executor::KeepAlive<> executor, movable_task<T>&& t) noexcept {
     DCHECK(t.coro_);
     // Child task inherits the awaiting task's executor
     t.setExecutor(std::move(executor));
     return Awaiter{std::exchange(t.coro_, {})};
   }
 
-  friend Task co_withCancellation(
-      const folly::CancellationToken& cancelToken, Task&& task) noexcept {
+  friend movable_task co_withCancellation(
+      const folly::CancellationToken& cancelToken,
+      movable_task&& task) noexcept {
     DCHECK(task.coro_);
     task.coro_.promise().setCancellationToken(cancelToken);
     return std::move(task);
   }
 
-  friend Task co_withCancellation(
-      folly::CancellationToken&& cancelToken, Task&& task) noexcept {
+  friend movable_task co_withCancellation(
+      folly::CancellationToken&& cancelToken, movable_task&& task) noexcept {
     DCHECK(task.coro_);
     task.coro_.promise().setCancellationToken(std::move(cancelToken));
     return std::move(task);
   }
 
   template <typename F, typename... A, typename F_, typename... A_>
-  friend Task tag_invoke(
+  friend movable_task tag_invoke(
       tag_t<co_invoke_fn> /*unused*/,
-      tag_t<Task, F, A...> /*unused*/,
+      tag_t<movable_task, F, A...> /*unused*/,
       F_ f,
       A_... a) {
     // skipping std::invoke helps clang to elide a memory allocation
@@ -917,7 +919,7 @@ class FOLLY_CORO_TASK_ATTRS Task {
     handle_t coro_;
   };
 
-  Task(handle_t coro) noexcept : coro_(coro) {}
+  movable_task(handle_t coro) noexcept : coro_(coro) {}
 
   handle_t coro_;
 };
@@ -925,23 +927,23 @@ class FOLLY_CORO_TASK_ATTRS Task {
 /// Make a task that trivially returns a value.
 /// @param t value to be returned by the Task
 template <class T>
-Task<T> makeTask(T t) {
+movable_task<T> makeTask(T t) {
   co_return t;
 }
 
 /// Make a Task that trivially returns with no return value.
-inline Task<void> makeTask() {
+inline movable_task<void> makeTask() {
   co_return;
 }
 /// Same as makeTask(). See Unit
-inline Task<void> makeTask(Unit /*unused*/) {
+inline movable_task<void> makeTask(Unit /*unused*/) {
   co_return;
 }
 
 /// Make a Task that will trivially yield an Exception.
 /// @param ew an exception_wrapper object
 template <class T>
-Task<T> makeErrorTask(exception_wrapper ew) {
+movable_task<T> makeErrorTask(exception_wrapper ew) {
   co_yield co_error(std::move(ew));
 }
 
@@ -950,18 +952,18 @@ Task<T> makeErrorTask(exception_wrapper ew) {
 /// @param t the Try to convert into a Task
 /// @returns a Task that will yield the Try's value or exception.
 template <class T>
-Task<drop_unit_t<T>> makeResultTask(Try<T> t) {
+movable_task<drop_unit_t<T>> makeResultTask(Try<T> t) {
   co_yield co_result(std::move(t));
 }
 
 template <typename Promise, typename T>
-inline Task<T>
+inline movable_task<T>
 detail::TaskPromiseCrtpBase<Promise, T>::get_return_object() noexcept {
   // Watch out: When used with `TaskWrapper`, this relies on "practically safe"
   // UB wherein this handle is only valid because `TaskPromise` and the true
   // "wrapper promise" of the wrapper coro coincide in layout exactly.
   // Documented in `TaskPromiseWrapperBase::is_promise_type_punning_safe`.
-  return Task<T>{
+  return movable_task<T>{
       coroutine_handle<Promise>::from_promise(*static_cast<Promise*>(this))};
 }
 

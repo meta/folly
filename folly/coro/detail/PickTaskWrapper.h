@@ -17,6 +17,7 @@
 #pragma once
 
 #include <folly/Portability.h>
+#include <folly/coro/Task-fwd.h>
 #include <folly/lang/SafeAlias-fwd.h>
 
 /// For functions-of-coros, like `timeout()` or `collectAll()`, we want the
@@ -34,11 +35,6 @@
 #if FOLLY_HAS_COROUTINES
 
 namespace folly::coro {
-
-template <typename T>
-class Task;
-template <typename T>
-class TaskWithExecutor;
 
 template <safe_alias, typename>
 class safe_task;

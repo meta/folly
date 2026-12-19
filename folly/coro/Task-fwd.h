@@ -22,17 +22,18 @@
 
 namespace folly::coro {
 
+/// `movable_task` is a coroutine whose task can be moved, stored, and awaited
+/// later.  Prefer `now_task` when callers `co_await` the coroutine right away;
+/// see `Task.h`.
 template <typename T = void>
-class Task;
+class movable_task;
+
+/// `Task` is the deprecated name for `movable_task`. DO NOT USE IN NEW CODE.
+template <typename T = void>
+using Task = movable_task<T>;
 
 template <typename T = void>
 class TaskWithExecutor;
-
-/// `movable_task` is the preferred name for `Task`: a coroutine whose task can
-/// be moved, stored, and awaited later.  Prefer `now_task` when callers
-/// `co_await` the coroutine right away; see `Task.h`.
-template <typename T = void>
-using movable_task = Task<T>;
 
 template <typename T = void>
 using movable_task_with_executor = TaskWithExecutor<T>;
