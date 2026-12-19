@@ -8,8 +8,7 @@ get_filename_component(
   _FB_FETCH_FBCODE_BUILDER_DIR "${CMAKE_CURRENT_LIST_DIR}" DIRECTORY
 )
 
-# For CI that builds against its dependencies' code on main rather than their
-# pins. ShipIt exports the projects within minutes of each other, but
+# ShipIt exports the projects within minutes of each other, but
 # deps/github_hashes is refreshed about once a day, so a change that
 # spans projects can break a pinned build until then. ShipIt also dates each
 # exported commit with the time its fbsource commit landed, the same in every
@@ -18,8 +17,32 @@ get_filename_component(
 set(
   FB_FETCH_AS_OF ""
   CACHE STRING
-  "Fetch git dependencies' branches as they were at this time, such as git log -1 --format=%cI or now, ignoring deps/github_hashes"
+  "Fetch git dependencies as of this time (e.g. git log -1 --format=%cI or now). Set OFF to use the shipped pins."
 )
+
+# Opt in at the top level. Keep the timestamp out of the cache so reconfiguring
+# after updating the checkout picks up the new commit. An archive may be
+# unpacked inside another repository, whose timestamp doesn't apply.
+function(fb_fetch_as_of_head)
+  if(NOT CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR OR
+     NOT FB_FETCH_AS_OF STREQUAL "" OR NOT EXISTS "${PROJECT_SOURCE_DIR}/.git")
+    return()
+  endif()
+  find_package(Git QUIET)
+  if(GIT_FOUND)
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" log -1 --format=%cI
+      WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+      OUTPUT_VARIABLE timestamp
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET
+      RESULT_VARIABLE result
+    )
+    if(result EQUAL 0)
+      set(FB_FETCH_AS_OF "${timestamp}" PARENT_SCOPE)
+    endif()
+  endif()
+endfunction()
 
 # For a build behind a mirror of the archives the manifests pin. CMake tries
 # each prefix, followed by /<sha256> of the archive, before the manifest's own
@@ -258,7 +281,10 @@ function(fb_fetch_from_manifest name manifest)
         set(branch main)
       endif()
       set(rev "${branch}")
-      if(FB_FETCH_AS_OF)
+      # A local source override needs no history lookup, even when offline.
+      string(TOUPPER "${name}" upper)
+      if(FB_FETCH_AS_OF AND NOT FETCHCONTENT_SOURCE_DIR_${upper} AND
+         NOT FETCHCONTENT_FULLY_DISCONNECTED)
         _fb_fetch_commit_as_of(rev ${name} "${repo_url}" "${branch}")
       endif()
     endif()
