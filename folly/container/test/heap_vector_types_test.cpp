@@ -65,6 +65,11 @@ struct OneAtATimePolicy {
 
 template <typename T>
 struct CountingAllocator : std::allocator<T> {
+  CountingAllocator() = default;
+  // MSVC's debug containers build a rebound allocator from this one.
+  template <typename U>
+  /* implicit */ CountingAllocator(const CountingAllocator<U>&) noexcept {}
+
   T* allocate(std::size_t n) {
     nAllocations += 1;
     return std::allocator<T>::allocate(n);
