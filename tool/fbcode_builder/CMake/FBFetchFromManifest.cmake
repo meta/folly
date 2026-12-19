@@ -109,33 +109,72 @@ function(fb_manifest_download manifest args urls)
 endfunction()
 
 # Sets <out> to the last commit on <branch> of <repo_url> at or before
-# FB_FETCH_AS_OF, which a clone of the branch's commits alone can tell. A later
-# configure with the same time reuses the answer.
+# FB_FETCH_AS_OF. A later configure with the same time reuses the answer
+# from the remote.
 function(_fb_fetch_commit_as_of out name repo_url branch)
+  find_package(Git REQUIRED)
   string(TOLOWER "${name}" lower)
-  set(key "${repo_url} ${branch} ${FB_FETCH_AS_OF}")
-  if(NOT _FB_FETCH_AS_OF_${lower}_KEY STREQUAL key)
-    find_package(Git REQUIRED)
-    set(history "${CMAKE_BINARY_DIR}/CMakeFiles/fb_fetch_${lower}_history")
-    file(REMOVE_RECURSE "${history}")
+  string(TOUPPER "${name}" upper)
+  # A different repository is a new download, even with updates disconnected.
+  # Compare the configured URL before Git applies any insteadOf rewrites.
+  set(checkout "${FETCHCONTENT_BASE_DIR}/${lower}-src")
+  set(disconnected FALSE)
+  if(EXISTS "${checkout}/.git" AND
+     (FETCHCONTENT_UPDATES_DISCONNECTED OR FETCHCONTENT_UPDATES_DISCONNECTED_${upper}))
     execute_process(
-      COMMAND
-        "${GIT_EXECUTABLE}" clone --quiet --bare --filter=tree:0
-        --single-branch --branch "${branch}" "${repo_url}" "${history}"
+      COMMAND "${GIT_EXECUTABLE}" -C "${checkout}" config --local
+              --get-regexp "^remote[.].+[.]url$"
       RESULT_VARIABLE result
+      OUTPUT_VARIABLE remotes
+      OUTPUT_STRIP_TRAILING_WHITESPACE
     )
+    if(NOT result EQUAL 0)
+      message(FATAL_ERROR "git couldn't read the remotes in ${checkout}.")
+    endif()
+    string(REPLACE "\n" ";" remotes "${remotes}")
+    foreach(entry IN LISTS remotes)
+      if(entry MATCHES "^remote[.]([^ ]+)[.]url (.*)$" AND
+         CMAKE_MATCH_2 STREQUAL repo_url)
+        set(disconnected TRUE)
+        set(ref "refs/remotes/${CMAKE_MATCH_1}/${branch}")
+        break()
+      endif()
+    endforeach()
+  endif()
+
+  set(key "${repo_url} ${branch} ${FB_FETCH_AS_OF}")
+  if(_FB_FETCH_AS_OF_${lower}_KEY STREQUAL key)
+    set(commit "${_FB_FETCH_AS_OF_${lower}}")
+  else()
+    if(disconnected)
+      # HEAD may be detached at an older commit than the remote-tracking branch.
+      set(history "${checkout}")
+    else()
+      set(clone_dir "${CMAKE_BINARY_DIR}/CMakeFiles/fb_fetch_${lower}_history")
+      set(history "${clone_dir}")
+      set(ref "${branch}")
+      file(REMOVE_RECURSE "${clone_dir}")
+      execute_process(
+        COMMAND
+          "${GIT_EXECUTABLE}" clone --quiet --bare --filter=tree:0
+          --single-branch --branch "${branch}" "${repo_url}" "${clone_dir}"
+        RESULT_VARIABLE result
+      )
+    endif()
     set(commit "")
     if(result EQUAL 0)
       execute_process(
         COMMAND
           "${GIT_EXECUTABLE}" -C "${history}" rev-list -1
-          "--before=${FB_FETCH_AS_OF}" "${branch}"
+          "--before=${FB_FETCH_AS_OF}" "${ref}"
         RESULT_VARIABLE result
         OUTPUT_VARIABLE commit
         OUTPUT_STRIP_TRAILING_WHITESPACE
       )
     endif()
-    file(REMOVE_RECURSE "${history}")
+    if(NOT disconnected)
+      file(REMOVE_RECURSE "${clone_dir}")
+    endif()
     if(NOT result EQUAL 0)
       message(
         FATAL_ERROR "git couldn't read ${name}'s ${branch} from ${repo_url}."
@@ -148,10 +187,27 @@ function(_fb_fetch_commit_as_of out name repo_url branch)
         "${repo_url}."
       )
     endif()
-    set(_FB_FETCH_AS_OF_${lower} "${commit}" CACHE INTERNAL "")
-    set(_FB_FETCH_AS_OF_${lower}_KEY "${key}" CACHE INTERNAL "")
+    # The local branch may be behind. Check again when updates are enabled.
+    if(NOT disconnected)
+      set(_FB_FETCH_AS_OF_${lower} "${commit}" CACHE INTERNAL "")
+      set(_FB_FETCH_AS_OF_${lower}_KEY "${key}" CACHE INTERNAL "")
+    endif()
   endif()
-  set(${out} "${_FB_FETCH_AS_OF_${lower}}" PARENT_SCOPE)
+  # Before 3.27, FetchContent skips disconnected updates even if GIT_TAG changed.
+  if(disconnected AND CMAKE_VERSION VERSION_LESS 3.27)
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" -C "${checkout}" rev-parse HEAD
+      OUTPUT_VARIABLE head
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+    if(NOT head STREQUAL commit)
+      message(FATAL_ERROR
+        "Updating ${name} to ${commit} while disconnected requires CMake 3.27 "
+        "or newer. This is CMake ${CMAKE_VERSION}. Enable updates or upgrade CMake."
+      )
+    endif()
+  endif()
+  set(${out} "${commit}" PARENT_SCOPE)
 endfunction()
 
 # Adds to the build, as <name>, the dependency that getdeps' <manifest> pins,
@@ -164,6 +220,7 @@ endfunction()
 # time. An archive is tried from each FB_FETCH_ARCHIVE_MIRRORS prefix before
 # its own URL. Further arguments go to FetchContent_Declare().
 function(fb_fetch_from_manifest name manifest)
+  include(FetchContent)
   fb_manifest_value(${manifest} git repo_url repo_url)
   fb_manifest_value(${manifest} build subdir subdir)
   set(branch "")
@@ -274,7 +331,6 @@ function(fb_fetch_from_manifest name manifest)
     string(APPEND CMAKE_C_FLAGS " -w")
     string(APPEND CMAKE_CXX_FLAGS " -w")
   endif()
-  include(FetchContent)
   FetchContent_Declare(${name} ${source} ${ARGN} ${exclude})
   # CMAKE_REQUIRED_* configure this project's check_*() calls, and a
   # subproject inherits them. An imported target such as Threads::Threads is

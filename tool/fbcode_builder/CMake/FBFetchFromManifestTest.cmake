@@ -1,6 +1,6 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
-# Checks of FBFetchFromManifest.cmake that need no project:
+# Checks of FBFetchFromManifest.cmake:
 #
 #   cmake -P FBFetchFromManifestTest.cmake
 #
@@ -29,6 +29,7 @@ endif()
 if(NOT tmp)
   set(tmp "/tmp")
 endif()
+file(TO_CMAKE_PATH "${tmp}" tmp)
 string(RANDOM LENGTH 8 token)
 set(scratch "${tmp}/fb_fetch_from_manifest_test_${token}")
 file(MAKE_DIRECTORY "${scratch}/manifests")
@@ -159,14 +160,10 @@ check("queried: urls" "${urls}"
 check("queried: args" "${args}"
       "URL;${urls};URL_HASH;SHA256=${hash};DOWNLOAD_NAME;queried-3.4.tar.gz")
 
-# A case whose verdict is the configure's own stop runs in its own cmake -P: a
-# FATAL_ERROR ends the script that raises it, so this script cannot read it.
 set(here "${CMAKE_CURRENT_LIST_DIR}")
-function(check_child what body stops expected)
-  set(file "${scratch}/child.cmake")
-  file(WRITE "${file}" "${body}")
+function(check_command what stops expected)
   execute_process(
-    COMMAND "${CMAKE_COMMAND}" -P "${file}"
+    COMMAND "${CMAKE_COMMAND}" ${ARGN}
     RESULT_VARIABLE code
     OUTPUT_VARIABLE out
     ERROR_VARIABLE err
@@ -185,6 +182,14 @@ function(check_child what body stops expected)
             "${what}:\n  got      '${out}${err}'\n  expected a match of '${expected}'")
   endif()
   math(EXPR checks "${checks} + 1")
+  set(checks "${checks}" PARENT_SCOPE)
+endfunction()
+
+# A FATAL_ERROR ends the script that raises it, so run those checks separately.
+function(check_child what body stops expected)
+  set(file "${scratch}/child.cmake")
+  file(WRITE "${file}" "${body}")
+  check_command("${what}" "${stops}" "${expected}" -P "${file}")
   set(checks "${checks}" PARENT_SCOPE)
 endfunction()
 
@@ -212,6 +217,76 @@ check_child("six prefixes: a [git] manifest is unchanged"
             "${child_head}${child_tail}" FALSE "CLONED-EMPTY")
 
 set(FB_FETCH_ARCHIVE_MIRRORS "")
+
+# Reconfigure a real FetchContent checkout. Before 3.27 a new GIT_TAG
+# alone doesn't move HEAD when updates are disconnected.
+find_package(Git QUIET)
+if(GIT_FOUND)
+  function(commit_on_day repo day)
+    set(git "${GIT_EXECUTABLE}" -C "${repo}")
+    execute_process(
+      COMMAND "${CMAKE_COMMAND}" -E env "GIT_COMMITTER_DATE=2026-01-${day}T00:00:00Z"
+              ${git} -c user.name=Test -c user.email=test@example.com
+              commit -q --no-gpg-sign --allow-empty -m "${day}"
+    )
+    execute_process(COMMAND ${git} rev-parse HEAD
+                    OUTPUT_VARIABLE commit OUTPUT_STRIP_TRAILING_WHITESPACE)
+    set(commit_${day} "${commit}" PARENT_SCOPE)
+  endfunction()
+
+  function(check_checkout what expected)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${checkout}" rev-parse HEAD
+                    OUTPUT_VARIABLE head OUTPUT_STRIP_TRAILING_WHITESPACE)
+    check("${what}" "${head}" "${expected}")
+    set(checks "${checks}" PARENT_SCOPE)
+  endfunction()
+
+  set(repo "${scratch}/remote")
+  execute_process(COMMAND "${GIT_EXECUTABLE}" init -q "${repo}")
+  commit_on_day("${repo}" 01)
+  commit_on_day("${repo}" 03)
+  execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${repo}" branch -M main)
+  file(WRITE "${scratch}/manifests/example" "[git]\nrepo_url = ${repo}\n")
+  file(WRITE "${scratch}/CMakeLists.txt" "
+cmake_minimum_required(VERSION 3.14)
+project(client NONE)
+include(\"${here}/FBFetchFromManifest.cmake\")
+set(_FB_FETCH_FBCODE_BUILDER_DIR \"${scratch}\")
+fb_fetch_from_manifest(Example example GIT_REMOTE_NAME upstream)
+")
+  set(configure -S "${scratch}" -B "${scratch}/build" -DCMAKE_SKIP_INSTALL_RULES=ON)
+  set(checkout "${scratch}/build/_deps/example-src")
+  check_command("first download" FALSE "Configuring done" ${configure}
+                -DFETCHCONTENT_UPDATES_DISCONNECTED=ON -DFB_FETCH_AS_OF=2026-01-01T12:00:00Z)
+  set(replacement "${scratch}/replacement")
+  file(RENAME "${repo}" "${replacement}")
+  check_command("same commit offline" FALSE "Configuring done" ${configure}
+                -DFB_FETCH_AS_OF=2026-01-02T12:00:00Z)
+  check_checkout("first checkout" "${commit_01}")
+
+  set(update ${configure} -DFETCHCONTENT_UPDATES_DISCONNECTED=OFF
+             -DFETCHCONTENT_UPDATES_DISCONNECTED_EXAMPLE=ON
+             -DFB_FETCH_AS_OF=2026-01-04T12:00:00Z)
+  if(CMAKE_VERSION VERSION_LESS 3.27)
+    check_command("unsupported offline update" TRUE "requires CMake 3.27" ${update})
+    set(expected "${commit_01}")
+  else()
+    check_command("newer commit offline" FALSE "Configuring done" ${update})
+    set(expected "${commit_03}")
+  endif()
+  check_checkout("checkout after reconfiguration" "${expected}")
+  file(STRINGS "${scratch}/build/CMakeCache.txt" key
+       REGEX "^_FB_FETCH_AS_OF_example_KEY:INTERNAL=")
+  check("offline lookups preserve the online cache" "${key}"
+        "_FB_FETCH_AS_OF_example_KEY:INTERNAL=${repo} main 2026-01-01T12:00:00Z")
+
+  # Both repositories have the old commit, so a successful clone alone
+  # wouldn't tell us which repository supplied the revision.
+  commit_on_day("${replacement}" 04)
+  file(WRITE "${scratch}/manifests/example" "[git]\nrepo_url = ${replacement}\n")
+  check_command("changed repository" FALSE "Configuring done" ${update})
+  check_checkout("checkout from the new repository" "${commit_04}")
+endif()
 
 file(REMOVE_RECURSE "${scratch}")
 
