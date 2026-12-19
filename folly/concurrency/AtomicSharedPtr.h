@@ -33,8 +33,12 @@
 #include <folly/synchronization/AtomicUtil.h>
 #include <folly/synchronization/detail/Sleeper.h>
 
+#ifndef FOLLY_ENABLE_ATOMIC_128
+#define FOLLY_ENABLE_ATOMIC_128 1
+#endif
+
 #if (defined(__GLIBCXX__) || FOLLY_HAS_ATOMIC_SHARED_PTR_HOOKED_LIBCXX) && \
-    FOLLY_HAS_PACKED_SYNC_PTR
+    FOLLY_HAS_PACKED_SYNC_PTR && FOLLY_ENABLE_ATOMIC_128
 #define FOLLY_HAS_ATOMIC_SHARED_PTR_HOOKED 1
 #else
 #define FOLLY_HAS_ATOMIC_SHARED_PTR_HOOKED 0

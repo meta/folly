@@ -601,22 +601,40 @@ message(STATUS "Setting FOLLY_USE_SYMBOLIZER: ${FOLLY_USE_SYMBOLIZER}")
 message(STATUS "Setting FOLLY_HAVE_ELF: ${FOLLY_HAVE_ELF}")
 message(STATUS "Setting FOLLY_HAVE_DWARF: ${FOLLY_HAVE_DWARF}")
 
-# Using clang with libstdc++ requires explicitly linking against libatomic
-check_cxx_source_compiles(
+option(
+  FOLLY_ENABLE_ATOMIC_128
+  "If enabled, folly::atomic_shared_ptr uses 16-byte atomics, which may \
+  require linking against libatomic."
+  ON
+)
+if (FOLLY_ENABLE_ATOMIC_128)
+  set(FOLLY_ATOMIC_PROBE_TYPE
+    "struct alignas(16) Test { uint64_t lo; uint64_t hi; };")
+  set(FOLLY_ATOMIC_PROBE_SUFFIX "")
+else ()
+  set(FOLLY_ATOMIC_PROBE_TYPE "struct Test { bool val; };")
+  set(FOLLY_ATOMIC_PROBE_SUFFIX "_NO_128")
+endif ()
+set(FOLLY_ATOMIC_PROBE_SOURCE
   "
   #include <atomic>
+  #include <cstdint>
   int main(int argc, char** argv) {
     std::atomic<uint8_t> a1;
     std::atomic<uint16_t> a2;
     std::atomic<uint32_t> a4;
     std::atomic<uint64_t> a8;
-    struct alignas(16) Test { uint64_t lo; uint64_t hi; };
+    ${FOLLY_ATOMIC_PROBE_TYPE}
     std::atomic<Test> s(Test{});
     s.store(s.load());
     return a1++ + a2++ + a4++ + a8++ + unsigned(s.is_lock_free());
-  }"
-  FOLLY_CPP_ATOMIC_BUILTIN)
-if (NOT FOLLY_CPP_ATOMIC_BUILTIN)
+  }")
+
+# Using clang with libstdc++ requires explicitly linking against libatomic
+check_cxx_source_compiles(
+  "${FOLLY_ATOMIC_PROBE_SOURCE}"
+  FOLLY_CPP_ATOMIC_BUILTIN${FOLLY_ATOMIC_PROBE_SUFFIX})
+if (NOT FOLLY_CPP_ATOMIC_BUILTIN${FOLLY_ATOMIC_PROBE_SUFFIX})
   find_library(ATOMIC_LIBRARY NAMES libatomic.so.1 atomic)
   if (NOT ATOMIC_LIBRARY)
     set(ATOMIC_LIBRARY atomic)
@@ -624,20 +642,9 @@ if (NOT FOLLY_CPP_ATOMIC_BUILTIN)
   list(APPEND CMAKE_REQUIRED_LIBRARIES ${ATOMIC_LIBRARY})
   list(APPEND FOLLY_LINK_LIBRARIES ${ATOMIC_LIBRARY})
   check_cxx_source_compiles(
-    "
-    #include <atomic>
-    int main(int argc, char** argv) {
-      std::atomic<uint8_t> a1;
-      std::atomic<uint16_t> a2;
-      std::atomic<uint32_t> a4;
-      std::atomic<uint64_t> a8;
-      struct alignas(16) Test { uint64_t lo; uint64_t hi; };
-      std::atomic<Test> s(Test{});
-      s.store(s.load());
-      return a1++ + a2++ + a4++ + a8++ + unsigned(s.is_lock_free());
-    }"
-    FOLLY_CPP_ATOMIC_WITH_LIBATOMIC)
-  if (NOT FOLLY_CPP_ATOMIC_WITH_LIBATOMIC)
+    "${FOLLY_ATOMIC_PROBE_SOURCE}"
+    FOLLY_CPP_ATOMIC_WITH_LIBATOMIC${FOLLY_ATOMIC_PROBE_SUFFIX})
+  if (NOT FOLLY_CPP_ATOMIC_WITH_LIBATOMIC${FOLLY_ATOMIC_PROBE_SUFFIX})
     message(FATAL_ERROR "unable to link C++ std::atomic code: you may need \
       to install GNU libatomic")
   endif ()
