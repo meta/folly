@@ -322,6 +322,8 @@ def folly_xplat_cxx_test(name, srcs = [], raw_headers = [], headers = [], deps =
     target_compatible_with = kwargs.get("target_compatible_with", None)
 
     extra_kwargs = {}
+    if "sanitizer_runtime_options" in kwargs:
+        extra_kwargs["cxx_sanitizer_runtime_options"] = kwargs["sanitizer_runtime_options"]
     if oncall != None:
         extra_kwargs["oncall"] = oncall
     if env != None:
