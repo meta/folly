@@ -24,6 +24,7 @@
 
 #include <folly/Traits.h>
 #include <folly/memory/MemoryResource.h>
+#include <folly/memory/SanitizeAddress.h>
 
 // On MSVC an incorrect <version> header gets picked up
 #if !defined(_MSC_VER) && __has_include(<version>)
@@ -334,7 +335,7 @@ struct MakeUnsafeStringSetLargerSize {
     // The STL annotates only strings that outgrow the small-string buffer.
     if (_Asan_string_should_annotate &&
         s.capacity() > std::basic_string<T>().capacity()) {
-      __sanitizer_annotate_contiguous_container(
+      folly::sanitizer_annotate_contiguous_container(
           &s[0], &s[0] + s.capacity() + 1, &s[0] + n0 + 1, &s[0] + n + 1);
     }
 #endif
@@ -466,23 +467,11 @@ void unsafeVectorSetLargerSize(std::vector<T>& v, std::size_t n) {
   auto& e = *reinterpret_cast<pointer*>(l + kVectorEndOffset<T>);
   e += (n - s);
 
-  // libc++ contiguous containers use special annotation functions that help
-  // the address sanitizer to detect improper memory accesses. When ASAN is
-  // enabled we need to call the appropriate annotation functions in order to
-  // stop ASAN from reporting false positives. When ASAN is disabled, the
-  // annotation function is a no-op.
-#if defined(_LIBCPP_HAS_ASAN)
-#define FOLLY_ASAN_ANNOTATE_CONTIGUOUS_CONTAINER _LIBCPP_HAS_ASAN
-#elif defined(_LIBCPP_HAS_NO_ASAN)
-#define FOLLY_ASAN_ANNOTATE_CONTIGUOUS_CONTAINER 0
-#elif __has_feature(address_sanitizer)
-#define FOLLY_ASAN_ANNOTATE_CONTIGUOUS_CONTAINER 1
-#else
-#define FOLLY_ASAN_ANNOTATE_CONTIGUOUS_CONTAINER 0
-#endif
-
-#if FOLLY_ASAN_ANNOTATE_CONTIGUOUS_CONTAINER
-  __sanitizer_annotate_contiguous_container(
+  // Honor the standard library's container annotation setting.
+#if (defined(_LIBCPP_HAS_ASAN) && _LIBCPP_HAS_ASAN) ||              \
+    (!defined(_LIBCPP_HAS_ASAN) && !defined(_LIBCPP_HAS_NO_ASAN) && \
+     FOLLY_HAS_FEATURE(address_sanitizer))
+  folly::sanitizer_annotate_contiguous_container(
       v.data(), v.data() + v.capacity(), v.data() + s, v.data() + n);
 #endif
 }
@@ -537,10 +526,10 @@ struct MakeUnsafeVectorSetLargerSize : std::vector<T> {
     const std::size_t n0 = v.size();
     ((v.*Ptr_Mypair).*Ptr_Myval2).*Ptr_Mylast += (n - n0);
 #if _MSC_VER >= 1932 && defined(FOLLY_DETAIL_MSVC_ANNOTATE_VECTOR)
-    // Visual Studio 2022 17.2 to 17.5 declare the two names below in std.
+    // Visual Studio 2022 17.2 to 17.5 declare this flag in std.
     using namespace std;
     if (_Asan_vector_should_annotate) {
-      __sanitizer_annotate_contiguous_container(
+      folly::sanitizer_annotate_contiguous_container(
           &v[0], &v[0] + v.capacity(), &v[0] + n0, &v[0] + n);
     }
 #endif

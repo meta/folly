@@ -197,6 +197,7 @@ folly_add_library(
   HEADERS UninitializedMemoryHacks.h
   EXPORTED_DEPS
     folly_memory_memory_resource
+    folly_memory_sanitize_address
     folly_traits
 )
 

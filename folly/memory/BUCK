@@ -120,6 +120,7 @@ fb_dirsync_cpp_library(
     use_raw_headers = True,
     exported_deps = [
         ":memory_resource",
+        ":sanitize_address",
         "//folly:traits",
     ],
 )
