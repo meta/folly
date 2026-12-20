@@ -65,3 +65,23 @@ TEST_F(SanitizeAddressTest, asan_poison) {
       folly::kIsSanitizeAddress ? 1 : 0,
       folly::asan_address_is_poisoned(addr + offs));
 }
+
+TEST_F(SanitizeAddressTest, annotate_contiguous_container) {
+  alignas(8) unsigned char storage[16]{};
+  auto* const mid = storage + 8;
+  auto* const end = storage + sizeof(storage);
+#ifdef __SANITIZER_DISABLE_CONTAINER_OVERFLOW__
+  constexpr bool has_asan = false;
+#else
+  constexpr bool has_asan =
+      folly::kIsLibrarySanitizeAddress && folly::kIsSanitizeAddress;
+#endif
+
+  folly::sanitizer_annotate_contiguous_container(storage, end, end, mid);
+  EXPECT_EQ(
+      has_asan ? mid : nullptr,
+      folly::asan_region_is_poisoned(storage, sizeof(storage)));
+
+  folly::sanitizer_annotate_contiguous_container(storage, end, mid, end);
+  EXPECT_EQ(nullptr, folly::asan_region_is_poisoned(storage, sizeof(storage)));
+}

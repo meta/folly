@@ -98,6 +98,8 @@ fb_dirsync_cpp_unittest(
 fb_dirsync_cpp_unittest(
     name = "sanitize_address_test",
     srcs = ["SanitizeAddressTest.cpp"],
+    # fbcode disables container overflow detection by default.
+    sanitizer_runtime_options = {"asan": {"detect_container_overflow": "1"}},
     deps = [
         "//folly/lang:new",
         "//folly/memory:sanitize_address",

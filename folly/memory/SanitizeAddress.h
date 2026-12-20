@@ -25,6 +25,8 @@ namespace detail {
 using asan_mark_memory_region_t = void(void const volatile*, std::size_t);
 using asan_region_is_poisoned_t = void*(void* ptr, std::size_t len);
 using asan_address_is_poisoned_t = int(void const volatile*);
+using sanitizer_annotate_contiguous_container_t =
+    void(void const*, void const*, void const*, void const*);
 using sanitizer_start_switch_fiber_t = void(void**, void const*, std::size_t);
 using sanitizer_finish_switch_fiber_t = void(void*, void const**, std::size_t*);
 
@@ -32,6 +34,8 @@ extern asan_mark_memory_region_t* const asan_poison_memory_region_v;
 extern asan_mark_memory_region_t* const asan_unpoison_memory_region_v;
 extern asan_region_is_poisoned_t* const asan_region_is_poisoned_v;
 extern asan_address_is_poisoned_t* const asan_address_is_poisoned_v;
+extern sanitizer_annotate_contiguous_container_t* const
+    sanitizer_annotate_contiguous_container_v;
 extern sanitizer_start_switch_fiber_t* const sanitizer_start_switch_fiber_v;
 extern sanitizer_finish_switch_fiber_t* const sanitizer_finish_switch_fiber_v;
 
@@ -88,6 +92,21 @@ FOLLY_ALWAYS_INLINE static int asan_address_is_poisoned(
     void const volatile* const addr) {
   auto fun = detail::asan_address_is_poisoned_v;
   return kIsSanitizeAddress && fun ? fun(addr) : 0;
+}
+
+/// sanitizer_annotate_contiguous_container
+///
+/// Moves the end of the accessible range within `[begin, end)` from `old_mid`
+/// to `new_mid` when ASan container annotations are available.
+FOLLY_ALWAYS_INLINE static void sanitizer_annotate_contiguous_container(
+    [[maybe_unused]] void const* const begin,
+    [[maybe_unused]] void const* const end,
+    [[maybe_unused]] void const* const old_mid,
+    [[maybe_unused]] void const* const new_mid) {
+#ifndef __SANITIZER_DISABLE_CONTAINER_OVERFLOW__
+  auto fun = detail::sanitizer_annotate_contiguous_container_v;
+  return kIsSanitizeAddress && fun ? fun(begin, end, old_mid, new_mid) : void();
+#endif
 }
 
 //  sanitizer_start_switch_fiber

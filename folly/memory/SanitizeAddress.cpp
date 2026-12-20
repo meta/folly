@@ -26,6 +26,8 @@ extern "C" void __asan_unpoison_memory_region(
     void const volatile*, std::size_t);
 extern "C" void* __asan_region_is_poisoned(void*, std::size_t);
 extern "C" int __asan_address_is_poisoned(void const volatile*);
+extern "C" void __sanitizer_annotate_contiguous_container(
+    void const*, void const*, void const*, void const*);
 extern "C" void __sanitizer_start_switch_fiber(
     void**, void const*, std::size_t);
 extern "C" void __sanitizer_finish_switch_fiber(
@@ -41,6 +43,9 @@ FOLLY_CREATE_EXTERN_ACCESSOR(
     asan_region_is_poisoned_access_v, __asan_region_is_poisoned);
 FOLLY_CREATE_EXTERN_ACCESSOR(
     asan_address_is_poisoned_access_v, __asan_address_is_poisoned);
+FOLLY_CREATE_EXTERN_ACCESSOR(
+    sanitizer_annotate_contiguous_container_access_v,
+    __sanitizer_annotate_contiguous_container);
 FOLLY_CREATE_EXTERN_ACCESSOR(
     sanitizer_start_switch_fiber_access_v, __sanitizer_start_switch_fiber);
 FOLLY_CREATE_EXTERN_ACCESSOR(
@@ -64,6 +69,10 @@ constinit asan_region_is_poisoned_t* const asan_region_is_poisoned_v =
 
 constinit asan_address_is_poisoned_t* const asan_address_is_poisoned_v =
     asan_address_is_poisoned_access_v<E>;
+
+constinit sanitizer_annotate_contiguous_container_t* const
+    sanitizer_annotate_contiguous_container_v =
+        sanitizer_annotate_contiguous_container_access_v<E>;
 
 constinit sanitizer_start_switch_fiber_t* const sanitizer_start_switch_fiber_v =
     sanitizer_start_switch_fiber_access_v<E>;
