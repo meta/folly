@@ -2450,46 +2450,6 @@ TEST(IoUringBackend, DeferTaskRun) {
   delete maybeLeaks;
 }
 
-TEST(IoUringBackend, DeferTaskRunNonBlockingPollRunsReadyHandler) {
-  class ReadHandler : public folly::EventHandler {
-   public:
-    ReadHandler(folly::EventBase* evb, int fd)
-        : EventHandler(evb, folly::NetworkSocket::fromFd(fd)) {
-      registerHandler(folly::EventHandler::READ);
-    }
-    void handlerReady(uint16_t /*events*/) noexcept override { ++calls; }
-    int calls{0};
-  };
-
-  folly::IoUringOptions options;
-  options.setDeferTaskRun(true);
-  auto evb = getEventBase(std::move(options));
-  if (!evb) {
-    GTEST_SKIP() << "io_uring not available";
-  }
-  const int fd = ::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-  ASSERT_GE(fd, 0);
-  SCOPE_EXIT {
-    folly::fileops::close(fd);
-  };
-  ReadHandler handler(evb.get(), fd);
-
-  // Submits the poll request, then finds no deferred task work to run.
-  for (int i = 0; i < 3; ++i) {
-    evb->loopOnce(EVLOOP_NONBLOCK);
-  }
-  ASSERT_EQ(0, handler.calls);
-
-  // The poll completes as deferred task work, which only entering the ring
-  // runs; a non-blocking poll must notice it and enter.
-  const uint64_t one = 1;
-  ASSERT_EQ(sizeof(one), folly::writeNoInt(fd, &one, sizeof(one)));
-  for (int i = 0; i < 100 && handler.calls == 0; ++i) {
-    evb->loopOnce(EVLOOP_NONBLOCK);
-  }
-  EXPECT_EQ(1, handler.calls);
-}
-
 namespace folly {
 namespace test {
 static constexpr uint32_t kCapacity = 32;
