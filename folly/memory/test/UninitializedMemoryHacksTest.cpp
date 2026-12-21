@@ -979,7 +979,7 @@ TEST_F(UninitializedMemoryHacksLibstdcxx, rejectsNarrowSizeOverflow) {
 
 #endif
 
-#if defined(_LIBCPP_VECTOR)
+#if defined(_GLIBCXX_VECTOR) || defined(_LIBCPP_VECTOR)
 
 namespace {
 

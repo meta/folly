@@ -81,7 +81,7 @@ inline constexpr bool is_string_resize_without_init_allocator_v =
 template <typename T, typename Alloc>
 void unsafeStringSetLargerSize(
     std::basic_string<T, std::char_traits<T>, Alloc>& s, std::size_t n);
-#if defined(_LIBCPP_VECTOR)
+#if defined(_GLIBCXX_VECTOR) || defined(_LIBCPP_VECTOR)
 template <typename T, typename Alloc>
 void unsafeVectorSetLargerSize(std::vector<T, Alloc>& v, std::size_t n);
 #else
@@ -472,8 +472,8 @@ inline void resizeWithoutInitializationImpl(
  * allocator destroy hook. Shrinking cannot roll back an unconstructed tail;
  * it runs normal destruction.
  *
- * The audited libc++ layouts support custom allocators without a declaration.
- * Microsoft STL requires
+ * The audited libc++ and libstdc++ layouts support custom allocators without
+ * a declaration. Other Microsoft STL configurations require
  * FOLLY_DECLARE_VECTOR_RESIZE_WITHOUT_INIT(T) in each translation unit for
  * types other than char and unsigned char. std::vector<bool> is not supported.
  *
@@ -752,19 +752,47 @@ void unsafeVectorSetLargerSize(std::vector<T, Alloc>& v, std::size_t n) {
 #elif defined(_GLIBCXX_VECTOR)
 // libstdc++
 
-// std::vector<T>::_M_impl is protected, so a derived class may access it
-// through any std::vector<T>.
-template <typename T>
-struct UnsafeVectorSetLargerSize : std::vector<T> {
-  static void apply(std::vector<T>& v, std::size_t n) {
-    // v._M_impl._M_finish += (n - v.size());
-    (v.*&UnsafeVectorSetLargerSize::_M_impl)._M_finish += (n - v.size());
+// Apply the protected member pointer to the real vector, including with fancy
+// allocator pointers. No derived object or mirrored vector layout is needed.
+template <typename Vector>
+struct uninit_libstdcxx_vector_access : Vector {
+  static void grow(Vector& v, std::size_t n) {
+    auto& impl = v.*&uninit_libstdcxx_vector_access::_M_impl;
+    const auto delta = n - v.size();
+#if defined(_GLIBCXX_SANITIZE_STD_ALLOCATOR) &&                             \
+    defined(_GLIBCXX_SANITIZE_VECTOR) && _GLIBCXX_SANITIZE_STD_ALLOCATOR && \
+    _GLIBCXX_SANITIZE_VECTOR
+    using Impl = std::remove_reference_t<decltype(impl)>;
+    typename Impl::template _Asan<>::_Grow growth(impl, delta);
+#endif
+    impl._M_finish += static_cast<typename Vector::difference_type>(delta);
+#if defined(_GLIBCXX_SANITIZE_STD_ALLOCATOR) &&                             \
+    defined(_GLIBCXX_SANITIZE_VECTOR) && _GLIBCXX_SANITIZE_STD_ALLOCATOR && \
+    _GLIBCXX_SANITIZE_VECTOR
+    growth._M_grew(delta);
+#endif
   }
 };
 
-template <typename T>
-void unsafeVectorSetLargerSize(std::vector<T>& v, std::size_t n) {
-  UnsafeVectorSetLargerSize<T>::apply(v, n);
+#if defined(_GLIBCXX_DEBUG)
+template <typename Vector>
+struct uninit_libstdcxx_debug_vector_access : Vector {
+  static void update_guaranteed_capacity(Vector& v) {
+    (v.*&uninit_libstdcxx_debug_vector_access::_M_update_guaranteed_capacity)();
+  }
+};
+#endif
+
+template <typename T, typename Alloc>
+void unsafeVectorSetLargerSize(std::vector<T, Alloc>& v, std::size_t n) {
+#if defined(_GLIBCXX_DEBUG)
+  using Base = std::remove_reference_t<decltype(v._M_base())>;
+  uninit_libstdcxx_vector_access<Base>::grow(v._M_base(), n);
+  uninit_libstdcxx_debug_vector_access<
+      std::vector<T, Alloc>>::update_guaranteed_capacity(v);
+#else
+  uninit_libstdcxx_vector_access<std::vector<T, Alloc>>::grow(v, n);
+#endif
 }
 
 #define FOLLY_DECLARE_VECTOR_RESIZE_WITHOUT_INIT(TYPE)
