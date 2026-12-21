@@ -570,8 +570,9 @@ inline void resizeWithoutInitializationImpl(
 #endif
 
 /**
- * Shrinks a vector normally. When growing, exposes storage for the new tail
- * without starting element lifetimes or invoking allocator construction hooks.
+ * Shrinks a vector normally, without requiring default insertion. When growing,
+ * exposes storage for the new tail without starting element lifetimes or
+ * invoking allocator construction hooks.
  * The caller must construct every new element, using
  * allocator_traits::construct with an allocator that honors the vector's
  * construction contract if the allocator customizes construction. A copy from
@@ -590,28 +591,42 @@ inline void resizeWithoutInitializationImpl(
  */
 template <typename T, typename Alloc>
   requires(
-      std::is_trivially_destructible_v<T> && !std::is_same_v<T, bool> &&
+      !std::is_same_v<T, bool> &&
       requires(std::vector<T, Alloc>& v, std::size_t n) {
         ::folly::detail::unsafeVectorSetLargerSize(v, n);
       })
 void resizeWithoutInitializationImpl(std::vector<T, Alloc>& v, std::size_t n) {
-  if (n <= v.size()) {
-    v.resize(n);
-  } else {
-    if (n > v.capacity()) {
-      using Size = typename std::vector<T, Alloc>::size_type;
-      if constexpr (
-          std::numeric_limits<Size>::digits <
-          std::numeric_limits<std::size_t>::digits) {
-        if (n > (std::numeric_limits<Size>::max)()) {
-          folly::throw_exception<std::length_error>(
-              "vector resize size exceeds size_type");
-        }
-      }
-      v.reserve(static_cast<Size>(n));
+  using Vector = std::vector<T, Alloc>;
+  const auto oldSize = v.size();
+  if (n <= oldSize) {
+    if (n == oldSize) {
+      return;
     }
-    ::folly::detail::unsafeVectorSetLargerSize(v, n);
+    if constexpr (std::is_move_assignable_v<T>) {
+      v.erase(
+          v.cbegin() + static_cast<typename Vector::difference_type>(n),
+          v.cend());
+    } else {
+      // Even erasing a suffix requires MoveAssignable.
+      for (auto i = oldSize; i > n; --i) {
+        v.pop_back();
+      }
+    }
+    return;
   }
+  if (n > v.capacity()) {
+    using Size = typename Vector::size_type;
+    if constexpr (
+        std::numeric_limits<Size>::digits <
+        std::numeric_limits<std::size_t>::digits) {
+      if (n > (std::numeric_limits<Size>::max)()) {
+        folly::throw_exception<std::length_error>(
+            "vector resize size exceeds size_type");
+      }
+    }
+    v.reserve(static_cast<Size>(n));
+  }
+  ::folly::detail::unsafeVectorSetLargerSize(v, n);
 }
 
 template <typename C, typename... A>
@@ -648,6 +663,15 @@ struct resize_without_initialization_fn {
 
 } // namespace detail
 
+/// resizeWithoutInitialization
+///
+/// On successful std::vector growth, this updates the size without starting
+/// any new element lifetimes. The caller must construct every new element
+/// before any operation can access or destroy the tail, including during
+/// unwinding. Use a nonthrowing construction path, including any allocator
+/// construct hook, unless the caller can catch a failure and complete
+/// construction before the vector can access or destroy an unconstructed slot.
+/// Shrinking or clearing runs normal destruction and is not a rollback.
 inline constexpr detail::resize_without_initialization_fn
     resizeWithoutInitialization{};
 

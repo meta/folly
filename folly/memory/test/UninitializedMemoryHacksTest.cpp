@@ -791,6 +791,10 @@ static_assert(
         std::vector<int>,
         std::size_t>,
     "std::vector<int> must remain detected via the default path");
+static_assert(!folly::is_detected_v<
+              detect_resize_without_initialization,
+              std::vector<bool>,
+              std::size_t>);
 static_assert(
     folly::is_detected_v<
         detect_resize_without_initialization,
@@ -1177,6 +1181,36 @@ TEST_F(UninitializedMemoryHacksVectorLifetime, callerConstructsNewElements) {
   }
   EXPECT_EQ(counts.destroyed, 3);
   EXPECT_EQ(counts.destroyedSum, 60);
+}
+
+TEST_F(
+    UninitializedMemoryHacksVectorLifetime, nontrivialNonassignableElements) {
+  struct Element {
+    explicit Element(int& destroyed) noexcept : destroyed_(destroyed) {}
+    Element(const Element&) = delete;
+    Element& operator=(const Element&) = delete;
+    Element(Element&&) = default;
+    Element& operator=(Element&&) = delete;
+    ~Element() { ++destroyed_; }
+
+    int& destroyed_;
+  };
+
+  int destroyed = 0;
+  {
+    std::vector<Element> v;
+    folly::resizeWithoutInitialization(v, 3);
+    std::construct_at(v.data(), destroyed);
+    std::construct_at(v.data() + 1, destroyed);
+    std::construct_at(v.data() + 2, destroyed);
+
+    EXPECT_EQ(v.size(), 3u);
+    EXPECT_EQ(destroyed, 0);
+    folly::resizeWithoutInitialization(v, 1);
+    EXPECT_EQ(v.size(), 1u);
+    EXPECT_EQ(destroyed, 2);
+  }
+  EXPECT_EQ(destroyed, 3);
 }
 
 #endif
