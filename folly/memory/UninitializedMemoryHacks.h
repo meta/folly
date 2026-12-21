@@ -39,6 +39,11 @@
 #include <version>
 #endif
 
+// libstdc++ SSO string layout on the new ABI.
+#if defined(_GLIBCXX_STRING) && _GLIBCXX_USE_CXX11_ABI
+#define FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT 1
+#endif
+
 // The modern libc++ short/long string representation on the known ABIs.
 #if defined(_LIBCPP_VERSION) && _LIBCPP_VERSION >= 170000 && \
     defined(_LIBCPP_ABI_VERSION) &&                          \
@@ -127,7 +132,7 @@ namespace detail {
  * any element added to the string by this method unless it has been
  * written to by an operation that follows this call.
  *
- * No declaration is needed on supported libc++ layouts.
+ * No declaration is needed on supported libc++ and libstdc++ layouts.
  * On libstdc++ and Microsoft STL configurations without a layout backend, use
  * FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT(T) for std::basic_string<T>;
  * char and wchar_t are provided by default.
@@ -334,6 +339,76 @@ inline void resizeWithoutInitializationImpl(
   Traits::assign(data[new_size], Char{});
 }
 
+#elif defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT)
+
+template <typename String>
+struct uninit_libstdcxx_string_layout {
+  using Char = typename String::value_type;
+  using Alloc = typename String::allocator_type;
+  using Pointer = typename String::pointer;
+  using Size = typename String::size_type;
+
+  // libstdc++ bits/basic_string.h: _M_dataplus, _M_string_length, storage.
+  struct AllocHider : Alloc {
+    AllocHider(Pointer, const Alloc&);
+    AllocHider(Pointer, Alloc&&);
+    Pointer data;
+  };
+
+  AllocHider data_plus;
+  Size length;
+  union {
+    Char local[15 / sizeof(Char) + 1];
+    Size allocated_capacity;
+  };
+};
+
+// The allocator base can make the model non-standard-layout, so offsetof
+// would warn (and fail under -Werror) for stateful allocators. Derive the
+// length offset from sizeof instead: length directly follows data_plus.
+template <typename String>
+inline constexpr std::size_t uninit_libstdcxx_string_length_offset =
+    (sizeof(typename uninit_libstdcxx_string_layout<String>::AllocHider) +
+     alignof(typename String::size_type) - 1) /
+    alignof(typename String::size_type) * alignof(typename String::size_type);
+
+template <typename Char, typename Traits, typename Alloc>
+  requires std::is_trivially_destructible_v<Char>
+inline void resizeWithoutInitializationImpl(
+    std::basic_string<Char, Traits, Alloc>& s, std::size_t n) {
+  using String = std::basic_string<Char, Traits, Alloc>;
+  using Layout = uninit_libstdcxx_string_layout<String>;
+  using Size = typename String::size_type;
+  static_assert(sizeof(Layout) == sizeof(String));
+  static_assert(alignof(Layout) == alignof(String));
+  if constexpr (
+      std::numeric_limits<Size>::digits <
+      std::numeric_limits<std::size_t>::digits) {
+    if (n > (std::numeric_limits<Size>::max)()) {
+      folly::throw_exception<std::length_error>(
+          "basic_string resize size exceeds size_type");
+    }
+  }
+  const auto new_size = static_cast<Size>(n);
+  if (new_size <= s.size()) {
+    s.resize(new_size);
+    return;
+  }
+  if (new_size > s.capacity()) {
+    s.reserve(new_size);
+  }
+  // Write just the real length field; the container is never accessed as
+  // Layout.
+  auto bytes = std::as_writable_bytes(std::span(std::addressof(s), 1));
+  std::memcpy(
+      bytes.data() + uninit_libstdcxx_string_length_offset<String>,
+      std::addressof(new_size),
+      sizeof(new_size));
+  FOLLY_SAFE_CHECK(
+      s.size() == new_size, "libstdc++ string length offset mismatch");
+  Traits::assign(s.begin().base()[new_size], Char{});
+}
+
 #elif !defined(_LIBCPP_VERSION)
 
 template <typename T, typename Alloc>
@@ -455,41 +530,11 @@ namespace detail {
   }                                                                            \
   }
 
-#if defined(_LIBCPP_VERSION)
+#if defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT) || \
+    defined(_LIBCPP_VERSION)
 
 // Source compatibility only; these libraries need no instantiations.
 #define FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT(TYPE)
-
-#elif defined(_GLIBCXX_STRING) && _GLIBCXX_USE_CXX11_ABI
-// libstdc++ new implementation with SSO
-
-template <
-    typename Tag,
-    typename T,
-    typename Alloc,
-    typename A,
-    A Ptr_M_set_length>
-struct MakeUnsafeStringSetLargerSize {
-  friend void unsafeStringSetLargerSizeImpl(
-      std::basic_string<T, std::char_traits<T>, Alloc>& s, std::size_t n) {
-    // s._M_set_length(n);
-    (s.*Ptr_M_set_length)(n);
-  }
-};
-
-#define FOLLY_DETAIL_DECLARE_STRING_RESIZE_WITHOUT_INIT(TYPE, ALLOC)           \
-  template struct folly::detail::MakeUnsafeStringSetLargerSize<                \
-      FollyMemoryDetailTranslationUnitTag,                                     \
-      TYPE,                                                                    \
-      ALLOC,                                                                   \
-      void (std::basic_string<TYPE, std::char_traits<TYPE>, ALLOC>::*)(        \
-          std::size_t),                                                        \
-      &std::basic_string<TYPE, std::char_traits<TYPE>, ALLOC>::_M_set_length>; \
-  FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT_IMPL(TYPE, ALLOC)
-
-#define FOLLY_DETAIL_DECLARE_STD_STRING_RESIZE_WITHOUT_INIT(TYPE)    \
-  template void std::basic_string<TYPE>::_M_set_length(std::size_t); \
-  FOLLY_DETAIL_DECLARE_STRING_RESIZE_WITHOUT_INIT(TYPE, std::allocator<TYPE>)
 
 #elif defined(_GLIBCXX_STRING)
 // libstdc++ old implementation
@@ -616,7 +661,8 @@ struct MakeUnsafeStringSetLargerSize {
   FOLLY_DETAIL_DECLARE_PMR_STRING_RESIZE_WITHOUT_INIT(TYPE)
 #endif
 
-#if defined(FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT) && \
+#if defined(FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT) &&         \
+    !defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT) && \
     !defined(_LIBCPP_VERSION)
 FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT(char)
 FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT(wchar_t)

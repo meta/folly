@@ -772,6 +772,158 @@ TEST(UninitializedMemoryHacks, vectorLayoutMatchesLibrary) {
 
 #endif
 
+#if defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT)
+
+namespace {
+
+template <typename T, typename Size = std::size_t>
+struct alignas(32) uninit_libstdcxx_string_test_allocator {
+  using value_type = T;
+  using size_type = Size;
+
+  explicit uninit_libstdcxx_string_test_allocator(int id) : id_(id) {}
+
+  template <typename U>
+  /* implicit */ uninit_libstdcxx_string_test_allocator(
+      const uninit_libstdcxx_string_test_allocator<U, Size>& other)
+      : id_(other.id_) {}
+
+  T* allocate(size_type n) { return std::allocator<T>{}.allocate(n); }
+
+  void deallocate(T* p, size_type n) { std::allocator<T>{}.deallocate(p, n); }
+
+  bool operator==(const uninit_libstdcxx_string_test_allocator&) const =
+      default;
+
+  int id_;
+};
+
+struct uninit_libstdcxx_string_test_traits : std::char_traits<char> {
+  using std::char_traits<char>::assign;
+
+  static char* assign(char* p, std::size_t n, char value) {
+    filled += n;
+    return std::char_traits<char>::assign(p, n, value);
+  }
+
+  static inline thread_local std::size_t filled = 0;
+};
+
+using uninit_libstdcxx_test_alloc =
+    uninit_libstdcxx_string_test_allocator<char>;
+using uninit_libstdcxx_test_string = std::basic_string<
+    char,
+    uninit_libstdcxx_string_test_traits,
+    uninit_libstdcxx_test_alloc>;
+using uninit_libstdcxx_narrow_string = std::basic_string<
+    char,
+    std::char_traits<char>,
+    uninit_libstdcxx_string_test_allocator<char, std::uint32_t>>;
+
+// Independent address witness; the production path doesn't use it.
+template <typename String, typename String::size_type String::* Length>
+struct uninit_libstdcxx_string_length_witness {
+  friend bool uninit_libstdcxx_string_length_matches(const String& s) {
+    auto bytes = std::as_bytes(std::span(std::addressof(s), 1));
+    return bytes.data() +
+        folly::detail::uninit_libstdcxx_string_length_offset<String> ==
+        reinterpret_cast<const std::byte*>(std::addressof(s.*Length));
+  }
+};
+
+bool uninit_libstdcxx_string_length_matches(const std::string&);
+bool uninit_libstdcxx_string_length_matches(
+    const uninit_libstdcxx_test_string&);
+bool uninit_libstdcxx_string_length_matches(
+    const uninit_libstdcxx_narrow_string&);
+
+template struct uninit_libstdcxx_string_length_witness<
+    std::string,
+    &std::string::_M_string_length>;
+template struct uninit_libstdcxx_string_length_witness<
+    uninit_libstdcxx_test_string,
+    &uninit_libstdcxx_test_string::_M_string_length>;
+template struct uninit_libstdcxx_string_length_witness<
+    uninit_libstdcxx_narrow_string,
+    &uninit_libstdcxx_narrow_string::_M_string_length>;
+
+class UninitializedMemoryHacksLibstdcxx : public testing::Test {};
+
+} // namespace
+
+TEST_F(UninitializedMemoryHacksLibstdcxx, stringLayoutMatchesLibrary) {
+  EXPECT_TRUE(uninit_libstdcxx_string_length_matches(std::string{}));
+  EXPECT_TRUE(uninit_libstdcxx_string_length_matches(
+      uninit_libstdcxx_test_string(uninit_libstdcxx_test_alloc(23))));
+  EXPECT_TRUE(
+      uninit_libstdcxx_string_length_matches(uninit_libstdcxx_narrow_string(
+          uninit_libstdcxx_narrow_string::allocator_type(23))));
+}
+
+TEST_F(UninitializedMemoryHacksLibstdcxx, stringWithCustomTraitsAndAllocator) {
+  const uninit_libstdcxx_test_alloc alloc(23);
+  uninit_libstdcxx_test_string s("abc", alloc);
+  const auto short_size = s.capacity();
+  const auto long_size = short_size + 64;
+  uninit_libstdcxx_string_test_traits::filled = 0;
+
+  folly::resizeWithoutInitialization(s, short_size);
+  ASSERT_EQ(s.size(), short_size);
+  EXPECT_EQ(s.data()[short_size], '\0');
+  std::fill(s.begin() + 3, s.end(), 'x');
+
+  folly::resizeWithoutInitialization(s, long_size);
+  ASSERT_EQ(s.size(), long_size);
+  EXPECT_EQ(s.data()[long_size], '\0');
+  std::fill(s.begin() + short_size, s.end(), 'x');
+  EXPECT_EQ(uninit_libstdcxx_string_test_traits::filled, 0u);
+  EXPECT_EQ(s.get_allocator(), alloc);
+  const auto expected = "abc" + std::string(long_size - 3, 'x');
+  EXPECT_TRUE(std::equal(s.begin(), s.end(), expected.begin()));
+
+  folly::resizeWithoutInitialization(s, 3);
+  EXPECT_EQ(s.compare("abc"), 0);
+}
+
+#if FOLLY_HAS_MEMORY_RESOURCE
+
+namespace {
+
+bool uninit_libstdcxx_string_length_matches(const std::pmr::u32string&);
+template struct uninit_libstdcxx_string_length_witness<
+    std::pmr::u32string,
+    &std::pmr::u32string::_M_string_length>;
+
+} // namespace
+
+TEST_F(UninitializedMemoryHacksLibstdcxx, widePmrStringWithoutRegistration) {
+  std::pmr::monotonic_buffer_resource arena;
+  std::pmr::u32string s(U"abc", &arena);
+  EXPECT_TRUE(uninit_libstdcxx_string_length_matches(s));
+  folly::resizeWithoutInitialization(s, 64);
+  ASSERT_EQ(s.size(), 64u);
+  EXPECT_EQ(s.data()[64], U'\0');
+  std::fill(s.begin() + 3, s.end(), U'x');
+  EXPECT_EQ(s.get_allocator().resource(), &arena);
+  EXPECT_EQ(std::u32string_view(s), U"abc" + std::u32string(61, U'x'));
+}
+
+#endif
+
+#if SIZE_MAX > UINT32_MAX
+TEST_F(UninitializedMemoryHacksLibstdcxx, rejectsNarrowSizeOverflow) {
+  uninit_libstdcxx_narrow_string s(
+      "abc", uninit_libstdcxx_narrow_string::allocator_type(23));
+  constexpr auto overflow =
+      std::size_t{(std::numeric_limits<std::uint32_t>::max)()} + 1;
+  EXPECT_THROW(
+      folly::resizeWithoutInitialization(s, overflow), std::length_error);
+  EXPECT_EQ(s.compare("abc"), 0);
+}
+#endif
+
+#endif
+
 #if defined(_LIBCPP_VECTOR)
 
 namespace {
