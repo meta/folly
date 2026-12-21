@@ -611,7 +611,13 @@ const ElfShdr* ElfFile::getSectionContainingAddress(
 
 const ElfShdr* ElfFile::getSymbolSection(
     const ElfShdr& symtab, const ElfSym& symbol) const noexcept {
+  if (symbol.st_shndx == SHN_UNDEF) {
+    return nullptr;
+  }
   if (symbol.st_shndx != SHN_XINDEX) {
+    if (symbol.st_shndx >= SHN_LORESERVE) {
+      return nullptr;
+    }
     return getSectionByIndex(symbol.st_shndx);
   }
   if (symtab.sh_type != SHT_SYMTAB && symtab.sh_type != SHT_DYNSYM) {
@@ -641,7 +647,7 @@ const ElfShdr* ElfFile::getSymbolSection(
   const ElfShdr* symndx = iterateSections([&](const ElfShdr& sh) {
     return sh.sh_type == SHT_SYMTAB_SHNDX && sh.sh_link == symtabIndex;
   });
-  if (symndx == nullptr) {
+  if (symndx == nullptr || symndx->sh_entsize != sizeof(uint32_t)) {
     return nullptr;
   }
   // Find @symbol's index by address. Integer arithmetic only: the table may
@@ -666,6 +672,9 @@ const ElfShdr* ElfFile::getSymbolSection(
   }
   uint32_t realIndex;
   std::memcpy(&realIndex, table.data() + entryOffset, sizeof(realIndex));
+  if (realIndex == SHN_UNDEF) {
+    return nullptr;
+  }
   return getSectionByIndex(realIndex);
 }
 

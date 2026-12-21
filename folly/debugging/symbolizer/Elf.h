@@ -368,7 +368,8 @@ class ElfFile {
    */
   template <class T>
   const T* getSymbolValue(const ElfSym* symbol) const noexcept {
-    if (symbol == nullptr) {
+    if (symbol == nullptr || symbol->st_shndx == SHN_UNDEF ||
+        symbol->st_shndx >= SHN_LORESERVE) {
       return nullptr;
     }
     const ElfShdr* section = getSectionByIndex(symbol->st_shndx);
@@ -714,6 +715,9 @@ class ElfFile {
     //       nobody wants this. We can always add it later.
     if (!(elfHeader().e_type == ET_EXEC || elfHeader().e_type == ET_DYN ||
           elfHeader().e_type == ET_CORE)) {
+      return nullptr;
+    }
+    if (section.sh_type == SHT_NULL) {
       return nullptr;
     }
     if (addr < section.sh_addr) {
