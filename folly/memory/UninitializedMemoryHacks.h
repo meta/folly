@@ -39,9 +39,13 @@
 #include <version>
 #endif
 
-// libstdc++ SSO string layout on the new ABI.
-#if defined(_GLIBCXX_STRING) && _GLIBCXX_USE_CXX11_ABI
+// libstdc++ string layouts. The COW ABI stores length in the heap rep.
+#if defined(_GLIBCXX_STRING)
+#if _GLIBCXX_USE_CXX11_ABI
 #define FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT 1
+#else
+#define FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_COW_STRING_LAYOUT 1
+#endif
 #endif
 
 // The modern libc++ short/long string representation on the known ABIs.
@@ -339,8 +343,10 @@ inline void resizeWithoutInitializationImpl(
   Traits::assign(data[new_size], Char{});
 }
 
-#elif defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT)
+#elif defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT) || \
+    defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_COW_STRING_LAYOUT)
 
+#if defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT)
 template <typename String>
 struct uninit_libstdcxx_string_layout {
   using Char = typename String::value_type;
@@ -371,16 +377,26 @@ inline constexpr std::size_t uninit_libstdcxx_string_length_offset =
     (sizeof(typename uninit_libstdcxx_string_layout<String>::AllocHider) +
      alignof(typename String::size_type) - 1) /
     alignof(typename String::size_type) * alignof(typename String::size_type);
+#else
+template <typename String>
+struct uninit_libstdcxx_cow_string_rep {
+  typename String::size_type length;
+  typename String::size_type capacity;
+  _Atomic_word refcount;
+};
+#endif
 
 template <typename Char, typename Traits, typename Alloc>
   requires std::is_trivially_destructible_v<Char>
 inline void resizeWithoutInitializationImpl(
     std::basic_string<Char, Traits, Alloc>& s, std::size_t n) {
   using String = std::basic_string<Char, Traits, Alloc>;
-  using Layout = uninit_libstdcxx_string_layout<String>;
   using Size = typename String::size_type;
+#if defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT)
+  using Layout = uninit_libstdcxx_string_layout<String>;
   static_assert(sizeof(Layout) == sizeof(String));
   static_assert(alignof(Layout) == alignof(String));
+#endif
   if constexpr (
       std::numeric_limits<Size>::digits <
       std::numeric_limits<std::size_t>::digits) {
@@ -394,19 +410,32 @@ inline void resizeWithoutInitializationImpl(
     s.resize(new_size);
     return;
   }
+#if defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT)
   if (new_size > s.capacity()) {
     s.reserve(new_size);
   }
   // Write just the real length field; the container is never accessed as
   // Layout.
   auto bytes = std::as_writable_bytes(std::span(std::addressof(s), 1));
-  std::memcpy(
-      bytes.data() + uninit_libstdcxx_string_length_offset<String>,
-      std::addressof(new_size),
-      sizeof(new_size));
+  auto* length = bytes.data() + uninit_libstdcxx_string_length_offset<String>;
+#else
+  // This COW backend supports only libstdc++ 11.1 and later.
+  // Since P0966R1, reserve(size_type) does not shrink capacity. It still
+  // detaches a shared buffer when the request fits.
+  // https://gcc.gnu.org/onlinedocs/gcc-14.2.0/libstdc++/manual/manual/status.html
+  // data() preserves the vendor's non-shareable state for mutable access.
+  s.reserve(new_size);
+  auto* data = s.data();
+  auto* length = reinterpret_cast<std::byte*>(data) -
+      sizeof(uninit_libstdcxx_cow_string_rep<String>);
+#endif
+  std::memcpy(length, std::addressof(new_size), sizeof(new_size));
   FOLLY_SAFE_CHECK(
       s.size() == new_size, "libstdc++ string length offset mismatch");
-  Traits::assign(s.begin().base()[new_size], Char{});
+#if defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT)
+  auto data = s.begin().base();
+#endif
+  Traits::assign(data[new_size], Char{});
 }
 
 #elif !defined(_LIBCPP_VERSION)
@@ -530,44 +559,12 @@ namespace detail {
   }                                                                            \
   }
 
-#if defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT) || \
+#if defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT) ||     \
+    defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_COW_STRING_LAYOUT) || \
     defined(_LIBCPP_VERSION)
 
 // Source compatibility only; these libraries need no instantiations.
 #define FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT(TYPE)
-
-#elif defined(_GLIBCXX_STRING)
-// libstdc++ old implementation
-
-template <
-    typename Tag,
-    typename T,
-    typename A,
-    A Ptr_M_rep,
-    typename B,
-    B Ptr_M_set_length_and_sharable>
-struct MakeUnsafeStringSetLargerSize {
-  friend void unsafeStringSetLargerSizeImpl(
-      std::basic_string<T>& s, std::size_t n) {
-    // s._M_rep()->_M_set_length_and_sharable(n);
-    auto rep = (s.*Ptr_M_rep)();
-    (rep->*Ptr_M_set_length_and_sharable)(n);
-  }
-};
-
-#define FOLLY_DETAIL_DECLARE_STD_STRING_RESIZE_WITHOUT_INIT(TYPE)           \
-  template std::basic_string<TYPE>::_Rep* std::basic_string<TYPE>::_M_rep() \
-      const;                                                                \
-  template void std::basic_string<TYPE>::_Rep::_M_set_length_and_sharable(  \
-      std::size_t);                                                         \
-  template struct folly::detail::MakeUnsafeStringSetLargerSize<             \
-      FollyMemoryDetailTranslationUnitTag,                                  \
-      TYPE,                                                                 \
-      std::basic_string<TYPE>::_Rep* (std::basic_string<TYPE>::*)() const,  \
-      &std::basic_string<TYPE>::_M_rep,                                     \
-      void (std::basic_string<TYPE>::_Rep::*)(std::size_t),                 \
-      &std::basic_string<TYPE>::_Rep::_M_set_length_and_sharable>;          \
-  FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT_IMPL(TYPE, std::allocator<TYPE>)
 
 #elif defined(_MSC_VER)
 
@@ -661,8 +658,9 @@ struct MakeUnsafeStringSetLargerSize {
   FOLLY_DETAIL_DECLARE_PMR_STRING_RESIZE_WITHOUT_INIT(TYPE)
 #endif
 
-#if defined(FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT) &&         \
-    !defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT) && \
+#if defined(FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT) &&             \
+    !defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT) &&     \
+    !defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_COW_STRING_LAYOUT) && \
     !defined(_LIBCPP_VERSION)
 FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT(char)
 FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT(wchar_t)

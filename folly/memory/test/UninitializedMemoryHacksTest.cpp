@@ -772,7 +772,8 @@ TEST(UninitializedMemoryHacks, vectorLayoutMatchesLibrary) {
 
 #endif
 
-#if defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT)
+#if defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT) || \
+    defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_COW_STRING_LAYOUT)
 
 namespace {
 
@@ -821,6 +822,7 @@ using uninit_libstdcxx_narrow_string = std::basic_string<
     uninit_libstdcxx_string_test_allocator<char, std::uint32_t>>;
 
 // Independent address witness; the production path doesn't use it.
+#if defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT)
 template <typename String, typename String::size_type String::* Length>
 struct uninit_libstdcxx_string_length_witness {
   friend bool uninit_libstdcxx_string_length_matches(const String& s) {
@@ -846,6 +848,35 @@ template struct uninit_libstdcxx_string_length_witness<
 template struct uninit_libstdcxx_string_length_witness<
     uninit_libstdcxx_narrow_string,
     &uninit_libstdcxx_narrow_string::_M_string_length>;
+#else
+template <typename String, auto Rep>
+struct uninit_libstdcxx_cow_string_length_witness {
+  friend bool uninit_libstdcxx_string_length_matches(const String& s) {
+    using Layout = folly::detail::uninit_libstdcxx_cow_string_rep<String>;
+    const auto* rep = (s.*Rep)();
+    static_assert(sizeof(Layout) == sizeof(*rep));
+    static_assert(alignof(Layout) == alignof(decltype(*rep)));
+    return reinterpret_cast<const std::byte*>(s.data()) - sizeof(Layout) ==
+        reinterpret_cast<const std::byte*>(std::addressof(rep->_M_length));
+  }
+};
+
+bool uninit_libstdcxx_string_length_matches(const std::string&);
+bool uninit_libstdcxx_string_length_matches(
+    const uninit_libstdcxx_test_string&);
+bool uninit_libstdcxx_string_length_matches(
+    const uninit_libstdcxx_narrow_string&);
+
+template struct uninit_libstdcxx_cow_string_length_witness<
+    std::string,
+    &std::string::_M_rep>;
+template struct uninit_libstdcxx_cow_string_length_witness<
+    uninit_libstdcxx_test_string,
+    &uninit_libstdcxx_test_string::_M_rep>;
+template struct uninit_libstdcxx_cow_string_length_witness<
+    uninit_libstdcxx_narrow_string,
+    &uninit_libstdcxx_narrow_string::_M_rep>;
+#endif
 
 class UninitializedMemoryHacksLibstdcxx : public testing::Test {};
 
@@ -885,7 +916,31 @@ TEST_F(UninitializedMemoryHacksLibstdcxx, stringWithCustomTraitsAndAllocator) {
   EXPECT_EQ(s.compare("abc"), 0);
 }
 
-#if FOLLY_HAS_MEMORY_RESOURCE
+#if defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_COW_STRING_LAYOUT)
+TEST_F(UninitializedMemoryHacksLibstdcxx, cowGrowthDetachesSharedStorage) {
+  const uninit_libstdcxx_test_alloc alloc(23);
+  uninit_libstdcxx_test_string s("abc", alloc);
+  s.reserve(128);
+  const auto oldCapacity = s.capacity();
+  const auto copy = s;
+  ASSERT_EQ(std::as_const(s).data(), copy.data());
+  uninit_libstdcxx_string_test_traits::filled = 0;
+
+  folly::resizeWithoutInitialization(s, 31);
+
+  ASSERT_EQ(s.size(), 31u);
+  EXPECT_GE(s.capacity(), oldCapacity);
+  EXPECT_NE(std::as_const(s).data(), copy.data());
+  EXPECT_STREQ(copy.c_str(), "abc");
+  EXPECT_EQ(s.c_str()[31], '\0');
+  EXPECT_EQ(uninit_libstdcxx_string_test_traits::filled, 0u);
+  std::fill(s.begin() + 3, s.end(), 'x');
+  EXPECT_EQ(std::string_view(s.data(), s.size()), "abc" + std::string(28, 'x'));
+}
+#endif
+
+#if FOLLY_HAS_MEMORY_RESOURCE && \
+    defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT)
 
 namespace {
 
