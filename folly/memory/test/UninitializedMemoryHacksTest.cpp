@@ -31,6 +31,7 @@
 #include <folly/Random.h>
 #include <folly/Traits.h>
 #include <folly/memory/MemoryResource.h>
+#include <folly/memory/SanitizeAddress.h>
 #include <folly/portability/GTest.h>
 
 #include <glog/logging.h>
@@ -406,7 +407,8 @@ struct alignas(32) AlignedStatefulAllocator {
 
 } // namespace
 
-#if defined(FOLLY_DETAIL_UNINIT_USE_LIBCXX_STRING_LAYOUT)
+#if defined(FOLLY_DETAIL_UNINIT_USE_LIBCXX_STRING_LAYOUT) || \
+    defined(FOLLY_DETAIL_UNINIT_USE_MS_STL_LAYOUT)
 
 namespace {
 
@@ -604,6 +606,127 @@ TEST_F(UninitializedMemoryHacksLibcxxString, growthNearMaxKeepsStringValid) {
   EXPECT_EQ(
       std::string_view(actual), "prefix" + std::string(max_size - 6, 'x'));
 }
+
+#endif
+
+#if defined(FOLLY_DETAIL_UNINIT_USE_MS_STL_LAYOUT)
+
+namespace {
+
+// Name the real member independently of the production accessor.
+template <
+    typename Container,
+    folly::detail::uninit_ms_stl_container_storage<Container> Container::* Pair>
+struct uninit_ms_stl_storage_witness {
+  friend const void* uninit_ms_stl_library_storage(Container& container) {
+    return std::addressof(container.*Pair);
+  }
+};
+
+using uninit_ms_stl_stateful_string =
+    std::basic_string<char, CountingCharTraits, AlignedStatefulAllocator<char>>;
+using uninit_ms_stl_stateful_vector =
+    std::vector<int, AlignedStatefulAllocator<int>>;
+
+const void* uninit_ms_stl_library_storage(std::string&);
+const void* uninit_ms_stl_library_storage(uninit_ms_stl_stateful_string&);
+const void* uninit_ms_stl_library_storage(std::vector<int>&);
+const void* uninit_ms_stl_library_storage(uninit_ms_stl_stateful_vector&);
+
+template struct uninit_ms_stl_storage_witness<
+    std::string,
+    &std::string::_Mypair>;
+template struct uninit_ms_stl_storage_witness<
+    uninit_ms_stl_stateful_string,
+    &uninit_ms_stl_stateful_string::_Mypair>;
+template struct uninit_ms_stl_storage_witness<
+    std::vector<int>,
+    &std::vector<int>::_Mypair>;
+template struct uninit_ms_stl_storage_witness<
+    uninit_ms_stl_stateful_vector,
+    &uninit_ms_stl_stateful_vector::_Mypair>;
+
+class UninitializedMemoryHacksMicrosoftStl : public testing::Test {};
+
+} // namespace
+
+TEST_F(UninitializedMemoryHacksMicrosoftStl, compressedPairMatchesLibrary) {
+  std::string string;
+  uninit_ms_stl_stateful_string stateful_string(
+      AlignedStatefulAllocator<char>{23});
+  std::vector<int> vector;
+  uninit_ms_stl_stateful_vector stateful_vector(
+      AlignedStatefulAllocator<int>{23});
+  EXPECT_EQ(uninit_ms_stl_library_storage(string), std::addressof(string));
+  EXPECT_EQ(
+      uninit_ms_stl_library_storage(stateful_string),
+      std::addressof(stateful_string));
+  EXPECT_EQ(uninit_ms_stl_library_storage(vector), std::addressof(vector));
+  EXPECT_EQ(
+      uninit_ms_stl_library_storage(stateful_vector),
+      std::addressof(stateful_vector));
+}
+
+#if defined(_WIN64)
+TEST_F(UninitializedMemoryHacksMicrosoftStl, vectorRejectsNarrowSizeOverflow) {
+  using size_type = unsigned int;
+  using allocator_type = AlignedStatefulAllocator<int, size_type>;
+  std::vector<int, allocator_type> v({27}, allocator_type(23));
+  constexpr auto overflow =
+      std::size_t{(std::numeric_limits<size_type>::max)()} + 1;
+
+  EXPECT_THROW(
+      folly::resizeWithoutInitialization(v, overflow), std::length_error);
+  ASSERT_EQ(v.size(), 1u);
+  EXPECT_EQ(v.front(), 27);
+}
+#endif
+
+#if _ITERATOR_DEBUG_LEVEL == 2
+TEST_F(UninitializedMemoryHacksMicrosoftStl, vectorOrphansOnlyOldEnd) {
+  uninit_ms_stl_stateful_vector v({27}, AlignedStatefulAllocator<int>{23});
+  v.reserve(8);
+  auto begin = v.cbegin();
+  auto end = v.cend();
+
+  folly::resizeWithoutInitialization(v, 3);
+  std::uninitialized_value_construct_n(v.data() + 1, 2);
+
+  EXPECT_EQ(begin, v.cbegin());
+  EXPECT_EQ(end._Getcont(), nullptr);
+}
+#endif
+
+#if defined(FOLLY_SANITIZE_ADDRESS) && !defined(_DISABLE_STRING_ANNOTATION)
+TEST_F(UninitializedMemoryHacksMicrosoftStl, stringAsanRetainedCapacity) {
+  std::string s("abc");
+  s.reserve(128);
+  ASSERT_NE(folly::asan_address_is_poisoned(s.data() + 4), 0);
+
+  folly::resizeWithoutInitialization(s, 31);
+  ASSERT_EQ(s.size(), 31u);
+  EXPECT_EQ(folly::asan_address_is_poisoned(s.data() + 31), 0);
+  EXPECT_NE(folly::asan_address_is_poisoned(s.data() + 32), 0);
+  EXPECT_EQ(s.data()[31], '\0');
+  std::fill(s.begin() + 3, s.end(), 'x');
+  EXPECT_EQ(s, "abc" + std::string(28, 'x'));
+}
+#endif
+
+#if defined(FOLLY_SANITIZE_ADDRESS) && !defined(_DISABLE_VECTOR_ANNOTATION)
+TEST_F(UninitializedMemoryHacksMicrosoftStl, vectorAsanRetainedCapacity) {
+  std::vector<int> v{27};
+  v.reserve(16);
+  ASSERT_NE(folly::asan_address_is_poisoned(v.data() + 1), 0);
+
+  folly::resizeWithoutInitialization(v, 4);
+  std::uninitialized_value_construct_n(v.data() + 1, 3);
+
+  EXPECT_EQ(v, (std::vector<int>{27, 0, 0, 0}));
+  EXPECT_EQ(folly::asan_address_is_poisoned(v.data() + 3), 0);
+  EXPECT_NE(folly::asan_address_is_poisoned(v.data() + 4), 0);
+}
+#endif
 
 #endif
 
@@ -979,7 +1102,8 @@ TEST_F(UninitializedMemoryHacksLibstdcxx, rejectsNarrowSizeOverflow) {
 
 #endif
 
-#if defined(_GLIBCXX_VECTOR) || defined(_LIBCPP_VECTOR)
+#if defined(_GLIBCXX_VECTOR) || defined(_LIBCPP_VECTOR) || \
+    defined(FOLLY_DETAIL_UNINIT_USE_MS_STL_LAYOUT)
 
 namespace {
 

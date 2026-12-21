@@ -20,6 +20,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <new>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -55,6 +56,14 @@
 #define FOLLY_DETAIL_UNINIT_USE_LIBCXX_STRING_LAYOUT 1
 #endif
 
+// Microsoft STL 14.39.33519, with its native container and iterator layouts.
+#if defined(_MSVC_STL_VERSION) && _MSVC_STL_VERSION == 143 && \
+    _MSVC_STL_UPDATE == 202310L && !defined(_M_ARM64EC) &&    \
+    !defined(_M_HYBRID) && !defined(_M_CEE) &&                \
+    (defined(_M_IX86) || defined(_M_X64) || defined(_M_ARM64))
+#define FOLLY_DETAIL_UNINIT_USE_MS_STL_LAYOUT 1
+#endif
+
 namespace {
 // This struct is different in every translation unit.  We use template
 // instantiations to define inline freestanding methods.  Since the
@@ -81,7 +90,8 @@ inline constexpr bool is_string_resize_without_init_allocator_v =
 template <typename T, typename Alloc>
 void unsafeStringSetLargerSize(
     std::basic_string<T, std::char_traits<T>, Alloc>& s, std::size_t n);
-#if defined(_GLIBCXX_VECTOR) || defined(_LIBCPP_VECTOR)
+#if defined(_GLIBCXX_VECTOR) || \
+    defined(FOLLY_DETAIL_UNINIT_USE_MS_STL_LAYOUT) || defined(_LIBCPP_VECTOR)
 template <typename T, typename Alloc>
 void unsafeVectorSetLargerSize(std::vector<T, Alloc>& v, std::size_t n);
 #else
@@ -136,7 +146,8 @@ namespace detail {
  * any element added to the string by this method unless it has been
  * written to by an operation that follows this call.
  *
- * No declaration is needed on supported libc++ and libstdc++ layouts.
+ * No declaration is needed on supported libc++, libstdc++, and Microsoft STL
+ * layouts.
  * On libstdc++ and Microsoft STL configurations without a layout backend, use
  * FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT(T) for std::basic_string<T>;
  * char and wchar_t are provided by default.
@@ -438,6 +449,104 @@ inline void resizeWithoutInitializationImpl(
   Traits::assign(data[new_size], Char{});
 }
 
+#elif defined(FOLLY_DETAIL_UNINIT_USE_MS_STL_LAYOUT)
+
+template <typename Iterator>
+struct uninit_ms_stl_iterator_value;
+
+template <typename Value>
+struct uninit_ms_stl_iterator_value<std::_String_iterator<Value>> {
+  using type = Value;
+};
+
+template <typename Value>
+struct uninit_ms_stl_iterator_value<std::_Vector_iterator<Value>> {
+  using type = Value;
+};
+
+template <typename Container>
+using uninit_ms_stl_container_storage = std::_Compressed_pair<
+    std::_Rebind_alloc_t<
+        typename Container::allocator_type,
+        typename Container::value_type>,
+    typename uninit_ms_stl_iterator_value<typename Container::iterator>::type>;
+
+template <typename Container>
+auto& uninit_ms_stl_container_value(Container& container) noexcept {
+  using storage_type = uninit_ms_stl_container_storage<Container>;
+  static_assert(sizeof(storage_type) == sizeof(Container));
+  static_assert(alignof(storage_type) == alignof(Container));
+  // _Mypair is the sole member; the iterator names its actual value type.
+  return std::launder(
+             reinterpret_cast<storage_type*>(std::addressof(container)))
+      ->_Myval2;
+}
+
+#if defined(_ANNOTATE_STRING) || defined(_ANNOTATE_VECTOR) || \
+    ((!defined(_DISABLE_STRING_ANNOTATION) ||                 \
+      !defined(_DISABLE_VECTOR_ANNOTATION)) &&                \
+     (defined(__SANITIZE_ADDRESS__) || FOLLY_HAS_FEATURE(address_sanitizer)))
+template <typename Container>
+void uninit_ms_stl_annotate_growth(
+    const void* first,
+    const void* end,
+    const void* old_last,
+    const void* new_last) noexcept {
+  if constexpr (
+      std::_Container_allocation_minimum_asan_alignment<Container> >=
+      std::_Asan_granularity) {
+    folly::sanitizer_annotate_contiguous_container(
+        first, std::_Get_asan_aligned_after(end), old_last, new_last);
+  } else {
+    const auto aligned = std::_Get_asan_aligned_first_end(first, end);
+    if (aligned._First != aligned._End) {
+      folly::sanitizer_annotate_contiguous_container(
+          aligned._First,
+          aligned._End,
+          aligned._Clamp_to_end(old_last),
+          aligned._Clamp_to_end(new_last));
+    }
+  }
+}
+#endif
+
+template <typename Char, typename Traits, typename Alloc>
+  requires std::is_trivially_destructible_v<Char>
+inline void resizeWithoutInitializationImpl(
+    std::basic_string<Char, Traits, Alloc>& s, std::size_t n) {
+  using string_type = std::basic_string<Char, Traits, Alloc>;
+  using size_type = typename string_type::size_type;
+  if constexpr (
+      std::numeric_limits<size_type>::digits <
+      std::numeric_limits<std::size_t>::digits) {
+    if (n > (std::numeric_limits<size_type>::max)()) {
+      folly::throw_exception<std::length_error>(
+          "basic_string resize size exceeds size_type");
+    }
+  }
+  const auto size = static_cast<size_type>(n);
+  const auto old_size = s.size();
+  if (size <= old_size) {
+    s.resize(size);
+    return;
+  }
+  if (size > s.capacity()) {
+    s.reserve(size);
+  }
+  auto& value = uninit_ms_stl_container_value(s);
+  auto* data = s.data();
+#if defined(_ANNOTATE_STRING) ||             \
+    (!defined(_DISABLE_STRING_ANNOTATION) && \
+     (defined(__SANITIZE_ADDRESS__) || FOLLY_HAS_FEATURE(address_sanitizer)))
+  if (_Asan_string_should_annotate && value._Large_mode_engaged()) {
+    uninit_ms_stl_annotate_growth<string_type>(
+        data, data + s.capacity() + 1, data + old_size + 1, data + size + 1);
+  }
+#endif
+  value._Mysize = size;
+  Traits::assign(data[size], Char{});
+}
+
 #elif !defined(_LIBCPP_VERSION)
 
 template <typename T, typename Alloc>
@@ -472,8 +581,8 @@ inline void resizeWithoutInitializationImpl(
  * allocator destroy hook. Shrinking cannot roll back an unconstructed tail;
  * it runs normal destruction.
  *
- * The audited libc++ and libstdc++ layouts support custom allocators without
- * a declaration. Other Microsoft STL configurations require
+ * The audited backends support custom allocators without a declaration.
+ * The Microsoft STL legacy backend requires
  * FOLLY_DECLARE_VECTOR_RESIZE_WITHOUT_INIT(T) in each translation unit for
  * types other than char and unsigned char. std::vector<bool> is not supported.
  *
@@ -561,7 +670,7 @@ namespace detail {
 
 #if defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT) ||     \
     defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_COW_STRING_LAYOUT) || \
-    defined(_LIBCPP_VERSION)
+    defined(FOLLY_DETAIL_UNINIT_USE_MS_STL_LAYOUT) || defined(_LIBCPP_VERSION)
 
 // Source compatibility only; these libraries need no instantiations.
 #define FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT(TYPE)
@@ -661,6 +770,7 @@ struct MakeUnsafeStringSetLargerSize {
 #if defined(FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT) &&             \
     !defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_STRING_LAYOUT) &&     \
     !defined(FOLLY_DETAIL_UNINIT_USE_LIBSTDCXX_COW_STRING_LAYOUT) && \
+    !defined(FOLLY_DETAIL_UNINIT_USE_MS_STL_LAYOUT) &&               \
     !defined(_LIBCPP_VERSION)
 FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT(char)
 FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT(wchar_t)
@@ -797,6 +907,46 @@ void unsafeVectorSetLargerSize(std::vector<T, Alloc>& v, std::size_t n) {
 
 #define FOLLY_DECLARE_VECTOR_RESIZE_WITHOUT_INIT(TYPE)
 
+#elif defined(FOLLY_DETAIL_UNINIT_USE_MS_STL_LAYOUT)
+
+template <typename T, typename Alloc>
+void unsafeVectorSetLargerSize(std::vector<T, Alloc>& v, std::size_t n) {
+  using vector_type = std::vector<T, Alloc>;
+  auto& data = uninit_ms_stl_container_value(v);
+  [[maybe_unused]] const auto old_last = data._Mylast;
+  const auto new_last =
+      data._Myfirst + static_cast<typename vector_type::difference_type>(n);
+#if defined(_ANNOTATE_VECTOR) ||             \
+    (!defined(_DISABLE_VECTOR_ANNOTATION) && \
+     (defined(__SANITIZE_ADDRESS__) || FOLLY_HAS_FEATURE(address_sanitizer)))
+  if (_Asan_vector_should_annotate) {
+    uninit_ms_stl_annotate_growth<vector_type>(
+        std::_Unfancy(data._Myfirst),
+        std::_Unfancy(data._Myend),
+        std::_Unfancy(old_last),
+        std::_Unfancy(new_last));
+  }
+#endif
+  data._Mylast = new_last;
+#if _ITERATOR_DEBUG_LEVEL == 2
+  // As in vector::_Resize, only iterators to the old end are orphaned when
+  // storage is retained. reserve() already orphans all on reallocation.
+  std::_Lockit lock(_LOCK_DEBUG);
+  auto** next = &data._Myproxy->_Myfirstiter;
+  while (auto* current = *next) {
+    if (static_cast<typename vector_type::const_iterator&>(*current)._Ptr ==
+        old_last) {
+      current->_Myproxy = nullptr;
+      *next = current->_Mynextiter;
+    } else {
+      next = &current->_Mynextiter;
+    }
+  }
+#endif
+}
+
+#define FOLLY_DECLARE_VECTOR_RESIZE_WITHOUT_INIT(TYPE)
+
 #elif defined(_MSC_VER)
 
 // The condition under which the MSVC STL annotates vectors for ASan.
@@ -858,8 +1008,9 @@ struct MakeUnsafeVectorSetLargerSize : std::vector<T> {
 #undef FOLLY_DETAIL_MSVC_ANNOTATE_STRING
 #undef FOLLY_DETAIL_MSVC_ANNOTATE_VECTOR
 
-#if defined(FOLLY_DECLARE_VECTOR_RESIZE_WITHOUT_INIT) && \
-    !defined(_GLIBCXX_VECTOR) && !defined(_LIBCPP_VECTOR)
+#if defined(FOLLY_DECLARE_VECTOR_RESIZE_WITHOUT_INIT) &&     \
+    !defined(_GLIBCXX_VECTOR) && !defined(_LIBCPP_VECTOR) && \
+    !defined(FOLLY_DETAIL_UNINIT_USE_MS_STL_LAYOUT)
 FOLLY_DECLARE_VECTOR_RESIZE_WITHOUT_INIT(char)
 FOLLY_DECLARE_VECTOR_RESIZE_WITHOUT_INIT(unsigned char)
 #endif
