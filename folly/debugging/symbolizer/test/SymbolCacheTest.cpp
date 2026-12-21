@@ -114,3 +114,16 @@ TEST(SymbolCacheTest, SharedCachesAreDistinctPerMode) {
   EXPECT_TRUE(disabled.find(kAddress, frames));
   EXPECT_FALSE(fast.find(kAddress, frames));
 }
+
+TEST(SymbolCacheTest, OutOfRangeModeReturnsNullCache) {
+  constexpr LocationInfoMode kInvalidModes[] = {
+      LocationInfoMode::NUM_MODES,
+      static_cast<LocationInfoMode>(99),
+  };
+  for (const auto mode : kInvalidModes) {
+    auto& cache = getSharedSymbolCache(mode);
+    cache.insert(0xabc, makeFrames(0xabc));
+    CachedSymbolizedFrames frames;
+    EXPECT_FALSE(cache.find(0xabc, frames));
+  }
+}

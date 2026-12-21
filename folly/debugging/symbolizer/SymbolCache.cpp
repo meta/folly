@@ -91,8 +91,9 @@ class GenerationalSymbolCache : public SymbolCacheBase {
   GenerationalCacheMap<uintptr_t, CachedSymbolizedFrames> map_;
 };
 
-class NullSymbolCache : public SymbolCacheBase {
+class NullSymbolCache final : public SymbolCacheBase {
  public:
+  constexpr NullSymbolCache() noexcept = default;
   bool find(uintptr_t, CachedSymbolizedFrames&) override { return false; }
   void insert(uintptr_t, CachedSymbolizedFrames) override {}
 };
@@ -114,6 +115,11 @@ std::unique_ptr<SymbolCacheBase> makeNullSymbolCache() {
 }
 
 SymbolCacheBase& getSharedSymbolCache(LocationInfoMode mode) {
+  const auto index = static_cast<size_t>(mode);
+  if (index >= kNumModes) {
+    static constexpr ConstexprIndestructible<NullSymbolCache> nullCache{};
+    return *nullCache;
+  }
   using Caches = std::array<std::unique_ptr<SymbolCacheBase>, kNumModes>;
   static Indestructible<Caches> caches([] {
     const auto capacity = FLAGS_folly_symbolizer_symbol_cache_capacity;
@@ -125,7 +131,7 @@ SymbolCacheBase& getSharedSymbolCache(LocationInfoMode mode) {
     }
     return result;
   }());
-  return *(*caches)[static_cast<size_t>(mode)];
+  return *(*caches)[index];
 }
 
 } // namespace symbolizer
