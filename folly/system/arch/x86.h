@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -289,6 +290,218 @@ x86_cpuid_get_llc_cache_info(x86_cpuid_vendor vend) {
 FOLLY_ALWAYS_INLINE x86_cpuid_cache_info x86_cpuid_get_llc_cache_info() {
   auto const vend = x86_cpuid_get_vendor();
   return x86_cpuid_get_llc_cache_info(vend);
+}
+
+/// x86_cpuid_get_have_rdpid
+///
+/// Queries cpuid to determine whether the rdpid instruction is available.
+///
+/// Caution: If the rdpid instruction is not available, then calling
+/// x86_rdpid_volatile will terminate the process with SIGILL.
+FOLLY_ALWAYS_INLINE bool x86_cpuid_get_have_rdpid() {
+  if (x86_cpuid_max(0, nullptr) < 7) {
+    return false;
+  }
+  unsigned reg[4];
+  x86_cpuid(reg, /* leaf = */ 7);
+  return reg[2] & (1u << 22);
+}
+
+namespace detail {
+/// x86_rdpid_compiler_available
+///
+/// Arch/compiler part of rdpid support, without any OS component. Needed for
+/// static_asserts on code paths which must compile on every kernel.
+inline constexpr bool x86_rdpid_compiler_available =
+    (kIsArchX86 || kIsArchAmd64) && !(kMscVer && !kIsClang);
+} // namespace detail
+
+/// x86_rdpid_maybe_available
+///
+/// False if this build cannot use the rdpid instruction: Linux is the only
+/// kernel which maintains IA32_TSC_AUX, so all other kernels are known
+/// statically not to support it; rdpid is only available on x86 and x86-64,
+/// and must be invoked via inline assembly which is unavailable on msvc
+/// without clang. If true, check x86_rdpid_available() at runtime.
+inline constexpr bool x86_rdpid_maybe_available =
+    kIsLinux && detail::x86_rdpid_compiler_available;
+
+/// x86_rdpid_linux_mask_pid
+///
+/// Linux packs both processor-id and node-id into the MSR. Reading just the
+/// processor-id element can be done with this mask. The mask doubles as
+/// the max value: callers using rdpid for identification must check that
+/// their machine fits it (every cpu id <= the mask) rather than relying
+/// on x86_rdpid_available, which does not check machine size.
+///
+/// https://github.com/torvalds/linux/blob/v6.18/arch/x86/include/asm/segment.h#L263
+inline constexpr auto x86_rdpid_linux_mask_pid = uintptr_t(0xfff);
+
+namespace detail {
+// Cache for x86_rdpid_available(): 0 = unprobed, -1 = unavailable,
+// +1 = available. Updated only by x86_rdpid_available_slow().
+extern std::atomic<int> x86_rdpid_available_cache;
+
+/// x86_rdpid_available_slow
+///
+/// Out-of-line probe behind x86_rdpid_available(). Runs the probe and stores
+/// the result with optimistic concurrency (first writer wins).
+FOLLY_NOINLINE bool x86_rdpid_available_slow() noexcept;
+} // namespace detail
+
+/// x86_rdpid_available
+///
+/// Whether the rdpid instruction can be used here: it executes, and the
+/// MSR is maintained by a trusted kernel/hypervisor. Only Linux is
+/// currently verified to maintain IA32_TSC_AUX for identification, so
+/// this is false on all other kernels, and hypervisor guests are trusted
+/// only when whitelisted (currently bare metal and KVM); see
+/// x86_cpuid_get_hypervisor_vendor. Mobile builds always report false:
+/// phone emulators and hypervisors may advertise without enabling.
+/// Machine size is not checked: callers
+/// using rdpid for identification must check their bounds against
+/// x86_rdpid_linux_mask_pid. Concurrent
+/// first calls may each run the probe, of which the first published result
+/// wins; later calls are a single relaxed load.
+inline bool x86_rdpid_available() noexcept {
+  auto& cache = detail::x86_rdpid_available_cache;
+  int const cached = cache.load(std::memory_order_relaxed);
+  if (cached != 0) [[likely]] {
+    return cached > 0;
+  }
+  return detail::x86_rdpid_available_slow();
+}
+
+/// x86_rdpid_volatile
+///
+/// Reads x86 MSR IA32_TSC_AUX using instruction rdpid.
+///
+/// The result is whatever the kernel previously deposited into the MSR. It may
+/// or may not have meaning, and that would vary by kernel.
+///
+/// The Linux kernel deposits an encoding of logical processor id and numa-node
+/// id into the MSR. This function can retrieve it.
+///
+/// Returns uintptr_t since the instruction requires a natively-sized register.
+/// The caller is expected to cast as desired.
+///
+/// Caution: If the rdpid instruction is not available, then calling
+/// x86_rdpid_volatile will terminate the process with SIGILL. Use
+/// x86_rdpid_available() to determine whether the rdpid instruction is
+/// available here.
+FOLLY_ALWAYS_INLINE uintptr_t x86_rdpid_volatile() {
+#if FOLLY_X86 || FOLLY_X64
+#if defined(_MSC_VER) && !defined(__clang__)
+  static_assert(!detail::x86_rdpid_compiler_available);
+  return 0;
+#else
+  static_assert(detail::x86_rdpid_compiler_available);
+  uintptr_t reg;
+  asm volatile("rdpid %[reg]" : [reg] "=r"(reg));
+  return reg;
+#endif
+#else
+  static_assert(!detail::x86_rdpid_compiler_available);
+  return 0;
+#endif
+}
+
+/// x86_cpuid_get_have_rdtscp
+///
+/// Queries cpuid to determine whether the rdtscp instruction is available.
+///
+/// Caution: If the rdtscp instruction is not available, then calling
+/// x86_rdtscp_volatile will terminate the process with SIGILL.
+///
+/// Note that while rdtscp may be assumed present on all x86 hardware, it may
+/// not be supported by all hypervisors or in all VMs, which can hide the
+/// cpuid bit or leave the instruction disabled.
+FOLLY_ALWAYS_INLINE bool x86_cpuid_get_have_rdtscp() {
+  if (x86_cpuid_max(0x80000000, nullptr) < 0x80000001) {
+    return false;
+  }
+  unsigned reg[4];
+  x86_cpuid(reg, /* leaf = */ 0x80000001);
+  return reg[3] & (1u << 27);
+}
+
+/// x86_rdtscp_maybe_available
+///
+/// False if this build cannot use the rdtscp instruction: rdtscp is only
+/// available on x86 and x86-64, via inline assembly or compiler intrinsics.
+/// If true, check x86_rdtscp_available() at runtime, since hypervisors
+/// and VMs may hide it even where the hardware has it.
+inline constexpr bool x86_rdtscp_maybe_available = (kIsArchX86 || kIsArchAmd64);
+
+namespace detail {
+// Cache for x86_rdtscp_available(): 0 = unprobed, -1 = unavailable,
+// +1 = available. Updated only by x86_rdtscp_available_slow().
+extern std::atomic<int> x86_rdtscp_available_cache;
+
+/// x86_rdtscp_available_slow
+///
+/// Out-of-line probe behind x86_rdtscp_available(). Runs the probe and stores
+/// the result with optimistic concurrency (first writer wins).
+FOLLY_NOINLINE bool x86_rdtscp_available_slow() noexcept;
+} // namespace detail
+
+/// x86_rdtscp_available
+///
+/// Whether the rdtscp instruction executes here. Hypervisor guests
+/// are trusted only when whitelisted (currently bare metal and KVM); see
+/// x86_cpuid_get_hypervisor_vendor. Mobile builds always report false:
+/// phone emulators and hypervisors may advertise without enabling.
+/// This promises safe execution only: unlike x86_rdpid_available, it does
+/// not promise a maintained TSC_AUX, so identification callers must not
+/// trust the cpuid field without the Linux plus whitelist trust that
+/// x86_rdpid_available requires. Concurrent first calls
+/// may each run the probe, of which the first published result wins; later
+/// calls are a single relaxed load.
+inline bool x86_rdtscp_available() noexcept {
+  auto& cache = detail::x86_rdtscp_available_cache;
+  int const cached = cache.load(std::memory_order_relaxed);
+  if (cached != 0) [[likely]] {
+    return cached > 0;
+  }
+  return detail::x86_rdtscp_available_slow();
+}
+
+/// x86_rdtscp_result
+///
+/// Execution of instruction rdtscp places the value of the tsc in edx:eax
+/// and reads x86 MSR IA32_TSC_AUX into ecx. The cpuid member holds the raw
+/// register contents, including any node bits Linux packs above the
+/// processor id: mask it with x86_rdpid_linux_mask_pid for identification.
+struct x86_rdtscp_result {
+  uint64_t ts = 0;
+  uint32_t cpuid = 0;
+};
+
+/// x86_rdtscp_volatile
+///
+/// Returns the tsc (timestamp counter) combined into a single u64, and
+/// x86 MSR IA32_TSC_AUX as the cpuid value.
+///
+/// Caution: If the rdtscp instruction is not available, then calling
+/// x86_rdtscp_volatile will terminate the process with SIGILL. Use
+/// x86_rdtscp_available() to determine whether the rdtscp instruction is
+/// available here.
+FOLLY_ALWAYS_INLINE x86_rdtscp_result x86_rdtscp_volatile() {
+#if FOLLY_X86 || FOLLY_X64
+#if defined(_MSC_VER) && !defined(__clang__)
+  uint32_t ecx;
+  auto const res = __rdtscp(&ecx);
+  return {res, ecx};
+#else
+  uint32_t eax;
+  uint32_t edx;
+  uint32_t ecx;
+  asm volatile("rdtscp" : "=a"(eax), "=d"(edx), "=c"(ecx));
+  return {(static_cast<uint64_t>(edx) << 32) | eax, ecx};
+#endif
+#else
+  return {};
+#endif
 }
 
 } // namespace folly

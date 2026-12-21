@@ -26,11 +26,13 @@
 
 #include <folly/Benchmark.h>
 #include <folly/CPortability.h>
+#include <folly/Utility.h>
 #include <folly/init/Init.h>
 #include <folly/lang/Assume.h>
 #include <folly/lang/Keep.h>
 #include <folly/portability/Sched.h>
 #include <folly/portability/SysSyscall.h>
+#include <folly/system/arch/x86.h>
 
 extern "C" FOLLY_KEEP int probe_folly_linux_glibc_rseq_getcpu() noexcept {
   return folly::linux_glibc_rseq_getcpu();
@@ -71,6 +73,26 @@ BENCHMARK(vdso_getcpu_16x, iters) {
       getcpu(&cpu, nullptr, nullptr);
       return cpu;
     });
+  });
+}
+
+BENCHMARK(rdpid_16x, iters) {
+  if (!folly::x86_rdpid_available()) {
+    return;
+  }
+  constexpr auto mask = folly::x86_rdpid_linux_mask_pid;
+  run_getcpu(iters, [] {
+    return folly::to_narrow(folly::x86_rdpid_volatile() & mask);
+  });
+}
+
+BENCHMARK(rdtscp_16x, iters) {
+  if (!folly::x86_rdtscp_available()) {
+    return;
+  }
+  constexpr auto mask = folly::x86_rdpid_linux_mask_pid;
+  run_getcpu(iters, [] {
+    return folly::to_narrow(folly::x86_rdtscp_volatile().cpuid & mask);
   });
 }
 #endif

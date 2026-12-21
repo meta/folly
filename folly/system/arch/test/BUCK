@@ -1,3 +1,4 @@
+load("@fbsource//tools/build_defs/dirsync:fb_dirsync_cpp_benchmark.bzl", "fb_dirsync_cpp_benchmark")
 load("@fbsource//tools/build_defs/dirsync:fb_dirsync_cpp_unittest.bzl", "fb_dirsync_cpp_unittest")
 load("@fbsource//tools/target_determinator/macros:ci.bzl", "ci")
 
@@ -14,8 +15,32 @@ fb_dirsync_cpp_unittest(
         # ci.windows(ci.aarch64()), # platform does not exist!
     ),
     deps = [
+        "fbsource//third-party/fmt:fmt",
+        "//folly/lang:hint",
         "//folly/portability:gmock",
         "//folly/portability:gtest",
+        "//folly/portability:sched",
+        "//folly/system/arch:x86",
+    ],
+)
+
+fb_dirsync_cpp_benchmark(
+    name = "x86_bench",
+    srcs = ["x86_bench.cpp"],
+    labels = ci.labels(
+        ci.linux(ci.x86_64()),
+        ci.windows(ci.x86_64()),
+        ci.linux(ci.aarch64()),
+        ci.mac(ci.aarch64()),
+        # ci.windows(ci.aarch64()), # platform does not exist!
+    ),
+    deps = [
+        "fbsource//third-party/glibc:dl",  # @manual
+        "//folly:benchmark",
+        "//folly/lang:hint",
+        "//folly/lang:keep",
+        "//folly/portability:config",
+        "//folly/portability:sched",
         "//folly/system/arch:x86",
     ],
 )
