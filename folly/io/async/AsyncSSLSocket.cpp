@@ -1530,11 +1530,9 @@ AsyncSocket::ReadResult AsyncSSLSocket::performReadSingle(
         return ReadResult(0);
       }
 #endif
-      // NOTE: OpenSSL has a bug where SSL_ERROR_SYSCALL and errno 0 indicates
-      // an unexpected EOF from the peer. This will be changed in OpenSSL 3.0
-      // and reported as SSL_ERROR_SSL with reason
-      // SSL_R_UNEXPECTED_EOF_WHILE_READING. We should then explicitly check for
-      // that. See https://www.openssl.org/docs/man1.1.1/man3/SSL_get_error.html
+      // OpenSSL 1.1.1 reports an unexpected EOF from the peer as
+      // SSL_ERROR_SYSCALL with errno 0; OpenSSL 3.x reports it as
+      // SSL_ERROR_SSL with reason SSL_R_UNEXPECTED_EOF_WHILE_READING.
       if (error == SSL_ERROR_SYSCALL && local_errno == 0) {
         // ignore anything else in the error queue
         ERR_clear_error();
@@ -1546,6 +1544,12 @@ AsyncSocket::ReadResult AsyncSSLSocket::performReadSingle(
       // return the head. Clear the rest.
       auto errError = ERR_get_error();
       ERR_clear_error();
+#ifdef SSL_R_UNEXPECTED_EOF_WHILE_READING
+      if (error == SSL_ERROR_SSL && ERR_GET_LIB(errError) == ERR_LIB_SSL &&
+          ERR_GET_REASON(errError) == SSL_R_UNEXPECTED_EOF_WHILE_READING) {
+        return ReadResult(0);
+      }
+#endif
       VLOG(6)
           << "AsyncSSLSocket(fd=" << fd_ << ", " << "state=" << state_ << ", "
           << "sslState=" << sslState_ << ", " << "events=" << std::hex

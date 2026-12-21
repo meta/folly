@@ -23,6 +23,17 @@ using namespace folly;
 
 namespace {
 
+bool isUnexpectedEof(int sslErr, unsigned long errError) {
+#ifdef SSL_R_UNEXPECTED_EOF_WHILE_READING
+  return sslErr == SSL_ERROR_SSL && ERR_GET_LIB(errError) == ERR_LIB_SSL &&
+      ERR_GET_REASON(errError) == SSL_R_UNEXPECTED_EOF_WHILE_READING;
+#else
+  (void)sslErr;
+  (void)errError;
+  return false;
+#endif
+}
+
 std::string decodeOpenSSLError(
     int sslError, unsigned long errError, int sslOperationReturnValue) {
   if (sslError == SSL_ERROR_SYSCALL && errError == 0) {
@@ -32,6 +43,11 @@ std::string decodeOpenSSLError(
       // In this case errno is set, AsyncSocketException will add it.
       return "Network error";
     }
+  } else if (isUnexpectedEof(sslError, errError)) {
+    // OpenSSL 3.x onwards explicitly treats unclean TLS shutdowns as TLS
+    // errors. However, to preserve prior AsyncSSLSocket semantic handling of
+    // this condition, we treat unclean EOFs as normal connection EOFs.
+    return "Connection EOF";
   } else if (sslError == SSL_ERROR_ZERO_RETURN) {
     // This signifies a TLS closure alert.
     return "SSL connection closed normally";
@@ -70,7 +86,7 @@ StringPiece getSSLErrorString(SSLError error) {
 
 AsyncSocketException::AsyncSocketExceptionType exTypefromSSLErrInfo(
     int sslErr, unsigned long errError, int sslOperationReturnValue) {
-  if (sslErr == SSL_ERROR_ZERO_RETURN) {
+  if (sslErr == SSL_ERROR_ZERO_RETURN || isUnexpectedEof(sslErr, errError)) {
     return AsyncSocketException::END_OF_FILE;
   } else if (sslErr == SSL_ERROR_SYSCALL) {
     if (errError == 0 && sslOperationReturnValue == 0) {

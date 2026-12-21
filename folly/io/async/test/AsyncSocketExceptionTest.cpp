@@ -61,6 +61,15 @@ TEST(AsyncSocketException, SSLExceptionType) {
     SSLException netEof(SSL_ERROR_SYSCALL, 0, 0, 0);
     EXPECT_EQ(netEof.getType(), AsyncSocketException::END_OF_FILE);
 
+#ifdef SSL_R_UNEXPECTED_EOF_WHILE_READING
+    SSLException ssl3Eof(
+        SSL_ERROR_SSL,
+        ERR_PACK(ERR_LIB_SSL, 0, SSL_R_UNEXPECTED_EOF_WHILE_READING),
+        -1,
+        0);
+    EXPECT_EQ(ssl3Eof.getType(), AsyncSocketException::END_OF_FILE);
+#endif
+
     SSLException netOther(SSL_ERROR_SYSCALL, 0, 1, 0);
     EXPECT_EQ(netOther.getType(), AsyncSocketException::NETWORK_ERROR);
 

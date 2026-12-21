@@ -345,6 +345,82 @@ TEST(AsyncSSLSocketTest, ReadAfterClose) {
 }
 
 /**
+ * Regression test for AsyncSSLSocket behavior on unclean TLS connection EOFs
+ */
+TEST(AsyncSSLSocketTest, MasksUncleanShutdowns) {
+  WriteCallbackBase writeCallback;
+  ReadEOFCallback readCallback(&writeCallback);
+  HandshakeCallback handshakeCallback(&readCallback);
+  SSLServerAcceptCallback acceptCallback(&handshakeCallback);
+  auto server = std::make_unique<TestSSLServer>(&acceptCallback);
+
+  auto sslContext = std::make_shared<SSLContext>();
+  sslContext->ciphers("ALL:!ADH:!LOW:!EXP:!MD5:@STRENGTH");
+
+  auto socket =
+      std::make_shared<BlockingSocket>(server->getAddress(), sslContext);
+  socket->open();
+
+  // Close the raw TCP fd directly so OpenSSL does not send close_notify.
+  auto evb = handshakeCallback.getSocket()->getEventBase();
+  evb->runInEventBaseThreadAndWait([&]() {
+    auto fd = handshakeCallback.getSocket()->detachNetworkSocket();
+    folly::netops::close(fd);
+  });
+
+  // Drain any post-handshake TLS 1.3 NewSessionTicket messages until EOF.
+  std::array<uint8_t, 128> readbuf;
+  while (socket->getSocket()->good()) {
+    auto bytesRead = socket->read(readbuf.data(), readbuf.size());
+    EXPECT_EQ(0, bytesRead);
+  }
+  EXPECT_FALSE(socket->getSocket()->good());
+}
+
+/**
+ * Regression test for AsyncSSLSocket behavior on unclean TLS connection EOFs
+ * when OpenSSL's standard socket BIO reports EOF (triggering
+ * SSL_R_UNEXPECTED_EOF_WHILE_READING on OpenSSL 3.x).
+ */
+TEST(AsyncSSLSocketTest, MasksUncleanShutdownsStandardSocketBio) {
+  WriteCallbackBase writeCallback;
+  ReadEOFCallback readCallback(&writeCallback);
+  HandshakeCallback handshakeCallback(&readCallback);
+  SSLServerAcceptCallback acceptCallback(&handshakeCallback);
+  auto server = std::make_unique<TestSSLServer>(&acceptCallback);
+
+  auto sslContext = std::make_shared<SSLContext>();
+  sslContext->ciphers("ALL:!ADH:!LOW:!EXP:!MD5:@STRENGTH");
+
+  auto socket =
+      std::make_shared<BlockingSocket>(server->getAddress(), sslContext);
+  socket->open();
+
+  // Replace the custom BIO with OpenSSL's standard socket BIO, which sets
+  // BIO_FLAGS_IN_EOF on recv() == 0 and triggers
+  // SSL_R_UNEXPECTED_EOF_WHILE_READING on OpenSSL 3.x.
+  auto* clientSsl = const_cast<SSL*>(socket->getSSLSocket()->getSSL());
+  auto clientFd = socket->getNetworkSocket().toFd();
+  BIO* stdBio = BIO_new_socket(clientFd, BIO_NOCLOSE);
+  ASSERT_NE(stdBio, nullptr);
+  SSL_set_bio(clientSsl, stdBio, stdBio);
+
+  // Close the raw TCP fd directly so OpenSSL does not send close_notify.
+  auto evb = handshakeCallback.getSocket()->getEventBase();
+  evb->runInEventBaseThreadAndWait([&]() {
+    auto fd = handshakeCallback.getSocket()->detachNetworkSocket();
+    folly::netops::close(fd);
+  });
+
+  std::array<uint8_t, 128> readbuf;
+  while (socket->getSocket()->good()) {
+    auto bytesRead = socket->read(readbuf.data(), readbuf.size());
+    EXPECT_EQ(0, bytesRead);
+  }
+  EXPECT_FALSE(socket->getSocket()->good());
+}
+
+/**
  * Test bad renegotiation
  */
 #if !defined(OPENSSL_IS_BORINGSSL)
