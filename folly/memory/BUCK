@@ -124,6 +124,7 @@ fb_dirsync_cpp_library(
         "//folly:traits",
         "//folly/lang:align",
         "//folly/lang:exception",
+        "//folly/lang:safe_assert",
     ],
 )
 

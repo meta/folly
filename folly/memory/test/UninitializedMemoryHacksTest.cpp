@@ -81,11 +81,26 @@ T validData(T const& target, std::vector<bool> const& valid) {
 }
 
 template <typename T>
+void resizeForTest(T& target, std::size_t newSize) {
+  folly::resizeWithoutInitialization(target, newSize);
+}
+
+template <typename T>
+void resizeForTest(std::vector<T>& target, std::size_t newSize) {
+  const auto oldSize = target.size();
+  folly::resizeWithoutInitialization(target, newSize);
+  if (newSize > oldSize) {
+    std::uninitialized_value_construct_n(
+        target.data() + oldSize, newSize - oldSize);
+  }
+}
+
+template <typename T>
 void doResizeWithoutInit(
     T& target, std::vector<bool>& valid, std::size_t newSize) {
   auto oldSize = target.size();
   auto before = validData(target, valid);
-  folly::resizeWithoutInitialization(target, newSize);
+  resizeForTest(target, newSize);
   valid.resize(newSize);
   auto after = validData(target, valid);
   if (oldSize <= newSize) {
@@ -237,7 +252,7 @@ void testRandom(size_t numSteps = 10000) {
       doClear(*target, valid);
     } else if (pct < 30) {
       T copy;
-      folly::resizeWithoutInitialization(copy, target->size());
+      resizeForTest(copy, target->size());
       for (size_t i = 0; i < copy.size(); ++i) {
         if (valid[i]) {
           copy[i] = target->at(i);
@@ -364,8 +379,6 @@ TEST(UninitializedMemoryHacks, pmrStringSkipsInitialization) {
 
 #endif // FOLLY_HAS_MEMORY_RESOURCE
 
-#if defined(FOLLY_DETAIL_UNINIT_USE_LIBCXX_STRING_LAYOUT)
-
 namespace {
 
 template <typename T, typename Size = std::size_t>
@@ -390,6 +403,12 @@ struct alignas(32) AlignedStatefulAllocator {
 
   int id_;
 };
+
+} // namespace
+
+#if defined(FOLLY_DETAIL_UNINIT_USE_LIBCXX_STRING_LAYOUT)
+
+namespace {
 
 struct CountingCharTraits : std::char_traits<char> {
   using std::char_traits<char>::assign;
@@ -663,53 +682,170 @@ TEST(UninitializedMemoryHacks, dispatchesToMember) {
   EXPECT_EQ(target.resizedTo, 42u);
 }
 
-// The libc++ std_vector_layout mirror stands in for the private vector
-// members. Check that its end pointer, and the offset folly writes, are at the
-// library's own member, which an explicit instantiation may name.
 #if defined(_LIBCPP_VECTOR)
 
 namespace {
 
-template <typename Vector, auto End>
-struct LibraryVectorEnd {
-  friend std::size_t libraryVectorEndOffset(Vector const& v) {
-    return reinterpret_cast<char const*>(&(v.*End)) -
-        reinterpret_cast<char const*>(&v);
+// Name the actual bound independently of the production offset calculation.
+// An explicit instantiation may name the library's private members.
+template <typename Vector, auto... Members>
+struct uninit_libcxx_vector_bound_witness {
+  friend std::size_t uninit_libcxx_library_vector_bound_offset(
+      const Vector& v) {
+    const auto& bound = (v.*....*Members);
+    static_assert(
+        std::is_same_v<
+            std::remove_cvref_t<decltype(bound)>,
+            folly::detail::uninit_libcxx_vector_bound<Vector>>);
+    return reinterpret_cast<const std::byte*>(std::addressof(bound)) -
+        reinterpret_cast<const std::byte*>(std::addressof(v));
   }
 };
 
-std::size_t libraryVectorEndOffset(std::vector<char> const& v);
-std::size_t libraryVectorEndOffset(std::vector<double> const& v);
-template struct LibraryVectorEnd<std::vector<char>, &std::vector<char>::__end_>;
-template struct LibraryVectorEnd<
+using uninit_libcxx_stateful_vector =
+    std::vector<int, AlignedStatefulAllocator<int>>;
+std::size_t uninit_libcxx_library_vector_bound_offset(const std::vector<int>&);
+std::size_t uninit_libcxx_library_vector_bound_offset(
+    const uninit_libcxx_stateful_vector&);
+
+#if defined(_LIBCPP___VECTOR_LAYOUT_H)
+using uninit_libcxx_int_vector_layout =
+    std::__vector_layout<int, std::allocator<int>>;
+using uninit_libcxx_stateful_vector_layout =
+    std::__vector_layout<int, AlignedStatefulAllocator<int>>;
+#if defined(_LIBCPP_ABI_VECTOR_LAYOUT_SIZE_BASED)
+template struct uninit_libcxx_vector_bound_witness<
+    std::vector<int>,
+    &std::vector<int>::__layout_,
+    &uninit_libcxx_int_vector_layout::__size_>;
+template struct uninit_libcxx_vector_bound_witness<
+    uninit_libcxx_stateful_vector,
+    &uninit_libcxx_stateful_vector::__layout_,
+    &uninit_libcxx_stateful_vector_layout::__size_>;
+#else
+template struct uninit_libcxx_vector_bound_witness<
+    std::vector<int>,
+    &std::vector<int>::__layout_,
+    &uninit_libcxx_int_vector_layout::__end_>;
+template struct uninit_libcxx_vector_bound_witness<
+    uninit_libcxx_stateful_vector,
+    &uninit_libcxx_stateful_vector::__layout_,
+    &uninit_libcxx_stateful_vector_layout::__end_>;
+#endif
+#else
+std::size_t uninit_libcxx_library_vector_bound_offset(const std::vector<char>&);
+std::size_t uninit_libcxx_library_vector_bound_offset(
+    const std::vector<double>&);
+template struct uninit_libcxx_vector_bound_witness<
+    std::vector<char>,
+    &std::vector<char>::__end_>;
+template struct uninit_libcxx_vector_bound_witness<
     std::vector<double>,
     &std::vector<double>::__end_>;
+template struct uninit_libcxx_vector_bound_witness<
+    std::vector<int>,
+    &std::vector<int>::__end_>;
+template struct uninit_libcxx_vector_bound_witness<
+    uninit_libcxx_stateful_vector,
+    &uninit_libcxx_stateful_vector::__end_>;
+#endif
 
-// Offset of __end_ in folly's mirror, taken from an object rather than
-// offsetof, which warns when the allocator has state.
 template <typename Vector>
-std::size_t mirrorVectorEndOffset() {
-  folly::detail::std_vector_layout<
+void uninit_libcxx_check_vector_bound_offset(const Vector& v) {
+  constexpr auto offset = folly::detail::uninit_libcxx_vector_bound_offset<
       typename Vector::value_type,
-      typename Vector::allocator_type>
-      m;
-  return reinterpret_cast<char const*>(&m.__end_) -
-      reinterpret_cast<char const*>(&m);
-}
-
-template <typename Vector>
-void checkVectorEndOffset() {
-  auto const library = libraryVectorEndOffset(Vector());
-  EXPECT_EQ(library, mirrorVectorEndOffset<Vector>());
-  EXPECT_EQ(
-      library, folly::detail::kVectorEndOffset<typename Vector::value_type>);
+      typename Vector::allocator_type>;
+  EXPECT_EQ(uninit_libcxx_library_vector_bound_offset(v), offset);
 }
 
 } // namespace
 
 TEST(UninitializedMemoryHacks, vectorLayoutMatchesLibrary) {
-  checkVectorEndOffset<std::vector<char>>();
-  checkVectorEndOffset<std::vector<double>>();
+  uninit_libcxx_check_vector_bound_offset(std::vector<int>{});
+  uninit_libcxx_check_vector_bound_offset(
+      uninit_libcxx_stateful_vector(AlignedStatefulAllocator<int>{23}));
+#if !defined(_LIBCPP___VECTOR_LAYOUT_H)
+  uninit_libcxx_check_vector_bound_offset(std::vector<char>{});
+  uninit_libcxx_check_vector_bound_offset(std::vector<double>{});
+#endif
+}
+
+#endif
+
+#if defined(_LIBCPP_VECTOR)
+
+namespace {
+
+struct VectorLifetimeCounts {
+  int constructed = 0;
+  int destroyed = 0;
+  int destroyedSum = 0;
+};
+
+template <typename T>
+struct VectorLifetimeAllocator {
+  using value_type = T;
+
+  explicit VectorLifetimeAllocator(VectorLifetimeCounts& counts)
+      : counts_(&counts) {}
+
+  template <typename U>
+  /* implicit */ VectorLifetimeAllocator(
+      const VectorLifetimeAllocator<U>& other)
+      : counts_(other.counts_) {}
+
+  T* allocate(std::size_t n) { return std::allocator<T>{}.allocate(n); }
+  void deallocate(T* p, std::size_t n) { std::allocator<T>{}.deallocate(p, n); }
+
+  template <typename... Args>
+  void construct(T* p, Args&&... args) noexcept {
+    std::construct_at(p, std::forward<Args>(args)...);
+    ++counts_->constructed;
+  }
+
+  void destroy(T* p) noexcept {
+    counts_->destroyedSum += *p;
+    std::destroy_at(p);
+    ++counts_->destroyed;
+  }
+
+  bool operator==(const VectorLifetimeAllocator&) const = default;
+
+  VectorLifetimeCounts* counts_;
+};
+
+class UninitializedMemoryHacksVectorLifetime : public testing::Test {};
+
+} // namespace
+
+TEST_F(UninitializedMemoryHacksVectorLifetime, callerConstructsNewElements) {
+  VectorLifetimeCounts counts;
+  {
+    using Alloc = VectorLifetimeAllocator<int>;
+    Alloc alloc(counts);
+    std::vector<int, Alloc> v(alloc);
+    v.reserve(8);
+    v.emplace_back(10);
+
+    folly::resizeWithoutInitialization(v, 3);
+    const auto constructedByGrow = counts.constructed - 1;
+    std::allocator_traits<Alloc>::construct(alloc, v.data() + 1, 20);
+    std::allocator_traits<Alloc>::construct(alloc, v.data() + 2, 30);
+
+    EXPECT_EQ(constructedByGrow, 0);
+    EXPECT_EQ(counts.constructed, 3);
+    EXPECT_EQ(counts.destroyed, 0);
+    const std::vector<int> expected{10, 20, 30};
+    EXPECT_TRUE(
+        std::equal(v.begin(), v.end(), expected.begin(), expected.end()));
+
+    folly::resizeWithoutInitialization(v, 1);
+    EXPECT_EQ(v.size(), 1u);
+    EXPECT_EQ(counts.destroyed, 2);
+    EXPECT_EQ(counts.destroyedSum, 50);
+  }
+  EXPECT_EQ(counts.destroyed, 3);
+  EXPECT_EQ(counts.destroyedSum, 60);
 }
 
 #endif

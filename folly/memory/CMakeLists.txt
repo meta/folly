@@ -198,6 +198,7 @@ folly_add_library(
   EXPORTED_DEPS
     folly_lang_align
     folly_lang_exception
+    folly_lang_safe_assert
     folly_memory_memory_resource
     folly_memory_sanitize_address
     folly_traits

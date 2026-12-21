@@ -30,6 +30,7 @@
 #include <folly/Traits.h>
 #include <folly/lang/Align.h>
 #include <folly/lang/Exception.h>
+#include <folly/lang/SafeAssert.h>
 #include <folly/memory/MemoryResource.h>
 #include <folly/memory/SanitizeAddress.h>
 
@@ -71,8 +72,13 @@ inline constexpr bool is_string_resize_without_init_allocator_v =
 template <typename T, typename Alloc>
 void unsafeStringSetLargerSize(
     std::basic_string<T, std::char_traits<T>, Alloc>& s, std::size_t n);
+#if defined(_LIBCPP_VECTOR)
+template <typename T, typename Alloc>
+void unsafeVectorSetLargerSize(std::vector<T, Alloc>& v, std::size_t n);
+#else
 template <typename T>
 void unsafeVectorSetLargerSize(std::vector<T>& v, std::size_t n);
+#endif
 } // namespace detail
 
 /*
@@ -351,36 +357,47 @@ inline void resizeWithoutInitializationImpl(
 #endif
 
 /**
- * Like calling v.resize(n), but when growing the vector does not construct
- * or initialize new elements.  It is undefined behavior to read from any
- * element added to the vector by this method unless it has been written
- * to by an operation that follows this call.
+ * Shrinks a vector normally. When growing, exposes storage for the new tail
+ * without starting element lifetimes or invoking allocator construction hooks.
+ * The caller must construct every new element, using
+ * allocator_traits::construct with an allocator that honors the vector's
+ * construction contract if the allocator customizes construction. A copy from
+ * get_allocator() suffices only if the hook can use it interchangeably. All new
+ * elements must be live before any operation, including unwinding, can access
+ * or destroy the tail. Do not read values until initialized, including in an
+ * allocator destroy hook. Shrinking cannot roll back an unconstructed tail;
+ * it runs normal destruction.
  *
- * Use the FOLLY_DECLARE_VECTOR_RESIZE_WITHOUT_INIT(T) macro to
- * declare (and inline define) the internals required to call
- * resizeWithoutInitialization for a std::vector<T>.  This must
- * be done exactly once in each translation unit that wants to call
- * resizeWithoutInitialization(std::vector<T>&,size_t).  char and unsigned
- * char are provided by default.  If you don't do this you will get linker
- * errors about folly::detail::unsafeVectorSetLargerSize.  Requiring that
- * T be trivially_destructible is only an approximation of the property
- * required of T.  In fact what is required is that any random sequence of
- * bytes may be safely reinterpreted as a T and passed to T's destructor.
- *
- * std::vector<bool> has specialized internals and is not supported.
+ * The audited libc++ layouts support custom allocators without a declaration.
+ * Microsoft STL requires
+ * FOLLY_DECLARE_VECTOR_RESIZE_WITHOUT_INIT(T) in each translation unit for
+ * types other than char and unsigned char. std::vector<bool> is not supported.
  *
  * IMPORTANT: Read the warning at the top of this header file.
  */
-template <typename T>
-  requires(std::is_trivially_destructible_v<T> && !std::is_same_v<T, bool>)
-void resizeWithoutInitializationImpl(std::vector<T>& v, std::size_t n) {
+template <typename T, typename Alloc>
+  requires(
+      std::is_trivially_destructible_v<T> && !std::is_same_v<T, bool> &&
+      requires(std::vector<T, Alloc>& v, std::size_t n) {
+        ::folly::detail::unsafeVectorSetLargerSize(v, n);
+      })
+void resizeWithoutInitializationImpl(std::vector<T, Alloc>& v, std::size_t n) {
   if (n <= v.size()) {
     v.resize(n);
   } else {
     if (n > v.capacity()) {
-      v.reserve(n);
+      using Size = typename std::vector<T, Alloc>::size_type;
+      if constexpr (
+          std::numeric_limits<Size>::digits <
+          std::numeric_limits<std::size_t>::digits) {
+        if (n > (std::numeric_limits<Size>::max)()) {
+          folly::throw_exception<std::length_error>(
+              "vector resize size exceeds size_type");
+        }
+      }
+      v.reserve(static_cast<Size>(n));
     }
-    unsafeVectorSetLargerSize(v, n);
+    ::folly::detail::unsafeVectorSetLargerSize(v, n);
   }
 }
 
@@ -622,56 +639,68 @@ namespace detail {
   }
 
 #if defined(_LIBCPP_VECTOR)
-// libc++
 
-template <typename T, typename Alloc = std::allocator<T>>
-struct std_vector_layout {
-  static_assert(!std::is_same<T, bool>::value, "bad instance");
-  using allocator_type = Alloc;
-  using pointer = typename std::allocator_traits<allocator_type>::pointer;
-
-  pointer __begin_;
-  pointer __end_;
-#ifdef _LIBCPP_COMPRESSED_PAIR
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wgnu-anonymous-struct"
-  _LIBCPP_COMPRESSED_PAIR(pointer, __cap_ = nullptr, allocator_type, __alloc_);
-#pragma GCC diagnostic pop
+inline constexpr bool uninit_libcxx_vector_size_based =
+#if defined(_LIBCPP_ABI_VECTOR_LAYOUT_SIZE_BASED)
+    true;
 #else
-  std::__compressed_pair<pointer, allocator_type> __end_cap_;
+    false;
 #endif
-};
 
-// Precompute the offset in a variable-template initializer. The clang-21
-// parser crashes (SIGSEGV) when offsetof is applied to a template-dependent
-// type inside a function-template body; std_vector_layout<T> is still
-// dependent here, but evaluating offsetof in this context sidesteps the crash.
-template <typename T>
-inline constexpr std::size_t kVectorEndOffset =
-    offsetof(std_vector_layout<T>, __end_);
+template <typename Vector>
+using uninit_libcxx_vector_bound = std::conditional_t<
+    uninit_libcxx_vector_size_based,
+    typename Vector::size_type,
+    typename Vector::pointer>;
 
-template <typename T>
-void unsafeVectorSetLargerSize(std::vector<T>& v, std::size_t n) {
-  using real = std::vector<T>;
-  using fake = std_vector_layout<T>;
-  using pointer = typename fake::pointer;
-  static_assert(sizeof(fake) == sizeof(real), "mismatch");
-  static_assert(alignof(fake) == alignof(real), "mismatch");
+// The bound follows the begin pointer, whether stored directly in vector or
+// in its layout member. Round up to the bound's alignment.
+template <typename T, typename Alloc = std::allocator<T>>
+inline constexpr std::size_t uninit_libcxx_vector_bound_offset =
+    folly::align_ceil(
+        sizeof(typename std::vector<T, Alloc>::pointer),
+        alignof(uninit_libcxx_vector_bound<std::vector<T, Alloc>>));
 
-  auto const l = reinterpret_cast<unsigned char*>(&v);
-
-  auto const s = v.size();
-
-  auto& e = *reinterpret_cast<pointer*>(l + kVectorEndOffset<T>);
-  e += (n - s);
-
-  // Honor the standard library's container annotation setting.
-#if (defined(_LIBCPP_HAS_ASAN) && _LIBCPP_HAS_ASAN) ||              \
-    (!defined(_LIBCPP_HAS_ASAN) && !defined(_LIBCPP_HAS_NO_ASAN) && \
-     FOLLY_HAS_FEATURE(address_sanitizer))
-  folly::sanitizer_annotate_contiguous_container(
-      v.data(), v.data() + v.capacity(), v.data() + s, v.data() + n);
+inline constexpr bool uninit_libcxx_vector_asan_enabled =
+#if defined(_LIBCPP_ENABLE_ASAN_CONTAINER_CHECKS)
+    _LIBCPP_ENABLE_ASAN_CONTAINER_CHECKS;
+#elif defined(_LIBCPP_HAS_ASAN)
+    _LIBCPP_HAS_ASAN;
+#elif defined(_LIBCPP_HAS_NO_ASAN)
+    false;
+#else
+    FOLLY_HAS_FEATURE(address_sanitizer);
 #endif
+
+template <typename T, typename Alloc>
+void unsafeVectorSetLargerSize(std::vector<T, Alloc>& v, std::size_t n) {
+  using Vector = std::vector<T, Alloc>;
+  using Bound = uninit_libcxx_vector_bound<Vector>;
+  [[maybe_unused]] const auto old_size = v.size();
+
+  // ASan annotation must follow the library's policy for the actual allocator.
+  constexpr bool annotate =
+#if defined(_LIBCPP_HAS_ASAN_CONTAINER_ANNOTATIONS_FOR_ALL_ALLOCATORS)
+      std::__asan_annotate_container_with_allocator<Alloc>::value;
+#else
+      std::is_same_v<Alloc, std::allocator<T>>;
+#endif
+  if constexpr (uninit_libcxx_vector_asan_enabled && annotate) {
+    auto* first = v.data();
+    folly::sanitizer_annotate_contiguous_container(
+        first, first + v.capacity(), first + old_size, first + n);
+  }
+
+  auto bytes = std::as_writable_bytes(std::span(std::addressof(v), 1));
+  auto* address = bytes.data() + uninit_libcxx_vector_bound_offset<T, Alloc>;
+  if constexpr (uninit_libcxx_vector_size_based) {
+    const auto size = static_cast<Bound>(n);
+    std::memcpy(address, std::addressof(size), sizeof(size));
+  } else {
+    auto& end = *std::launder(reinterpret_cast<Bound*>(address));
+    end += static_cast<typename Vector::difference_type>(n - old_size);
+  }
+  FOLLY_SAFE_CHECK(v.size() == n, "libc++ vector bound mismatch");
 }
 
 #define FOLLY_DECLARE_VECTOR_RESIZE_WITHOUT_INIT(TYPE)
@@ -757,7 +786,8 @@ struct MakeUnsafeVectorSetLargerSize : std::vector<T> {
 #undef FOLLY_DETAIL_MSVC_ANNOTATE_STRING
 #undef FOLLY_DETAIL_MSVC_ANNOTATE_VECTOR
 
-#if defined(FOLLY_DECLARE_VECTOR_RESIZE_WITHOUT_INIT)
+#if defined(FOLLY_DECLARE_VECTOR_RESIZE_WITHOUT_INIT) && \
+    !defined(_GLIBCXX_VECTOR) && !defined(_LIBCPP_VECTOR)
 FOLLY_DECLARE_VECTOR_RESIZE_WITHOUT_INIT(char)
 FOLLY_DECLARE_VECTOR_RESIZE_WITHOUT_INIT(unsigned char)
 #endif
