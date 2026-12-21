@@ -17,7 +17,12 @@
 #include <folly/memory/UninitializedMemoryHacks.h>
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <memory>
+#include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -358,6 +363,230 @@ TEST(UninitializedMemoryHacks, pmrStringSkipsInitialization) {
 #endif
 
 #endif // FOLLY_HAS_MEMORY_RESOURCE
+
+#if defined(FOLLY_DETAIL_UNINIT_USE_LIBCXX_STRING_LAYOUT)
+
+namespace {
+
+template <typename T, typename Size = std::size_t>
+struct alignas(32) AlignedStatefulAllocator {
+  using value_type = T;
+  using size_type = Size;
+
+  explicit AlignedStatefulAllocator(int id) : id_(id) {}
+
+  template <typename U>
+  AlignedStatefulAllocator(const AlignedStatefulAllocator<U, Size>& other)
+      : id_(other.id_) {}
+
+  T* allocate(size_type n) { return std::allocator<T>{}.allocate(n); }
+
+  void deallocate(T* p, size_type n) { std::allocator<T>{}.deallocate(p, n); }
+
+  template <typename U>
+  bool operator==(const AlignedStatefulAllocator<U, Size>& other) const {
+    return id_ == other.id_;
+  }
+
+  int id_;
+};
+
+struct CountingCharTraits : std::char_traits<char> {
+  using std::char_traits<char>::assign;
+
+  static char* assign(char* p, std::size_t n, char value) {
+    filled += n;
+    return std::char_traits<char>::assign(p, n, value);
+  }
+
+  static inline thread_local std::size_t filled = 0;
+};
+
+} // namespace
+
+TEST(UninitializedMemoryHacks, stringWithCustomTraitsAndAllocator) {
+  using Alloc = AlignedStatefulAllocator<char>;
+  using String = std::basic_string<char, CountingCharTraits, Alloc>;
+  const Alloc alloc(23);
+  String target("abc", alloc);
+
+  CountingCharTraits::filled = 0;
+  const auto short_size = target.capacity();
+  folly::resizeWithoutInitialization(target, short_size);
+  ASSERT_EQ(target.size(), short_size);
+  EXPECT_EQ(target.data()[short_size], '\0');
+  std::fill(target.begin() + 3, target.end(), 'x');
+
+  const auto long_size = target.capacity() + 1;
+  folly::resizeWithoutInitialization(target, long_size);
+  ASSERT_EQ(target.size(), long_size);
+  EXPECT_EQ(target.data()[long_size], '\0');
+  std::fill(target.begin() + short_size, target.end(), 'x');
+  EXPECT_EQ(CountingCharTraits::filled, 0u);
+  EXPECT_EQ(target.get_allocator(), alloc);
+  const auto expected = "abc" + std::string(long_size - 3, 'x');
+  EXPECT_TRUE(std::equal(target.begin(), target.end(), expected.begin()));
+
+  folly::resizeWithoutInitialization(target, 3);
+  ASSERT_EQ(target.size(), 3u);
+  EXPECT_EQ(target.data()[3], '\0');
+  EXPECT_EQ(target.compare("abc"), 0);
+
+  // The size fits inline, but the string still owns its heap buffer.
+  const auto* heap = target.data();
+  folly::resizeWithoutInitialization(target, short_size);
+  ASSERT_EQ(target.size(), short_size);
+  EXPECT_EQ(target.data(), heap);
+  EXPECT_EQ(target.data()[short_size], '\0');
+  EXPECT_EQ(CountingCharTraits::filled, 0u);
+  std::fill(target.begin() + 3, target.end(), 'y');
+}
+
+#if SIZE_MAX > UINT32_MAX
+TEST(UninitializedMemoryHacks, stringWithNarrowSizeTypeRejectsOverflow) {
+  using Size = unsigned int;
+  using Alloc = AlignedStatefulAllocator<char, Size>;
+  using String = std::basic_string<char, std::char_traits<char>, Alloc>;
+  String target("abc", Alloc(23));
+  constexpr auto overflow = std::size_t{(std::numeric_limits<Size>::max)()} + 1;
+
+  EXPECT_THROW(
+      folly::resizeWithoutInitialization(target, overflow), std::length_error);
+  EXPECT_EQ(target.size(), 3u);
+  EXPECT_STREQ(target.c_str(), "abc");
+}
+#endif
+
+#endif
+
+#if defined(FOLLY_DETAIL_UNINIT_USE_LIBCXX_STRING_LAYOUT)
+
+namespace {
+
+template <typename String, auto Rep>
+struct uninit_libcxx_string_layout_witness {
+  friend void uninit_libcxx_check_string_layout(String& s) {
+    using Layout = folly::detail::uninit_libcxx_string_layout<String>;
+    using ShortSize = typename Layout::short_size;
+    const auto& storage = s.*Rep;
+#if _LIBCPP_VERSION < 200000
+    const auto& rep = storage.first();
+#else
+    const auto& rep = storage;
+#endif
+    const auto bytes = std::as_bytes(std::span(std::addressof(s), 1));
+    static_assert(sizeof(typename Layout::long_layout) == sizeof(rep.__l));
+    static_assert(Layout::short_storage_size == sizeof(rep.__s));
+    ASSERT_EQ(
+        bytes.data(), reinterpret_cast<const std::byte*>(std::addressof(rep)));
+    EXPECT_EQ(
+        bytes.data() + Layout::short_data_offset,
+        reinterpret_cast<const std::byte*>(rep.__s.__data_));
+
+    ShortSize tag{};
+    tag.size = static_cast<unsigned char>(s.size());
+    EXPECT_EQ(
+        bytes[Layout::short_size_offset],
+        std::as_bytes(std::span(std::addressof(tag), 1)).front());
+
+    s.reserve(s.capacity() + 1);
+    EXPECT_EQ(
+        bytes.data() + Layout::long_size_offset,
+        reinterpret_cast<const std::byte*>(std::addressof(rep.__l.__size_)));
+  }
+};
+
+using uninit_libcxx_wide_string = std::basic_string<
+    char32_t,
+    std::char_traits<char32_t>,
+    AlignedStatefulAllocator<char32_t>>;
+
+void uninit_libcxx_check_string_layout(std::string&);
+void uninit_libcxx_check_string_layout(uninit_libcxx_wide_string&);
+#if _LIBCPP_VERSION < 200000
+template struct uninit_libcxx_string_layout_witness<
+    std::string,
+    &std::string::__r_>;
+template struct uninit_libcxx_string_layout_witness<
+    uninit_libcxx_wide_string,
+    &uninit_libcxx_wide_string::__r_>;
+#else
+template struct uninit_libcxx_string_layout_witness<
+    std::string,
+    &std::string::__rep_>;
+template struct uninit_libcxx_string_layout_witness<
+    uninit_libcxx_wide_string,
+    &uninit_libcxx_wide_string::__rep_>;
+#endif
+
+template <typename String>
+void uninit_libcxx_expect_string_growth(
+    String& actual, String& expected, std::size_t n) {
+  const auto old_size = actual.size();
+  expected.resize(n, 'x');
+  folly::resizeWithoutInitialization(actual, n);
+  ASSERT_EQ(actual.size(), expected.size());
+  std::fill(actual.data() + old_size, actual.data() + n, 'x');
+  EXPECT_EQ(actual, expected);
+  EXPECT_EQ(actual.capacity(), expected.capacity());
+}
+
+template <typename T>
+struct uninit_libcxx_bounded_allocator {
+  using value_type = T;
+
+  T* allocate(std::size_t n) { return std::allocator<T>{}.allocate(n); }
+  void deallocate(T* p, std::size_t n) { std::allocator<T>{}.deallocate(p, n); }
+  constexpr std::size_t max_size() const noexcept { return 1048; }
+  bool operator==(const uninit_libcxx_bounded_allocator&) const = default;
+};
+
+class UninitializedMemoryHacksLibcxxString : public testing::Test {};
+
+} // namespace
+
+TEST_F(UninitializedMemoryHacksLibcxxString, representationMatchesLibrary) {
+  std::string standard("abc");
+  uninit_libcxx_wide_string wide(
+      U"abc", AlignedStatefulAllocator<char32_t>{23});
+  uninit_libcxx_check_string_layout(standard);
+  uninit_libcxx_check_string_layout(wide);
+}
+
+TEST_F(UninitializedMemoryHacksLibcxxString, growthMatchesLibcxx) {
+  std::string actual;
+  std::string expected;
+  uninit_libcxx_expect_string_growth(actual, expected, expected.capacity() + 1);
+  uninit_libcxx_expect_string_growth(actual, expected, expected.capacity() + 1);
+  uninit_libcxx_expect_string_growth(
+      actual, expected, 3 * expected.capacity() + 1);
+}
+
+TEST_F(UninitializedMemoryHacksLibcxxString, growthNearMaxKeepsStringValid) {
+  using Alloc = uninit_libcxx_bounded_allocator<char>;
+  using String = std::basic_string<char, std::char_traits<char>, Alloc>;
+  String actual("prefix");
+  actual.reserve(639);
+  const auto capacity = actual.capacity();
+  const auto max_size = actual.max_size();
+
+  EXPECT_THROW(
+      folly::resizeWithoutInitialization(actual, max_size + 1),
+      std::length_error);
+  EXPECT_EQ(actual.capacity(), capacity);
+  EXPECT_EQ(actual, "prefix");
+
+  folly::resizeWithoutInitialization(actual, max_size);
+  ASSERT_EQ(actual.size(), max_size);
+  EXPECT_GE(actual.capacity(), max_size);
+  EXPECT_LT(actual.capacity(), Alloc{}.max_size());
+  EXPECT_EQ(actual.data()[max_size], '\0');
+  std::fill(actual.data() + 6, actual.data() + max_size, 'x');
+  EXPECT_EQ(
+      std::string_view(actual), "prefix" + std::string(max_size - 6, 'x'));
+}
+
+#endif
 
 TEST(UninitializedMemoryHacks, randomVectorChar) {
   testRandom<std::vector<char>>();

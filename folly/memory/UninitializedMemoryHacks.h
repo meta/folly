@@ -17,18 +17,32 @@
 #pragma once
 
 #include <cstddef>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <span>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 #include <folly/Traits.h>
+#include <folly/lang/Align.h>
+#include <folly/lang/Exception.h>
 #include <folly/memory/MemoryResource.h>
 #include <folly/memory/SanitizeAddress.h>
 
 // On MSVC an incorrect <version> header gets picked up
 #if !defined(_MSC_VER) && __has_include(<version>)
 #include <version>
+#endif
+
+// The modern libc++ short/long string representation on the known ABIs.
+#if defined(_LIBCPP_VERSION) && _LIBCPP_VERSION >= 170000 && \
+    defined(_LIBCPP_ABI_VERSION) &&                          \
+    (_LIBCPP_ABI_VERSION == 1 || _LIBCPP_ABI_VERSION == 2)
+#define FOLLY_DETAIL_UNINIT_USE_LIBCXX_STRING_LAYOUT 1
 #endif
 
 namespace {
@@ -107,16 +121,219 @@ namespace detail {
  * any element added to the string by this method unless it has been
  * written to by an operation that follows this call.
  *
- * Use the FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT(T) macro to
- * declare (and inline define) the internals required to call
- * resizeWithoutInitialization for a std::basic_string<T>.
- * See detailed description of a similar macro for std::vector<T> below.
+ * No declaration is needed on supported libc++ layouts.
+ * On libstdc++ and Microsoft STL configurations without a layout backend, use
+ * FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT(T) for std::basic_string<T>;
+ * char and wchar_t are provided by default.
  *
  * IMPORTANT: Read the warning at the top of this header file.
  */
+
+#if defined(FOLLY_DETAIL_UNINIT_USE_LIBCXX_STRING_LAYOUT)
+
+inline constexpr bool uninit_libcxx_string_is_alternate_layout =
+#if defined(_LIBCPP_ABI_ALTERNATE_STRING_LAYOUT)
+    true;
+#else
+    false;
+#endif
+
+template <typename String>
+struct uninit_libcxx_string_layout {
+  using value_type = typename String::value_type;
+  using pointer = typename String::pointer;
+  using size_type = typename String::size_type;
+
+  // On the alternate layout, a 16-byte-aligned fancy pointer with a 32-bit
+  // size_type can leave trailing padding after the long flag. The short
+  // representation then looks for the flag in a different byte.
+  static_assert(
+      std::is_pointer_v<pointer>, "libc++ string needs a raw pointer");
+
+  // A 16-bit size_type can cause the same mismatch: with an 8-byte pointer,
+  // the alternate long flag is in byte 11 but the short flag is in byte 15.
+  static_assert(
+      std::numeric_limits<size_type>::digits >= 32,
+      "libc++ string needs a size_type with at least 32 bits");
+
+  // The long capacity and long flag together occupy one size_type. Model their
+  // storage, not their encoding: the backend never reads or writes them.
+  struct default_long_layout {
+    size_type capacity;
+    size_type size;
+    pointer data;
+  };
+
+  struct alternate_long_layout {
+    pointer data;
+    size_type size;
+    size_type capacity;
+  };
+
+  struct default_short_size {
+    unsigned char is_long : 1;
+    unsigned char size : 7;
+  };
+
+  struct alternate_short_size {
+    unsigned char size : 7;
+    unsigned char is_long : 1;
+  };
+
+  using long_layout = std::conditional_t<
+      uninit_libcxx_string_is_alternate_layout,
+      alternate_long_layout,
+      default_long_layout>;
+  using short_size = std::conditional_t<
+      uninit_libcxx_string_is_alternate_layout,
+      alternate_short_size,
+      default_short_size>;
+
+  static constexpr std::size_t long_size_offset =
+      uninit_libcxx_string_is_alternate_layout
+      ? folly::align_ceil(sizeof(pointer), alignof(size_type))
+      : sizeof(size_type);
+  static constexpr std::size_t short_data_offset =
+      uninit_libcxx_string_is_alternate_layout ? 0 : sizeof(value_type);
+  static constexpr std::size_t computed_short_count =
+      (sizeof(long_layout) - 1) / sizeof(value_type);
+  static constexpr std::size_t short_count =
+      computed_short_count > 2 ? computed_short_count : 2;
+  static constexpr std::size_t short_storage_size =
+      (short_count + 1) * sizeof(value_type);
+  static constexpr std::size_t short_size_offset =
+      uninit_libcxx_string_is_alternate_layout ? short_storage_size - 1 : 0;
+  // The short view also supplies the long/short discriminator. Both views
+  // must use the same byte.
+  static constexpr bool shares_mode_bit =
+      !uninit_libcxx_string_is_alternate_layout ||
+      long_size_offset + 2 * sizeof(size_type) == short_size_offset + 1;
+  static constexpr bool compatible = shares_mode_bit && short_count <= 128 &&
+      sizeof(short_size) == 1 && sizeof(long_layout) <= sizeof(String) &&
+      alignof(long_layout) <= alignof(String) &&
+      short_storage_size <= sizeof(String);
+};
+
+inline constexpr bool uninit_libcxx_string_asan_enabled =
+#if !FOLLY_HAS_FEATURE(address_sanitizer) || \
+    !defined(_LIBCPP_INSTRUMENTED_WITH_ASAN) || _LIBCPP_VERSION < 180000
+    false;
+#elif defined(_LIBCPP_ENABLE_ASAN_CONTAINER_CHECKS_FOR_STRING)
+    _LIBCPP_ENABLE_ASAN_CONTAINER_CHECKS_FOR_STRING;
+#elif _LIBCPP_VERSION >= 200000
+    _LIBCPP_INSTRUMENTED_WITH_ASAN;
+#elif defined(_LIBCPP_HAS_NO_ASAN)
+    false;
+#else
+    // Older libc++ headers define the instrumentation flag without a value.
+    true;
+#endif
+
+inline constexpr bool uninit_libcxx_string_asan_annotates_short =
+#if defined(_LIBCPP_ENABLE_ASAN_CONTAINER_CHECKS_FOR_STRING)
+    false;
+#elif defined(_LIBCPP_SHORT_STRING_ANNOTATIONS_ALLOWED)
+    _LIBCPP_SHORT_STRING_ANNOTATIONS_ALLOWED;
+#elif defined(__APPLE__)
+    false;
+#else
+    true;
+#endif
+
+template <typename Alloc, typename Char>
+void uninit_libcxx_annotate_string_growth(
+    Char* data,
+    std::size_t capacity,
+    std::size_t old_size,
+    std::size_t new_size,
+    bool is_short) noexcept {
+  if constexpr (uninit_libcxx_string_asan_enabled) {
+    constexpr bool annotate_allocator =
+#if _LIBCPP_VERSION < 190000
+        std::is_same_v<Alloc, std::allocator<Char>>;
+#elif defined(_LIBCPP_HAS_ASAN_CONTAINER_ANNOTATIONS_FOR_ALL_ALLOCATORS)
+        std::__asan_annotate_container_with_allocator<Alloc>::value;
+#else
+        false;
+#endif
+    if (annotate_allocator &&
+        (!is_short || uninit_libcxx_string_asan_annotates_short)) {
+      folly::sanitizer_annotate_contiguous_container(
+          data, data + capacity + 1, data + old_size + 1, data + new_size + 1);
+    }
+  }
+}
+
+// Let reserve() round the allocation after selecting an amortized target.
+template <typename String>
+auto uninit_libcxx_string_growth_capacity(
+    const String& s,
+    typename String::size_type capacity,
+    typename String::size_type required) -> typename String::size_type {
+  using Size = typename String::size_type;
+  const auto max_size = s.max_size();
+  if (required > max_size) {
+    folly::throw_exception<std::length_error>(
+        "basic_string resize exceeds max_size");
+  }
+
+  const auto doubled =
+      capacity > max_size / 2 ? max_size : static_cast<Size>(2 * capacity);
+  return required > doubled ? required : doubled;
+}
+
+template <typename Char, typename Traits, typename Alloc>
+  requires(
+      std::is_trivially_destructible_v<Char> &&
+      uninit_libcxx_string_layout<
+          std::basic_string<Char, Traits, Alloc>>::compatible)
+inline void resizeWithoutInitializationImpl(
+    std::basic_string<Char, Traits, Alloc>& s, std::size_t n) {
+  using String = std::basic_string<Char, Traits, Alloc>;
+  using Size = typename String::size_type;
+  using Layout = uninit_libcxx_string_layout<String>;
+  using ShortSize = typename Layout::short_size;
+  if constexpr (
+      std::numeric_limits<Size>::digits <
+      std::numeric_limits<std::size_t>::digits) {
+    if (n > (std::numeric_limits<Size>::max)()) {
+      folly::throw_exception<std::length_error>(
+          "basic_string resize size exceeds size_type");
+    }
+  }
+  const auto new_size = static_cast<Size>(n);
+  const auto old_size = s.size();
+  if (new_size <= old_size) {
+    s.resize(new_size);
+    return;
+  }
+  if (const auto capacity = s.capacity(); new_size > capacity) {
+    s.reserve(uninit_libcxx_string_growth_capacity(s, capacity, new_size));
+  }
+
+  auto bytes = std::as_writable_bytes(std::span(std::addressof(s), 1));
+  auto* data = s.data();
+  const bool is_short = reinterpret_cast<std::byte*>(data) ==
+      bytes.data() + Layout::short_data_offset;
+  uninit_libcxx_annotate_string_growth<Alloc>(
+      data, s.capacity(), old_size, new_size, is_short);
+  if (is_short) {
+    ShortSize tag{};
+    tag.size = static_cast<unsigned char>(new_size);
+    std::memcpy(bytes.data() + Layout::short_size_offset, &tag, sizeof(tag));
+  } else {
+    std::memcpy(
+        bytes.data() + Layout::long_size_offset, &new_size, sizeof(new_size));
+  }
+  Traits::assign(data[new_size], Char{});
+}
+
+#elif !defined(_LIBCPP_VERSION)
+
 template <typename T, typename Alloc>
-  requires std::is_trivially_destructible_v<T> &&
-    is_string_resize_without_init_allocator_v<T, Alloc>
+  requires(
+      std::is_trivially_destructible_v<T> &&
+      is_string_resize_without_init_allocator_v<T, Alloc>)
 inline void resizeWithoutInitializationImpl(
     std::basic_string<T, std::char_traits<T>, Alloc>& s, std::size_t n) {
   if (n <= s.size()) {
@@ -130,6 +347,8 @@ inline void resizeWithoutInitializationImpl(
     unsafeStringSetLargerSize(s, n);
   }
 }
+
+#endif
 
 /**
  * Like calling v.resize(n), but when growing the vector does not construct
@@ -219,32 +438,10 @@ namespace detail {
   }                                                                            \
   }
 
-#if defined(_LIBCPP_STRING)
-// libc++
+#if defined(_LIBCPP_VERSION)
 
-template <typename Tag, typename T, typename Alloc, typename A, A Ptr__set_size>
-struct MakeUnsafeStringSetLargerSize {
-  friend void unsafeStringSetLargerSizeImpl(
-      std::basic_string<T, std::char_traits<T>, Alloc>& s, std::size_t n) {
-    // s.__set_size(n);
-    (s.*Ptr__set_size)(n);
-    (&s[0])[n] = '\0';
-  }
-};
-
-#define FOLLY_DETAIL_DECLARE_STRING_RESIZE_WITHOUT_INIT(TYPE, ALLOC)        \
-  template struct folly::detail::MakeUnsafeStringSetLargerSize<             \
-      FollyMemoryDetailTranslationUnitTag,                                  \
-      TYPE,                                                                 \
-      ALLOC,                                                                \
-      void (std::basic_string<TYPE, std::char_traits<TYPE>, ALLOC>::*)(     \
-          std::size_t),                                                     \
-      &std::basic_string<TYPE, std::char_traits<TYPE>, ALLOC>::__set_size>; \
-  FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT_IMPL(TYPE, ALLOC)
-
-#define FOLLY_DETAIL_DECLARE_STD_STRING_RESIZE_WITHOUT_INIT(TYPE) \
-  template void std::basic_string<TYPE>::__set_size(std::size_t); \
-  FOLLY_DETAIL_DECLARE_STRING_RESIZE_WITHOUT_INIT(TYPE, std::allocator<TYPE>)
+// Source compatibility only; these libraries need no instantiations.
+#define FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT(TYPE)
 
 #elif defined(_GLIBCXX_STRING) && _GLIBCXX_USE_CXX11_ABI
 // libstdc++ new implementation with SSO
@@ -402,7 +599,8 @@ struct MakeUnsafeStringSetLargerSize {
   FOLLY_DETAIL_DECLARE_PMR_STRING_RESIZE_WITHOUT_INIT(TYPE)
 #endif
 
-#if defined(FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT)
+#if defined(FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT) && \
+    !defined(_LIBCPP_VERSION)
 FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT(char)
 FOLLY_DECLARE_STRING_RESIZE_WITHOUT_INIT(wchar_t)
 #endif

@@ -122,6 +122,8 @@ fb_dirsync_cpp_library(
         ":memory_resource",
         ":sanitize_address",
         "//folly:traits",
+        "//folly/lang:align",
+        "//folly/lang:exception",
     ],
 )
 
