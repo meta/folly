@@ -334,6 +334,9 @@ class ElfFile {
     auto findSymbol =
         [&](const folly::symbolizer::ElfShdr& section,
             const folly::symbolizer::ElfSym& sym) -> bool {
+      if (sym.st_shndx == SHN_UNDEF) {
+        return false; // not a definition
+      }
       auto symbol = folly::symbolizer::ElfFile::Symbol(&section, &sym);
       auto name = getSymbolName(symbol);
       if (name == nullptr) {
@@ -354,7 +357,7 @@ class ElfFile {
         auto const it = std::find(types.begin(), types.end(), elfType);
         return it != types.end() && findSymbol(section, sym);
       });
-      return false;
+      return seenCount == result.size();
     };
     // Try the .dynsym section first if it exists, it's smaller.
     iterateSectionsWithType(SHT_DYNSYM, iterSection) ||

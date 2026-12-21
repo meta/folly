@@ -517,6 +517,80 @@ TEST_F(ElfTest, SymbolValueRejectsUndefAndReservedSectionIndices) {
   EXPECT_EQ(4, checked);
 }
 
+TEST_F(ElfTest, SymbolsByNameSkipsUndefinedSymbols) {
+  constexpr size_t kDynsym = 1;
+  constexpr size_t kSymtab = 2;
+  constexpr size_t kData = 3;
+  constexpr size_t kStrtab = 4;
+  constexpr size_t kSectionCount = 5;
+
+  auto bytes = relocatableElf(kSectionCount);
+  auto appendBytes = [&](const void* data, size_t size) {
+    const size_t offset = bytes.size();
+    bytes.resize(offset + size);
+    std::memcpy(bytes.data() + offset, data, size);
+    return offset;
+  };
+
+  ElfSym dynsyms[3]{};
+  dynsyms[1].st_name = 1; // "target" (undefined import in .dynsym)
+  dynsyms[1].st_info = ELF32_ST_INFO(STB_GLOBAL, STT_FUNC);
+  dynsyms[1].st_shndx = SHN_UNDEF;
+  dynsyms[2].st_name = 8; // "only_undef" (undefined only)
+  dynsyms[2].st_info = ELF32_ST_INFO(STB_GLOBAL, STT_FUNC);
+  dynsyms[2].st_shndx = SHN_UNDEF;
+  const size_t dynsymOffset = appendBytes(dynsyms, sizeof(dynsyms));
+
+  ElfSym syms[2]{};
+  syms[1].st_name = 1; // "target" (defined in .symtab)
+  syms[1].st_info = ELF32_ST_INFO(STB_GLOBAL, STT_FUNC);
+  syms[1].st_shndx = kData;
+  syms[1].st_value = 0x1000;
+  syms[1].st_size = 16;
+  const size_t symtabOffset = appendBytes(syms, sizeof(syms));
+
+  const uint8_t code[16]{};
+  const size_t dataOffset = appendBytes(code, sizeof(code));
+
+  constexpr std::string_view kStrings{"\0target\0only_undef\0", 19};
+  const size_t strtabOffset = appendBytes(kStrings.data(), kStrings.size());
+
+  ElfShdr shdrs[kSectionCount]{};
+  shdrs[kDynsym].sh_type = SHT_DYNSYM;
+  shdrs[kDynsym].sh_offset = dynsymOffset;
+  shdrs[kDynsym].sh_size = sizeof(dynsyms);
+  shdrs[kDynsym].sh_link = kStrtab;
+  shdrs[kDynsym].sh_entsize = sizeof(ElfSym);
+  shdrs[kSymtab].sh_type = SHT_SYMTAB;
+  shdrs[kSymtab].sh_offset = symtabOffset;
+  shdrs[kSymtab].sh_size = sizeof(syms);
+  shdrs[kSymtab].sh_link = kStrtab;
+  shdrs[kSymtab].sh_entsize = sizeof(ElfSym);
+  shdrs[kData].sh_type = SHT_PROGBITS;
+  shdrs[kData].sh_flags = SHF_ALLOC | SHF_EXECINSTR;
+  shdrs[kData].sh_addr = 0x1000;
+  shdrs[kData].sh_offset = dataOffset;
+  shdrs[kData].sh_size = sizeof(code);
+  shdrs[kStrtab].sh_type = SHT_STRTAB;
+  shdrs[kStrtab].sh_offset = strtabOffset;
+  shdrs[kStrtab].sh_size = kStrings.size();
+  std::memcpy(bytes.data() + sizeof(ElfEhdr), shdrs, sizeof(shdrs));
+
+  folly::test::TemporaryFile tmpFile;
+  folly::writeFull(tmpFile.fd(), bytes.data(), bytes.size());
+  ElfFile elfFile;
+  ASSERT_EQ(ElfFile::kSuccess, elfFile.openNoThrow(tmpFile.path().c_str()));
+
+  const std::vector<std::string> names{"target", "only_undef"};
+  const auto found = elfFile.getSymbolsByName(names);
+  ASSERT_NE(nullptr, found.at("target").first);
+  ASSERT_NE(nullptr, found.at("target").second);
+  EXPECT_EQ(SHT_SYMTAB, found.at("target").first->sh_type);
+  EXPECT_EQ(kData, found.at("target").second->st_shndx);
+  EXPECT_EQ(nullptr, found.at("only_undef").first);
+  EXPECT_EQ(nullptr, found.at("only_undef").second);
+}
+
 TEST_F(ElfTest, ExtendedSectionIndexRejectsDetachedSymtab) {
   folly::test::TemporaryFile tmpFile;
   // The section count is file-controlled and need not fit in the file.
