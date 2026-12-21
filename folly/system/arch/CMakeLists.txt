@@ -16,6 +16,7 @@
 
 folly_add_library(
   NAME x86
+  SRCS x86.cpp
   HEADERS x86.h
   EXPORTED_DEPS folly_portability
 )

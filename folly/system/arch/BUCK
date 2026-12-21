@@ -6,7 +6,7 @@ oncall("fbcode_entropy_wardens_folly")
 
 fb_dirsync_cpp_library(
     name = "x86",
-    srcs = [],
+    srcs = ["x86.cpp"],
     headers = ["x86.h"],
     apple_sdks = (IOS, APPLETVOS, MACOSX, WATCHOS),
     feature = triage_InfrastructureSupermoduleOptou,

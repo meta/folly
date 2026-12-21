@@ -60,6 +60,21 @@ TEST_F(X86Test, x86_cpuid_get_vendor) {
   }
 }
 
+TEST_F(X86Test, x86_cpuid_get_hypervisor_vendor) {
+  const auto vendor = folly::x86_cpuid_get_hypervisor_vendor();
+#if FOLLY_X86 || FOLLY_X64
+  // Consistency with the raw cpuid bit the implementation reads: a
+  // hypervisor is reported iff leaf 1, ECX bit 31 is set.
+  unsigned reg[4];
+  folly::x86_cpuid(reg, /* leaf = */ 1);
+  const bool hypervisor_bit = (reg[2] & (1u << 31)) != 0;
+  EXPECT_EQ(hypervisor_bit, vendor.present());
+#else
+  // No cpuid here; always absent.
+  EXPECT_FALSE(vendor.present());
+#endif
+}
+
 TEST_F(X86Test, x86_cpuid_get_llc_cache_info) {
   auto info = folly::x86_cpuid_get_llc_cache_info();
   if (folly::kIsArchX86 || folly::kIsArchAmd64) {
