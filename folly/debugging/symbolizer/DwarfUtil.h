@@ -218,6 +218,10 @@ CompilationUnits getCompilationUnits(
 DwarfParseResult<Die> getDieAtOffset(
     const CompilationUnit& cu, uint64_t offset);
 
+// Whether @form encodes a DIE reference (either CU-relative DW_FORM_ref* or
+// section-relative DW_FORM_ref_addr).
+bool isDieReferenceForm(uint64_t form) noexcept;
+
 // Read attribute value.
 DwarfParseResult<Attribute> readAttribute(
     const CompilationUnit& cu,

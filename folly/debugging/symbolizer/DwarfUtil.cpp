@@ -53,6 +53,20 @@ std::span<const uint8_t> getElfSection(const ElfFile* elf, const char* name) {
   return elf->getSectionBody(*elfSection);
 }
 
+bool isDieReferenceForm(uint64_t form) noexcept {
+  switch (form) {
+    case DW_FORM_ref1:
+    case DW_FORM_ref2:
+    case DW_FORM_ref4:
+    case DW_FORM_ref8:
+    case DW_FORM_ref_udata:
+    case DW_FORM_ref_addr:
+      return true;
+    default:
+      return false;
+  }
+}
+
 DwarfParseResult<std::optional<AttributeSpec>> readAttributeSpec(
     DwarfCursor& cursor) {
   const auto specOffset = cursor.offset();

@@ -219,6 +219,10 @@ DwarfParseResult<DieAddressRange> readDieAddressRange(
         if (callInfo == nullptr) {
           break;
         }
+        if (!isDieReferenceForm(attr.spec.form)) {
+          typeMismatch = true;
+          return false;
+        }
         const auto* value = getUnsigned(attr);
         if (value == nullptr) {
           return false;
@@ -980,12 +984,22 @@ DwarfParseResult<bool> DwarfImpl::findInlinedSubroutineDieForAddress(
           // - the reference can identify any debugging information type entry
           //   that has been placed in its own type unit.
           //   Not applicable for DW_AT_abstract_origin.
-          locations[numFound].name =
-              (*call.abstractOriginRefType != DW_FORM_ref_addr)
-              ? getFunctionName(cu, cu.offset + *call.abstractOrigin)
-              : getFunctionName(
-                    findCompilationUnit(cu, *call.abstractOrigin),
-                    *call.abstractOrigin);
+          if (*call.abstractOriginRefType == DW_FORM_ref_addr) {
+            locations[numFound].name = getFunctionName(
+                findCompilationUnit(cu, *call.abstractOrigin),
+                *call.abstractOrigin);
+          } else {
+            uint64_t targetOffset;
+            if (!folly::checked_add(
+                    &targetOffset, cu.offset, *call.abstractOrigin)) {
+              return makeUnexpected(
+                  DwarfParseError{
+                      DwarfParseErrorCode::integer_overflow,
+                      childDie.offset,
+                  });
+            }
+            locations[numFound].name = getFunctionName(cu, targetOffset);
+          }
           ++numFound;
           // Nested inlined subroutines are searched next; the siblings of
           // this DIE are skipped once that search is done.

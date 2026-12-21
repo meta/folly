@@ -1002,6 +1002,107 @@ TEST(DwarfImpl, FindsInlinedCallSiteInWithStatement) {
   EXPECT_STREQ("inlinee", inlineFrames[0].name);
 }
 
+TEST(DwarfImpl, RejectsOverflowingAbstractOriginOffset) {
+  constexpr uint64_t kRef8InlinedCode = 6;
+  constexpr size_t kUnitOffset = 0x100;
+  InlineUnit unit;
+  unit.abbrev.pop_back(); // the abbreviation table terminator
+  appendAbbreviation(
+      unit.abbrev,
+      kRef8InlinedCode,
+      DW_TAG_inlined_subroutine,
+      false,
+      {
+          {DW_AT_low_pc, DW_FORM_addr},
+          {DW_AT_high_pc, DW_FORM_addr},
+          {DW_AT_abstract_origin, DW_FORM_ref8},
+          {DW_AT_call_file, DW_FORM_data1},
+          {DW_AT_call_line, DW_FORM_data2},
+      });
+  appendULEB(unit.abbrev, 0);
+
+  unit.info.resize(kUnitOffset, 0);
+  appendCompileUnitDie(unit.info);
+  appendAbstractSubprogramDie(unit.info, "inlinee");
+  appendSubprogramDie(unit.info);
+  appendULEB(unit.info, kRef8InlinedCode);
+  append<uintptr_t>(unit.info, kUnitLowPc);
+  append<uintptr_t>(unit.info, kUnitHighPc);
+  append<uint64_t>(unit.info, std::numeric_limits<uint64_t>::max());
+  append<uint8_t>(unit.info, 1); // DW_AT_call_file
+  append<uint16_t>(unit.info, 100); // DW_AT_call_line
+  appendChildrenTerminator(unit.info); // subprogram
+  appendChildrenTerminator(unit.info); // compile unit
+
+  auto units = unit.units();
+  auto& cu = units.mainCompilationUnit;
+  cu.offset = kUnitOffset;
+  cu.firstDie = kUnitOffset;
+  cu.size = static_cast<uint32_t>(unit.info.size() - kUnitOffset);
+  DwarfImpl dwarf(nullptr, units, LocationInfoMode::FULL_WITH_INLINE);
+  SymbolizedFrame frame;
+  std::array<SymbolizedFrame, 2> inlineFrames{};
+
+  ASSERT_TRUE(dwarf.findLocation(
+      kUnitAddress, frame, inlineFrames, ignoreParameterName));
+
+  EXPECT_FALSE(inlineFrames[0].found);
+}
+
+TEST(DwarfImpl, RejectsNonReferenceAbstractOriginForm) {
+  constexpr uint64_t kBadInlinedCode = 6;
+  constexpr uint64_t kBadForms[] = {
+      DW_FORM_data4,
+      DW_FORM_ref_sig8,
+      DW_FORM_sec_offset,
+      DW_FORM_flag_present,
+  };
+  for (const auto form : kBadForms) {
+    SCOPED_TRACE(form);
+    InlineUnit unit;
+    unit.abbrev.pop_back(); // the abbreviation table terminator
+    appendAbbreviation(
+        unit.abbrev,
+        kBadInlinedCode,
+        DW_TAG_inlined_subroutine,
+        false,
+        {
+            {DW_AT_low_pc, DW_FORM_addr},
+            {DW_AT_high_pc, DW_FORM_addr},
+            {DW_AT_abstract_origin, form},
+            {DW_AT_call_file, DW_FORM_data1},
+            {DW_AT_call_line, DW_FORM_data2},
+        });
+    appendULEB(unit.abbrev, 0);
+
+    appendCompileUnitDie(unit.info);
+    const auto origin = appendAbstractSubprogramDie(unit.info, "inlinee");
+    appendSubprogramDie(unit.info);
+    appendULEB(unit.info, kBadInlinedCode);
+    append<uintptr_t>(unit.info, kUnitLowPc);
+    append<uintptr_t>(unit.info, kUnitHighPc);
+    if (form == DW_FORM_data4 || form == DW_FORM_sec_offset) {
+      append<uint32_t>(unit.info, static_cast<uint32_t>(origin));
+    } else if (form == DW_FORM_ref_sig8) {
+      append<uint64_t>(unit.info, origin);
+    }
+    append<uint8_t>(unit.info, 1); // DW_AT_call_file
+    append<uint16_t>(unit.info, 100); // DW_AT_call_line
+    appendChildrenTerminator(unit.info); // subprogram
+    appendChildrenTerminator(unit.info); // compile unit
+
+    auto units = unit.units();
+    DwarfImpl dwarf(nullptr, units, LocationInfoMode::FULL_WITH_INLINE);
+    SymbolizedFrame frame;
+    std::array<SymbolizedFrame, 2> inlineFrames{};
+
+    ASSERT_TRUE(dwarf.findLocation(
+        kUnitAddress, frame, inlineFrames, ignoreParameterName));
+
+    EXPECT_FALSE(inlineFrames[0].found);
+  }
+}
+
 TEST(DwarfImpl, KeepsInlineFrameWithMalformedTrailingSibling) {
   InlineUnit unit;
   appendCompileUnitDie(unit.info);
