@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+#include <chrono>
 #include <memory>
+#include <thread>
 
 #include <fmt/core.h>
 
@@ -71,6 +73,46 @@ class DeadlockDetectorFactoryMock : public DeadlockDetectorFactory {
       std::make_shared<std::atomic<int32_t>>(0);
   folly::Synchronized<std::string> name_;
 };
+
+TEST(
+    IOThreadPoolDeadlockDetectorObserverTest,
+    RemoveCancelsPendingRegistration) {
+  auto deadlockDetectorFactory =
+      std::make_shared<DeadlockDetectorFactoryMock>();
+  auto executor = std::make_shared<IOThreadPoolExecutor>(
+      1, std::make_shared<folly::NamedThreadFactory>("TestPool"));
+  auto observer = std::make_shared<folly::IOThreadPoolDeadlockDetectorObserver>(
+      deadlockDetectorFactory.get(), "TestPool");
+
+  auto* eventBase = executor->getEventBase();
+  folly::Baton<> eventBaseBlocked;
+  folly::Baton<> unblockEventBase;
+  eventBase->runInEventBaseThread([&] {
+    eventBaseBlocked.post();
+    unblockEventBase.wait();
+  });
+  eventBaseBlocked.wait();
+
+  folly::Baton<> addReturned;
+  folly::Baton<> registrationDrained;
+  std::thread addThread{[&] {
+    executor->addObserver(observer);
+    eventBase->runInEventBaseThread([&] { registrationDrained.post(); });
+    addReturned.post();
+  }};
+  if (!addReturned.try_wait_for(std::chrono::seconds{5})) {
+    unblockEventBase.post();
+    addThread.join();
+    registrationDrained.wait();
+    FAIL() << "adding an observer waited for its EventBase registration";
+  }
+  addThread.join();
+
+  executor->removeObserver(observer);
+  unblockEventBase.post();
+  registrationDrained.wait();
+  EXPECT_EQ(0, deadlockDetectorFactory->getCounter());
+}
 
 TEST(
     IOThreadPoolDeadlockDetectorObserverTest,

@@ -37,12 +37,19 @@ class IOThreadPoolDeadlockDetectorObserver
       const std::string& name);
 
  private:
+  struct DetectorRegistration {
+    bool active{true};
+    std::unique_ptr<folly::DeadlockDetector> detector;
+  };
+  using SynchronizedDetectorRegistration =
+      folly::Synchronized<DetectorRegistration>;
+
   const std::string name_;
   folly::DeadlockDetectorFactory* deadlockDetectorFactory_;
   folly::Synchronized<std::unordered_map<
       folly::EventBase*,
-      std::unique_ptr<folly::DeadlockDetector>>>
-      detectors_;
+      std::shared_ptr<SynchronizedDetectorRegistration>>>
+      registrations_;
 };
 
 } // namespace folly

@@ -28,6 +28,12 @@ class DeadlockDetector {
 class DeadlockDetectorFactory {
  public:
   virtual ~DeadlockDetectorFactory() {}
+
+  /// create
+  ///
+  /// When called by `IOThreadPoolDeadlockDetectorObserver`, must not directly
+  /// or indirectly acquire the owning pool's thread-list lock. The pool may
+  /// hold that lock while waiting for this call to finish.
   virtual std::unique_ptr<DeadlockDetector> create(
       Executor* executor, const std::string& name) = 0;
   static DeadlockDetectorFactory* instance();

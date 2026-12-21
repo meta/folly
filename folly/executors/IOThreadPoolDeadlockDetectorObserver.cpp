@@ -30,12 +30,22 @@ void IOThreadPoolDeadlockDetectorObserver::registerEventBase(
     return;
   }
 
-  evb.runInEventBaseThread([this, &evb] {
-    auto tid = folly::getOSThreadID();
-    auto name = name_ + ":" + folly::to<std::string>(tid);
-    auto deadlockDetector = deadlockDetectorFactory_->create(&evb, name);
-    detectors_.wlock()->insert_or_assign(&evb, std::move(deadlockDetector));
-  });
+  auto registration = std::make_shared<SynchronizedDetectorRegistration>();
+  registrations_.wlock()->insert_or_assign(&evb, registration);
+  evb.runInEventBaseThread(
+      [registration,
+       deadlockDetectorFactory = deadlockDetectorFactory_,
+       name = name_,
+       &evb] {
+        auto state = registration->wlock();
+        if (!state->active) {
+          return;
+        }
+
+        auto tid = folly::getOSThreadID();
+        auto detectorName = name + ":" + folly::to<std::string>(tid);
+        state->detector = deadlockDetectorFactory->create(&evb, detectorName);
+      });
 }
 
 void IOThreadPoolDeadlockDetectorObserver::unregisterEventBase(
@@ -44,7 +54,23 @@ void IOThreadPoolDeadlockDetectorObserver::unregisterEventBase(
     return;
   }
 
-  detectors_.wlock()->erase(&evb);
+  std::shared_ptr<SynchronizedDetectorRegistration> registration;
+  {
+    auto registrations = registrations_.wlock();
+    auto it = registrations->find(&evb);
+    if (it == registrations->end()) {
+      return;
+    }
+    registration = std::move(it->second);
+    registrations->erase(it);
+  }
+
+  std::unique_ptr<DeadlockDetector> detector;
+  {
+    auto state = registration->wlock();
+    state->active = false;
+    detector = std::move(state->detector);
+  }
 }
 
 /* static */ std::unique_ptr<IOThreadPoolDeadlockDetectorObserver>
