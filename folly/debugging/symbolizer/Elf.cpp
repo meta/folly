@@ -604,7 +604,8 @@ ElfFile::Symbol ElfFile::getSymbolByName(
 const ElfShdr* ElfFile::getSectionContainingAddress(
     ElfAddr addr) const noexcept {
   return iterateSections([&](const ElfShdr& sh) -> bool {
-    return addr >= sh.sh_addr && addr - sh.sh_addr < sh.sh_size;
+    return sh.sh_type != SHT_NULL && (sh.sh_flags & SHF_ALLOC) != 0 &&
+        addr >= sh.sh_addr && addr - sh.sh_addr < sh.sh_size;
   });
 }
 

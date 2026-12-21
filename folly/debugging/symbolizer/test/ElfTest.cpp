@@ -712,11 +712,16 @@ TEST_F(ElfTest, SectionEntriesIgnoreTrailingPartialEntry) {
 }
 
 TEST_F(ElfTest, SectionAddressRangeDoesNotOverflow) {
-  auto bytes = relocatableElf();
+  auto bytes = relocatableElf(2);
   ElfShdr section{};
+  section.sh_type = SHT_PROGBITS;
+  section.sh_flags = SHF_ALLOC;
   section.sh_addr = std::numeric_limits<ElfW(Addr)>::max() - 1;
   section.sh_size = 4;
-  std::memcpy(bytes.data() + sizeof(ElfEhdr), &section, sizeof(section));
+  std::memcpy(
+      bytes.data() + sizeof(ElfEhdr) + sizeof(ElfShdr),
+      &section,
+      sizeof(section));
   folly::test::TemporaryFile tmpFile;
   folly::writeFull(tmpFile.fd(), bytes.data(), bytes.size());
   ElfFile elfFile;
@@ -726,6 +731,71 @@ TEST_F(ElfTest, SectionAddressRangeDoesNotOverflow) {
       nullptr,
       elfFile.getSectionContainingAddress(
           std::numeric_limits<ElfW(Addr)>::max()));
+}
+
+TEST_F(ElfTest, SectionContainingAddressSkipsNullAndNonAllocSections) {
+  constexpr size_t kSectionCount = 3;
+  // Build an executable ELF with e_shnum == 0 (section 0 holds section count
+  // in sh_size), a non-SHF_ALLOC section at sh_addr == 0, and an SHF_ALLOC
+  // section at 0x4000.
+  ElfFile source(kDefaultElf);
+  auto header = source.elfHeader();
+  header.e_type = ET_EXEC;
+  header.e_phoff = sizeof(ElfEhdr);
+  header.e_phnum = 1;
+  header.e_phentsize = sizeof(ElfPhdr);
+  header.e_shoff = sizeof(ElfEhdr) + sizeof(ElfPhdr);
+  header.e_shentsize = sizeof(ElfShdr);
+  header.e_shnum = 0; // extended numbering in section 0's sh_size
+  header.e_shstrndx = SHN_UNDEF;
+
+  std::vector<uint8_t> bytes(
+      sizeof(ElfEhdr) + sizeof(ElfPhdr) + kSectionCount * sizeof(ElfShdr) + 64,
+      0);
+  const size_t dataOffset =
+      sizeof(ElfEhdr) + sizeof(ElfPhdr) + kSectionCount * sizeof(ElfShdr);
+
+  ElfPhdr phdr{};
+  phdr.p_type = PT_LOAD;
+  phdr.p_flags = PF_R;
+  phdr.p_offset = 0;
+  phdr.p_filesz = bytes.size();
+  phdr.p_memsz = bytes.size();
+  phdr.p_align = 0x1000;
+
+  ElfShdr shdrs[kSectionCount]{};
+  shdrs[0].sh_type = SHT_NULL;
+  shdrs[0].sh_size = kSectionCount;
+  shdrs[1].sh_type = SHT_PROGBITS;
+  shdrs[1].sh_flags = 0; // non-SHF_ALLOC, like debug/metadata sections
+  shdrs[1].sh_addr = 0;
+  shdrs[1].sh_offset = dataOffset;
+  shdrs[1].sh_size = 64;
+  shdrs[2].sh_type = SHT_PROGBITS;
+  shdrs[2].sh_flags = SHF_ALLOC;
+  shdrs[2].sh_addr = 0x4000;
+  shdrs[2].sh_offset = dataOffset;
+  shdrs[2].sh_size = 16;
+
+  std::memcpy(bytes.data(), &header, sizeof(header));
+  std::memcpy(bytes.data() + sizeof(ElfEhdr), &phdr, sizeof(phdr));
+  std::memcpy(
+      bytes.data() + sizeof(ElfEhdr) + sizeof(ElfPhdr), shdrs, sizeof(shdrs));
+
+  folly::test::TemporaryFile tmpFile;
+  folly::writeFull(tmpFile.fd(), bytes.data(), bytes.size());
+  ElfFile elfFile;
+  ASSERT_EQ(ElfFile::kSuccess, elfFile.openNoThrow(tmpFile.path().c_str()));
+
+  // Must not match SHT_NULL section 0 (sh_size == kSectionCount) or non-alloc
+  // section 1 (sh_addr == 0, sh_size == 64).
+  EXPECT_EQ(nullptr, elfFile.getSectionContainingAddress(0));
+  EXPECT_EQ(nullptr, elfFile.getSectionContainingAddress(2));
+  EXPECT_EQ(nullptr, elfFile.getSectionContainingAddress(32));
+  EXPECT_EQ(nullptr, elfFile.getAddressValue<uint32_t>(0));
+  const auto* allocSection = elfFile.getSectionContainingAddress(0x4004);
+  ASSERT_NE(nullptr, allocSection);
+  EXPECT_EQ(0x4000, allocSection->sh_addr);
 }
 
 TEST_F(ElfTest, NonElfScript) {
