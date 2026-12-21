@@ -17,6 +17,7 @@
 #include <folly/debugging/symbolizer/Symbolizer.h>
 
 #include <cstdlib>
+#include <limits>
 #include <span>
 #include <string_view>
 
@@ -191,6 +192,10 @@ void setSymbolizedFrame(
       .findAddress(address, mode, frame, extraInlineFrames);
 }
 
+} // namespace
+
+namespace detail {
+
 /**
  * @param instructionAddr The address of an instruction after it has been
  * adjusted by the linker's `l_addr`.
@@ -198,17 +203,24 @@ void setSymbolizedFrame(
  * `elfFile`.
  */
 bool containedInExecutableSegment(
-    const ElfFile& elfFile, ElfAddr instructionAddr) {
+    const ElfFile& elfFile, ElfAddr instructionAddr) noexcept {
   return elfFile.iterateProgramHeaders([&](const ElfPhdr& sh) {
-    bool executable = sh.p_flags & PF_X;
-    bool loadable = sh.p_type == PT_LOAD;
-    if (!(executable && loadable)) {
+    const bool executable = (sh.p_flags & PF_X) != 0;
+    const bool loadable = sh.p_type == PT_LOAD;
+    if (!(executable && loadable) || sh.p_memsz == 0) {
+      return false;
+    }
+    if (sh.p_memsz - 1 > std::numeric_limits<ElfAddr>::max() - sh.p_vaddr) {
       return false;
     }
     return sh.p_vaddr <= instructionAddr &&
-        instructionAddr < (sh.p_vaddr + sh.p_memsz);
+        instructionAddr - sh.p_vaddr < sh.p_memsz;
   });
 }
+
+} // namespace detail
+
+namespace {
 
 // Number of leading frames that were filled in.
 size_t countFrames(std::span<SymbolizedFrame> frames) {
@@ -440,8 +452,11 @@ size_t Symbolizer::symbolize(
             // address at which the object is loaded.
             auto const eaddr = static_cast<ElfAddr>(addr);
             auto const maddr = lmap->l_addr;
-            auto const adjusted = eaddr < maddr ? ~ElfAddr(0) : eaddr - maddr;
-            if (!containedInExecutableSegment(*elfFile, adjusted)) {
+            if (eaddr < maddr) {
+              return {}; // Not in this object, retry against the next one.
+            }
+            auto const adjusted = eaddr - maddr;
+            if (!detail::containedInExecutableSegment(*elfFile, adjusted)) {
               return {}; // Not in this object, retry against the next one.
             }
             return symbolizeAddress(

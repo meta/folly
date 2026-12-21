@@ -113,6 +113,11 @@ inline bool getAsyncStackTraceSafe(FrameArray<N>& fa) {
 
 #if FOLLY_HAVE_ELF && FOLLY_HAVE_DWARF
 
+namespace detail {
+bool containedInExecutableSegment(
+    const ElfFile& elfFile, ElfAddr instructionAddr) noexcept;
+} // namespace detail
+
 class Symbolizer {
  public:
   static constexpr auto kDefaultLocationInfoMode = LocationInfoMode::FAST;

@@ -19,6 +19,8 @@
 #include <signal.h>
 #include <array>
 #include <cstdlib>
+#include <cstring>
+#include <limits>
 #include <string_view>
 
 #include <glog/logging.h>
@@ -676,6 +678,80 @@ TEST(Dwarf, FindParameterNames) {
   ASSERT_EQ(2, names.size());
   ASSERT_EQ("a", names[0]);
   ASSERT_EQ("b", names[1]);
+}
+
+TEST(SymbolizerTest, ContainedInExecutableSegmentHandlesOverflow) {
+  auto makeElfWithExecSegment = [](ElfAddr vaddr, ElfAddr memsz) {
+    auto header = ElfFile("/proc/self/exe").elfHeader();
+    header.e_type = ET_EXEC;
+    header.e_phoff = sizeof(ElfEhdr);
+    header.e_phnum = 1;
+    header.e_phentsize = sizeof(ElfPhdr);
+    header.e_shoff = 0;
+    header.e_shnum = 0;
+    header.e_shentsize = sizeof(ElfShdr);
+    header.e_shstrndx = SHN_UNDEF;
+
+    ElfPhdr phdr{};
+    phdr.p_type = PT_LOAD;
+    phdr.p_flags = PF_R | PF_X;
+    phdr.p_vaddr = vaddr;
+    phdr.p_memsz = memsz;
+
+    std::array<char, sizeof(ElfEhdr) + sizeof(ElfPhdr)> bytes{};
+    std::memcpy(bytes.data(), &header, sizeof(header));
+    std::memcpy(bytes.data() + sizeof(ElfEhdr), &phdr, sizeof(phdr));
+
+    std::string path =
+        (fs::temp_directory_path() / "folly_exec_seg_test_XXXXXX").string();
+    int fd = ::mkstemp(path.data());
+    PCHECK(fd != -1);
+    SCOPE_EXIT {
+      ::close(fd);
+      ::unlink(path.c_str());
+    };
+    PCHECK(
+        ::write(fd, bytes.data(), bytes.size()) ==
+        static_cast<ssize_t>(bytes.size()));
+
+    ElfFile elf;
+    CHECK_EQ(ElfFile::kSuccess, elf.openNoThrow(path.c_str()));
+    return elf;
+  };
+
+  // Segment reaching the top of the address space: p_vaddr + p_memsz wraps to
+  // 0.
+  {
+    constexpr ElfAddr kBase = std::numeric_limits<ElfAddr>::max() - 0xfff;
+    const auto elf = makeElfWithExecSegment(kBase, 0x1000);
+    EXPECT_TRUE(detail::containedInExecutableSegment(elf, kBase));
+    EXPECT_TRUE(
+        detail::containedInExecutableSegment(
+            elf, std::numeric_limits<ElfAddr>::max()));
+    EXPECT_FALSE(detail::containedInExecutableSegment(elf, kBase - 1));
+    EXPECT_FALSE(detail::containedInExecutableSegment(elf, 0));
+  }
+  // Malformed segment wrapping past the end of the address space is rejected.
+  {
+    constexpr ElfAddr kBase = std::numeric_limits<ElfAddr>::max() - 0xfff;
+    const auto elf = makeElfWithExecSegment(kBase, 0x2000);
+    EXPECT_FALSE(detail::containedInExecutableSegment(elf, kBase));
+    EXPECT_FALSE(detail::containedInExecutableSegment(elf, 0x100));
+  }
+  {
+    const auto elf =
+        makeElfWithExecSegment(0x1000, std::numeric_limits<ElfAddr>::max());
+    EXPECT_FALSE(detail::containedInExecutableSegment(elf, 0x2000));
+    EXPECT_FALSE(detail::containedInExecutableSegment(elf, 0));
+  }
+  // Normal segment boundaries.
+  {
+    const auto elf = makeElfWithExecSegment(0x1000, 0x200);
+    EXPECT_FALSE(detail::containedInExecutableSegment(elf, 0x0fff));
+    EXPECT_TRUE(detail::containedInExecutableSegment(elf, 0x1000));
+    EXPECT_TRUE(detail::containedInExecutableSegment(elf, 0x11ff));
+    EXPECT_FALSE(detail::containedInExecutableSegment(elf, 0x1200));
+  }
 }
 
 #undef SCOPED_TRACE_FRAMES
