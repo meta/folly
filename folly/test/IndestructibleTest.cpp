@@ -16,9 +16,11 @@
 
 #include <folly/Indestructible.h>
 
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <tuple>
 
@@ -161,4 +163,240 @@ TEST_F(IndestructibleTest, factory_method) {
 
   folly::Indestructible<Foo> foo(folly::factory_constructor, factory);
   EXPECT_EQ(42, foo->value);
+}
+
+namespace {
+
+struct PolymorphicBase {
+  virtual ~PolymorphicBase() = default;
+  virtual int get() = 0;
+};
+
+struct PolymorphicDerived final : PolymorphicBase {
+  constexpr PolymorphicDerived() noexcept = default;
+  int get() override { return 7; }
+};
+
+struct NonConstexprAbortDtor {
+  int value;
+  constexpr explicit NonConstexprAbortDtor(int v) noexcept : value(v) {}
+  NonConstexprAbortDtor(const NonConstexprAbortDtor&) = delete;
+  NonConstexprAbortDtor& operator=(const NonConstexprAbortDtor&) = delete;
+  NonConstexprAbortDtor(NonConstexprAbortDtor&&) = delete;
+  NonConstexprAbortDtor& operator=(NonConstexprAbortDtor&&) = delete;
+  [[noreturn]] ~NonConstexprAbortDtor() { std::abort(); }
+};
+
+struct MultiArgLiteral {
+  int a;
+  int b;
+  constexpr MultiArgLiteral(int x, int y) noexcept : a(x), b(y) {}
+  MultiArgLiteral(const MultiArgLiteral&) = delete;
+  MultiArgLiteral& operator=(const MultiArgLiteral&) = delete;
+  MultiArgLiteral(MultiArgLiteral&&) = delete;
+  MultiArgLiteral& operator=(MultiArgLiteral&&) = delete;
+  constexpr ~MultiArgLiteral() {}
+};
+
+struct ImmobileLiteral {
+  int value;
+  constexpr explicit ImmobileLiteral(int v) noexcept : value(v) {}
+  ImmobileLiteral(const ImmobileLiteral&) = delete;
+  ImmobileLiteral& operator=(const ImmobileLiteral&) = delete;
+  ImmobileLiteral(ImmobileLiteral&&) = delete;
+  ImmobileLiteral& operator=(ImmobileLiteral&&) = delete;
+  constexpr ~ImmobileLiteral() {}
+};
+
+struct ConstexprInitList {
+  int sum = 0;
+  constexpr explicit ConstexprInitList(std::initializer_list<int> il) noexcept {
+    for (int v : il) {
+      sum += v;
+    }
+  }
+  constexpr ConstexprInitList(
+      std::initializer_list<int> il, int extra) noexcept {
+    sum = extra;
+    for (int v : il) {
+      sum += v;
+    }
+  }
+  ConstexprInitList(const ConstexprInitList&) = delete;
+  ConstexprInitList& operator=(const ConstexprInitList&) = delete;
+  ConstexprInitList(ConstexprInitList&&) = delete;
+  ConstexprInitList& operator=(ConstexprInitList&&) = delete;
+  constexpr ~ConstexprInitList() {}
+};
+
+struct HijackedAddressOf {
+  int value;
+  constexpr explicit HijackedAddressOf(int v) noexcept : value(v) {}
+  HijackedAddressOf* operator&() = delete;
+  const HijackedAddressOf* operator&() const = delete;
+};
+
+struct ConstexprExplicitMove {
+  ConstexprExplicitMove(const ConstexprExplicitMove&) = delete;
+  ConstexprExplicitMove& operator=(const ConstexprExplicitMove&) = delete;
+  [[maybe_unused]] constexpr explicit ConstexprExplicitMove(
+      ConstexprExplicitMove&&) = default;
+  ConstexprExplicitMove& operator=(ConstexprExplicitMove&&) = delete;
+  [[maybe_unused]] constexpr ~ConstexprExplicitMove() = default;
+};
+
+struct ConstexprImplicitFromInt {
+  int value;
+  /* implicit */ constexpr ConstexprImplicitFromInt(int v) noexcept
+      : value(v) {}
+};
+
+// Compile-time guarantees for ConstexprIndestructible.
+static_assert(sizeof(ConstexprIndestructible<int>) == sizeof(int));
+static_assert(alignof(ConstexprIndestructible<int>) == alignof(int));
+static_assert(
+    sizeof(ConstexprIndestructible<PolymorphicDerived>) ==
+    sizeof(PolymorphicDerived));
+static_assert(
+    alignof(ConstexprIndestructible<PolymorphicDerived>) ==
+    alignof(PolymorphicDerived));
+
+static_assert(!std::is_copy_constructible_v<ConstexprIndestructible<int>>);
+static_assert(!std::is_move_constructible_v<ConstexprIndestructible<int>>);
+static_assert(!std::is_copy_assignable_v<ConstexprIndestructible<int>>);
+static_assert(!std::is_move_assignable_v<ConstexprIndestructible<int>>);
+
+static_assert(std::is_trivially_destructible_v<ConstexprIndestructible<int>>);
+static_assert( //
+    !std::is_trivially_destructible_v<
+        ConstexprIndestructible<PolymorphicDerived>>);
+static_assert( //
+    !std::is_trivially_destructible_v<
+        ConstexprIndestructible<NonConstexprAbortDtor>>);
+
+static_assert(std::is_constructible_v<ConstexprIndestructible<int>>);
+static_assert(
+    !std::is_constructible_v<ConstexprIndestructible<MultiArgLiteral>>);
+static_assert( //
+    std::is_constructible_v< //
+        ConstexprIndestructible<MultiArgLiteral>,
+        int,
+        int>);
+static_assert( //
+    !std::is_convertible_v<
+        ConstexprExplicitMove,
+        ConstexprIndestructible<ConstexprExplicitMove>>);
+static_assert( //
+    std::is_convertible_v<
+        int,
+        ConstexprIndestructible<ConstexprImplicitFromInt>>);
+static_assert( //
+    !std::is_nothrow_constructible_v<
+        ConstexprIndestructible<std::string>,
+        factory_constructor_t,
+        const char* (*)() noexcept>);
+static_assert( //
+    std::is_nothrow_constructible_v<
+        ConstexprIndestructible<int>,
+        factory_constructor_t,
+        int (*)() noexcept>);
+
+constexpr ConstexprIndestructible<int> kConstexprInt{42};
+static_assert(std::is_same_v<decltype(*kConstexprInt), int&>);
+static_assert(std::is_same_v<decltype(kConstexprInt.get()), int*>);
+
+constexpr ConstexprIndestructible<const int> kConstexprConstInt{99};
+static_assert(std::is_same_v<decltype(*kConstexprConstInt), const int&>);
+static_assert(std::is_same_v<decltype(kConstexprConstInt.get()), const int*>);
+
+constexpr ConstexprIndestructible<HijackedAddressOf> kHijacked{11};
+constexpr ConstexprIndestructible<MultiArgLiteral> kMultiArg{3, 4};
+constexpr ConstexprIndestructible<ConstexprInitList> kInitList1{{1, 2, 3}};
+constexpr ConstexprIndestructible<ConstexprInitList> kInitList2{{1, 2}, 10};
+constexpr ConstexprIndestructible<ConstexprImplicitFromInt> kImplicitFromInt =
+    55;
+constexpr ConstexprIndestructible<ImmobileLiteral> kFactoryBuilt{
+    folly::factory_constructor, []() constexpr { return ImmobileLiteral(77); }};
+
+// Constexpr accessors work within the lifetime of a constexpr local.
+static_assert([] {
+  ConstexprIndestructible<int> local{42};
+  return *local;
+}() == 42);
+static_assert([] {
+  ConstexprIndestructible<HijackedAddressOf> local{11};
+  return local->value;
+}() == 11);
+static_assert([] {
+  ConstexprIndestructible<MultiArgLiteral> local{3, 4};
+  return local->a + local->b;
+}() == 7);
+static_assert([] {
+  ConstexprIndestructible<ConstexprInitList> local{{1, 2}, 10};
+  return local->sum;
+}() == 13);
+static_assert([] {
+  ConstexprIndestructible<ImmobileLiteral> local{
+      folly::factory_constructor,
+      []() constexpr { return ImmobileLiteral(77); }};
+  return local->value;
+}() == 77);
+
+} // namespace
+
+TEST_F(IndestructibleTest, constexpr_static_instances) {
+  EXPECT_EQ(42, *kConstexprInt);
+  EXPECT_EQ(99, *kConstexprConstInt);
+  EXPECT_EQ(11, kHijacked->value);
+  EXPECT_EQ(3, kMultiArg->a);
+  EXPECT_EQ(4, kMultiArg->b);
+  EXPECT_EQ(6, kInitList1->sum);
+  EXPECT_EQ(13, kInitList2->sum);
+  EXPECT_EQ(55, kImplicitFromInt->value);
+  EXPECT_EQ(77, kFactoryBuilt->value);
+}
+
+TEST_F(IndestructibleTest, constexpr_no_destruction) {
+  int state = 0;
+  int value = 0;
+  {
+    ConstexprIndestructible<Magic> sing(
+        [&] {
+          ++state;
+          value = 7;
+        },
+        [&] { state = -1; },
+        [] {});
+    EXPECT_EQ(1, state);
+    EXPECT_EQ(7, value);
+  }
+  EXPECT_EQ(1, state);
+}
+
+TEST_F(IndestructibleTest, constexpr_polymorphic_virtual_dtor) {
+  static constexpr ConstexprIndestructible<PolymorphicDerived> instance{};
+  PolymorphicBase& base = instance;
+  EXPECT_EQ(7, base.get());
+  EXPECT_EQ(&*instance, instance.get());
+}
+
+TEST_F(IndestructibleTest, constexpr_non_constexpr_dtor_mutable) {
+  static constexpr ConstexprIndestructible<NonConstexprAbortDtor> obj{42};
+  EXPECT_EQ(42, obj->value);
+  obj->value = 84;
+  EXPECT_EQ(84, obj->value);
+  obj->value = 42;
+}
+
+TEST_F(IndestructibleTest, constexpr_mutex) {
+  static constexpr ConstexprIndestructible<std::mutex> mtx{};
+  std::lock_guard<std::mutex> lock(*mtx);
+  EXPECT_NE(nullptr, mtx.get());
+}
+
+TEST_F(IndestructibleTest, constexpr_const_access) {
+  static constexpr ConstexprIndestructible<const int> ro{123};
+  const int& ref = ro;
+  EXPECT_EQ(123, ref);
+  EXPECT_EQ(123, *ro);
 }
