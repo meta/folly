@@ -970,6 +970,19 @@ TEST(AsyncClosure, throwingMoveCtor) {
   auto throwOuter = async_closure<ForceOuter>(
       bind::args{}, []() -> closure_task<ThrowOnMove> { co_return {}; });
   EXPECT_THROW(blockingWait(std::move(throwOuter)), MyErr);
+
+  // `co_return 0` constructs the result in place, so the first move happens
+  // when the closure takes the result from the inner task.  Cleanups must
+  // still run, and see that error.
+  struct ThrowOnMoveFromInt : ThrowOnMove {
+    /* implicit */ ThrowOnMoveFromInt(int) {}
+  };
+  std::optional<exception_wrapper> optCleanErr;
+  auto throwWithCleanup = async_closure(
+      bind::capture_in_place<HasCleanup>(&optCleanErr),
+      [](auto) -> closure_task<ThrowOnMoveFromInt> { co_return 0; });
+  EXPECT_THROW(blockingWait(std::move(throwWithCleanup)), MyErr);
+  EXPECT_TRUE(optCleanErr && optCleanErr->is_compatible_with<MyErr>());
 }
 
 // Records construction order, asserts that (1) cleanup & destruction happen in

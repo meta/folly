@@ -178,7 +178,11 @@ async_closure_outer_coro(
     // I would love a `static_assert(noexcept(...))` to prove this, but that
     // requires plumbing `noexcept(noexcept(...))` annotations through more
     // of `ViaIfAsync.h`.
-    res = co_await co_awaitTry(std::move(inner_mover)());
+    try {
+      res = co_await co_awaitTry(std::move(inner_mover)());
+    } catch (...) { // Moving `ResultT` out of the inner task threw
+      res.emplaceException(std::current_exception());
+    }
     if (res.hasException()) {
       inner_err = std::move(res.exception());
     }
