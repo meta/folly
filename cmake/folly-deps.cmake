@@ -621,8 +621,11 @@ if (NOT FOLLY_CPP_ATOMIC_BUILTIN)
   if (NOT ATOMIC_LIBRARY)
     set(ATOMIC_LIBRARY atomic)
   endif ()
-  list(APPEND CMAKE_REQUIRED_LIBRARIES ${ATOMIC_LIBRARY})
   list(APPEND FOLLY_LINK_LIBRARIES ${ATOMIC_LIBRARY})
+  # Only this check links it: the C compiler of the later checks may not find
+  # the C++ compiler's libatomic.
+  cmake_push_check_state()
+  list(APPEND CMAKE_REQUIRED_LIBRARIES ${ATOMIC_LIBRARY})
   check_cxx_source_compiles(
     "
     #include <atomic>
@@ -637,6 +640,7 @@ if (NOT FOLLY_CPP_ATOMIC_BUILTIN)
       return a1++ + a2++ + a4++ + a8++ + unsigned(s.is_lock_free());
     }"
     FOLLY_CPP_ATOMIC_WITH_LIBATOMIC)
+  cmake_pop_check_state()
   if (NOT FOLLY_CPP_ATOMIC_WITH_LIBATOMIC)
     message(FATAL_ERROR "unable to link C++ std::atomic code: you may need \
       to install GNU libatomic")
