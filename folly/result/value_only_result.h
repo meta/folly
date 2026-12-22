@@ -79,6 +79,10 @@ template <typename Derived, typename T>
 class value_only_result_crtp {
   static_assert(!std::is_same_v<error_or_stopped, std::remove_cvref_t<T>>);
   static_assert(!std::is_same_v<stopped_result_t, std::remove_cvref_t<T>>);
+  // Same reason as in `result_crtp`.
+  static_assert(
+      std::is_void_v<T> || std::is_nothrow_destructible_v<T>,
+      "value_only_result<T> requires T's destructor to be noexcept");
   // `value_only_result` is used on non-throwing code paths, so we require `T`
   // to be noexcept-movable to avoid hidden termination or exception risks.
   static_assert(

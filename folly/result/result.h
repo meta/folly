@@ -414,6 +414,17 @@ class result_crtp {
   static_assert(
       !std::is_same_v<class error_or_stopped, std::remove_cvref_t<T>>);
   static_assert(!std::is_same_v<stopped_result_t, std::remove_cvref_t<T>>);
+  // `result` exists so that error handling can reliably avoid throwing.  If
+  // `T`'s dtor may throw, so may destroying any `result<T>` -- even where no
+  // user code can catch it, like after a `result` coroutine's body and
+  // catch-all finish.  Supporting that would need special handling wherever
+  // a `T` is destroyed, and still could not work reliably: a dtor throwing
+  // during unwinding calls `std::terminate`.  The standard library already
+  // makes throwing dtors UB for its templates (Cpp17Destructible); this makes
+  // them a compile error.
+  static_assert(
+      std::is_void_v<T> || std::is_nothrow_destructible_v<T>,
+      "result<T> requires T's destructor to be noexcept");
 
  public:
   using value_type = T; // NB: can be a reference
