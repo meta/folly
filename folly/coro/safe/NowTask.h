@@ -34,8 +34,8 @@
 ///
 /// Q: Is it `now_task` or `NowTask`?
 ///
-/// A: In order to ease adoption, both forms will compile, but `now_task` is
-///    primary; prefer it in new code.  The movable, delayed-awaitable task is
+/// A: `now_task`.  `NowTask` is its deprecated name and still compiles, but do
+///    not use it in new code.  The movable, delayed-awaitable task is
 ///    spelled `movable_task` (`Task` is its deprecated name), and is largely
 ///    superseded by `async_closure` and various `safe_task` flavors.
 ///
@@ -62,9 +62,11 @@ class now_task;
 template <typename T = void>
 class now_task_with_executor;
 
-// Backwards-compatibility shims
+/// `NowTask` is the deprecated name for `now_task`. DO NOT USE IN NEW CODE.
 template <typename T = void>
 using NowTask = now_task<T>;
+/// `NowTaskWithExecutor` is the deprecated name for `now_task_with_executor`.
+/// DO NOT USE IN NEW CODE.
 template <typename T = void>
 using NowTaskWithExecutor = now_task_with_executor<T>;
 
