@@ -44,6 +44,13 @@ struct MyErr : rich_error_base {
   using folly_get_exception_hint_types = rich_error_hints<MyErr>;
 };
 
+// Public base that is neither rich nor `std::exception`, e.g. a category tag
+struct ErrMixin {};
+struct MixinErr : MyErr, ErrMixin {
+  using MyErr::MyErr;
+  using folly_get_exception_hint_types = rich_error_hints<MixinErr>;
+};
+
 // Rich error unrelated to `MyErr` for testing `get_exception` "misses".
 struct OtherErr : rich_error_base {
   using folly_get_exception_hint_types = rich_error_hints<OtherErr>;
@@ -90,6 +97,7 @@ const auto same_src_line = [](const auto& ex) {
   return ex->source_location().line() == src_loc.line();
 };
 const auto is_nullptr = [](const auto& ex) { return ex == nullptr; };
+const auto is_not_nullptr = [](const auto& ex) { return ex != nullptr; };
 const auto has_what = [](const auto& ex) { return ex->what() != nullptr; };
 
 BENCHMARK_DRAW_LINE();
@@ -210,6 +218,18 @@ void addQueryBenchmarks(const std::string& getKind) {
       "get" + getKind + "_stdExceptionWhat_from_immortalRichExceptionPtr",
       has_what,
       []() { return immortal_rich_error<MyErr, &src_loc>.ptr(); });
+  addBenchmark(__FILE__, "-", []() { return 0; });
+
+  // Mixin base benchmarks: immortals `dynamic_cast` from `rich_error_base`,
+  // owned errors use RTTI to upcast from the stored type
+  addQueryBenchmark<ErrMixin, GetExceptionFn>(
+      "get" + getKind + "_mixin_from_dynamicRichExceptionPtr",
+      is_not_nullptr,
+      []() { return rich_exception_ptr{rich_error<MixinErr>{src_loc}}; });
+  addQueryBenchmark<ErrMixin, GetExceptionFn>(
+      "get" + getKind + "_mixin_from_immortalRichExceptionPtr",
+      is_not_nullptr,
+      []() { return immortal_rich_error<MixinErr, &src_loc>.ptr(); });
 }
 
 void registerBenchmarks() {

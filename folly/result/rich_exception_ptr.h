@@ -1174,10 +1174,14 @@ constexpr inline auto rich_exception_ptr_impl<Derived, B>::get_exception_impl(
     if constexpr (std::derived_from<CEx, rich_error_base>) {
       auto* ex = rep->template get_outer_exception<CEx>();
       return {ex, static_cast<const rich_error_base*>(ex)};
-    } else if constexpr (!std::is_same_v<const CEx, const std::exception>) {
-      // Immortals are rich, but query is neither std::exception, nor rich.
+    } else if constexpr (
+        std::is_base_of_v<std::exception, CEx> &&
+        !std::is_same_v<const CEx, const std::exception>) {
+      // `CEx` can't match, since an immortal's user base can't derive from
+      // `std::exception`: that isn't `constexpr` until C++26, and would make
+      // the `std::exception` base of `rich_error<UserBase>` ambiguous.
       return {nullptr, nullptr};
-    } // else: `std::exception` IS accessible on immortals, needs 2 queries:
+    } // else: `std::exception`, or a non-rich mixin base; needs 2 queries:
     top_rich_error = rep->template get_outer_exception<rich_error_base>();
     // Fall through to query for `CEx` in the final `return`...
   } else if (B::OWNS_EXCEPTION_PTR_and & bits) {

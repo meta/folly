@@ -29,6 +29,7 @@
 namespace folly::detail {
 
 using folly::test::RichErr;
+using folly::test::RichErrMixin;
 
 // Describes the `rich_ptr` returned from `get_...exception`.
 struct GetExceptionResult {
@@ -133,6 +134,7 @@ void checkGetExceptionForRichErr(auto rep) {
       rich_error_base,
       std::exception,
       RichErr,
+      RichErrMixin,
       rich_error<RichErr>>(rep);
 }
 
@@ -158,11 +160,13 @@ void checkGetExceptionForEpitaphRichErr(rich_exception_ptr rep) {
           .constAndMutPointersAreSame = PointersAreSame},
       std::exception,
       RichErr,
+      RichErrMixin,
       rich_error<RichErr>>(rep_wrapped);
   // `get_outer_exception` sees epitaph wrapper, not the underlying error
   checkGetOuterException<
       GetExceptionResult{.isHit = false},
       RichErr,
+      RichErrMixin,
       rich_error<RichErr>>(rep_wrapped);
   // `PointersAreSame` does not apply here, since we're accessing an "owned"
   // outer error, not the immortal.

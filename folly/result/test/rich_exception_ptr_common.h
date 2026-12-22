@@ -27,8 +27,11 @@
 
 namespace folly::test {
 
-// Minimal rich error for tests
-struct RichErr : rich_error_base {
+// A public base that is neither rich nor `std::exception`
+struct RichErrMixin {};
+
+// Minimal rich error for tests, with a mixin base
+struct RichErr : rich_error_base, RichErrMixin {
   using folly_get_exception_hint_types = rich_error_hints<RichErr>;
 };
 
