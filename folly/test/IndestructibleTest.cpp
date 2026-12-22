@@ -170,11 +170,13 @@ namespace {
 struct PolymorphicBase {
   virtual ~PolymorphicBase() = default;
   virtual int get() = 0;
+  virtual int getConst() const = 0;
 };
 
 struct PolymorphicDerived final : PolymorphicBase {
   constexpr PolymorphicDerived() noexcept = default;
   int get() override { return 7; }
+  int getConst() const override { return 17; }
 };
 
 struct NonConstexprAbortDtor {
@@ -209,24 +211,34 @@ struct ImmobileLiteral {
 };
 
 struct ConstexprInitList {
-  int sum = 0;
-  constexpr explicit ConstexprInitList(std::initializer_list<int> il) noexcept {
+  int sum;
+  static constexpr int sumOf(
+      std::initializer_list<int> il, int init = 0) noexcept {
+    int total = init;
     for (int v : il) {
-      sum += v;
+      total += v;
     }
+    return total;
   }
-  constexpr ConstexprInitList(
-      std::initializer_list<int> il, int extra) noexcept {
-    sum = extra;
-    for (int v : il) {
-      sum += v;
-    }
-  }
+  constexpr explicit ConstexprInitList(std::initializer_list<int> il) noexcept
+      : sum(sumOf(il)) {}
+  constexpr ConstexprInitList(std::initializer_list<int> il, int extra) noexcept
+      : sum(sumOf(il, extra)) {}
   ConstexprInitList(const ConstexprInitList&) = delete;
   ConstexprInitList& operator=(const ConstexprInitList&) = delete;
   ConstexprInitList(ConstexprInitList&&) = delete;
   ConstexprInitList& operator=(ConstexprInitList&&) = delete;
   constexpr ~ConstexprInitList() {}
+};
+
+struct ConstexprAssignsInCtor {
+  int value = 0;
+  constexpr explicit ConstexprAssignsInCtor(int v) noexcept { value = v; }
+  ConstexprAssignsInCtor(const ConstexprAssignsInCtor&) = delete;
+  ConstexprAssignsInCtor& operator=(const ConstexprAssignsInCtor&) = delete;
+  ConstexprAssignsInCtor(ConstexprAssignsInCtor&&) = delete;
+  ConstexprAssignsInCtor& operator=(ConstexprAssignsInCtor&&) = delete;
+  constexpr ~ConstexprAssignsInCtor() {}
 };
 
 struct HijackedAddressOf {
@@ -291,6 +303,11 @@ static_assert( //
         int,
         ConstexprIndestructible<ConstexprImplicitFromInt>>);
 static_assert( //
+    std::is_trivially_destructible_v<ConstexprIndestructible<const int>>);
+static_assert( //
+    !std::is_trivially_destructible_v<
+        ConstexprIndestructible<const PolymorphicDerived>>);
+static_assert( //
     !std::is_nothrow_constructible_v<
         ConstexprIndestructible<std::string>,
         factory_constructor_t,
@@ -308,6 +325,7 @@ static_assert(std::is_same_v<decltype(kConstexprInt.get()), int*>);
 constexpr ConstexprIndestructible<const int> kConstexprConstInt{99};
 static_assert(std::is_same_v<decltype(*kConstexprConstInt), const int&>);
 static_assert(std::is_same_v<decltype(kConstexprConstInt.get()), const int*>);
+static_assert(*kConstexprConstInt == 99);
 
 constexpr ConstexprIndestructible<HijackedAddressOf> kHijacked{11};
 constexpr ConstexprIndestructible<MultiArgLiteral> kMultiArg{3, 4};
@@ -318,7 +336,30 @@ constexpr ConstexprIndestructible<ConstexprImplicitFromInt> kImplicitFromInt =
 constexpr ConstexprIndestructible<ImmobileLiteral> kFactoryBuilt{
     folly::factory_constructor, []() constexpr { return ImmobileLiteral(77); }};
 
-// Constexpr accessors work within the lifetime of a constexpr local.
+// Read-only holders use non-mutable storage and support constant-expression
+// reads as well as polymorphic and member-assigning class types across GCC and
+// Clang.
+constexpr ConstexprIndestructible<const HijackedAddressOf> kConstHijacked{11};
+constexpr ConstexprIndestructible<const MultiArgLiteral> kConstMultiArg{3, 4};
+constexpr ConstexprIndestructible<const ConstexprInitList> kConstInitList{
+    {1, 2}, 10};
+constexpr ConstexprIndestructible<const ImmobileLiteral> kConstFactoryBuilt{
+    folly::factory_constructor, []() constexpr { return ImmobileLiteral(77); }};
+constexpr ConstexprIndestructible<const ConstexprAssignsInCtor> kConstAssigned{
+    23};
+constexpr ConstexprIndestructible<const PolymorphicDerived> kConstPoly{};
+
+static_assert(kConstHijacked->value == 11);
+static_assert(kConstMultiArg->a + kConstMultiArg->b == 7);
+static_assert(kConstInitList->sum == 13);
+static_assert(kConstFactoryBuilt->value == 77);
+static_assert(kConstAssigned->value == 23);
+
+// Constexpr accessors work within the lifetime of a constexpr local. GCC 11/12
+// rejects reads of mutable subobjects during constant evaluation even on
+// non-const locals; runtime coverage below exercises those instances on all
+// compilers.
+#if !defined(__GNUC__) || defined(__clang__) || __GNUC__ >= 13
 static_assert([] {
   ConstexprIndestructible<int> local{42};
   return *local;
@@ -341,6 +382,7 @@ static_assert([] {
       []() constexpr { return ImmobileLiteral(77); }};
   return local->value;
 }() == 77);
+#endif
 
 } // namespace
 
@@ -380,6 +422,16 @@ TEST_F(IndestructibleTest, constexpr_polymorphic_virtual_dtor) {
   EXPECT_EQ(&*instance, instance.get());
 }
 
+TEST_F(IndestructibleTest, constexpr_mutable) {
+  static constexpr ConstexprIndestructible<MultiArgLiteral> obj{3, 4};
+  EXPECT_EQ(3, obj->a);
+  obj->a = 5;
+  EXPECT_EQ(5, obj->a);
+  obj->a = 3;
+}
+
+#if (!defined(_MSC_VER) || defined(__clang__)) && \
+    (!defined(__clang__) || __clang_major__ >= 18)
 TEST_F(IndestructibleTest, constexpr_non_constexpr_dtor_mutable) {
   static constexpr ConstexprIndestructible<NonConstexprAbortDtor> obj{42};
   EXPECT_EQ(42, obj->value);
@@ -387,16 +439,26 @@ TEST_F(IndestructibleTest, constexpr_non_constexpr_dtor_mutable) {
   EXPECT_EQ(84, obj->value);
   obj->value = 42;
 }
+#endif
 
+#if !defined(_MSVC_STL_VERSION) ||                  \
+    defined(_ENABLE_CONSTEXPR_MUTEX_CONSTRUCTOR) || \
+    (_MSVC_STL_UPDATE >= 202402L &&                 \
+     !defined(_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR))
 TEST_F(IndestructibleTest, constexpr_mutex) {
   static constexpr ConstexprIndestructible<std::mutex> mtx{};
   std::lock_guard<std::mutex> lock(*mtx);
   EXPECT_NE(nullptr, mtx.get());
 }
+#endif
 
 TEST_F(IndestructibleTest, constexpr_const_access) {
   static constexpr ConstexprIndestructible<const int> ro{123};
   const int& ref = ro;
   EXPECT_EQ(123, ref);
   EXPECT_EQ(123, *ro);
+
+  const PolymorphicBase& poly = kConstPoly;
+  EXPECT_EQ(17, poly.getConst());
+  EXPECT_EQ(23, kConstAssigned->value);
 }

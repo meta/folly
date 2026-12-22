@@ -209,12 +209,12 @@ class Indestructible final {
  *  Why a separate class from `Indestructible<T>`:
  *  - `const` propagation: `const Indestructible<T>` exposes `T const&` (used
  *    widely for `static const Indestructible<T>`). Because `constexpr` makes
- *    the wrapper itself `const`, `ConstexprIndestructible<T>` must mark its
- *    storage `mutable` to hand out non-const `T&` (such as `std::mutex&` or a
- *    mutable polymorphic interface). Making `Indestructible<T>`'s storage
- *    `mutable` would silently drop `const` from existing `static const
- *    Indestructible<T>` callers; keeping it non-`mutable` would prevent
- *    `static constexpr` instances from returning non-const `T&`.
+ *    the wrapper itself `const`, `ConstexprIndestructible<T>` marks its
+ *    storage `mutable` for non-const `T` so callers can obtain non-const `T&`
+ *    (such as `std::mutex&` or a mutable polymorphic interface). Making
+ *    `Indestructible<T>`'s storage `mutable` would silently drop `const` from
+ *    existing `static const Indestructible<T>` callers; keeping it non-mutable
+ *    would prevent `static constexpr` instances from returning non-const `T&`.
  *  - Trivial destructibility and GCC `__cxa_atexit`: `Indestructible<T>` stores
  *    raw bytes (`aligned_storage_for_t<T>`), so it is trivially destructible
  *    for every `T` and emits no `__cxa_atexit` on dynamic statics on any
@@ -235,68 +235,91 @@ class Indestructible final {
  *    declaration so the compiler proves destruction is a side-effect-free
  *    constant expression. Declaring a non-`constexpr` static of a non-trivially
  *    destructible `T` can emit a no-op `__cxa_atexit` on GCC.
+ *  - For non-const `T`, older GCC (11/12) rejects constant-expression reads of
+ *    `mutable` subobjects (including constructors that read their own members);
+ *    prefer `ConstexprIndestructible<const T>` for read-only values, which uses
+ *    non-`mutable` storage and supports constant-expression reads as well as
+ *    read-only data placement.
+ *  - In C++20, portable code requires `T`'s destructor to be `constexpr`
+ *    (trivial or `constexpr`, including defaulted `virtual` destructors): MSVC
+ *    (`cl`) and Clang < 18 enforce C++20 [dcl.constexpr] for union subobjects;
+ *    GCC 11+ and Clang 18+ also allow non-`constexpr` destructors.
  *
  *  Techniques:
  *  - `constexpr` static declaration mandates C++20 constant initialization
  *    ([basic.start.static]) and constant destruction ([expr.const]): init runs
  *    statically before any dynamic initialization, with no runtime guard or
  *    teardown hook.
- *  - `Storage` is a `union` holding `char dummy` alongside `T value` with an
- *    empty `constexpr ~Storage() noexcept {}` (defaulted when `T` is trivially
- *    destructible). Under [basic.types.general], a `union` is a literal type as
+ *  - `Storage` is a `union` holding `char dummy` alongside
+ *    `std::remove_const_t<T> value` with a defaulted destructor when `T` is
+ *    trivially destructible and an empty `constexpr ~Storage() noexcept {}`
+ *    otherwise. Under [basic.types.general], a `union` is a literal type as
  *    long as at least one member (`dummy`) is a literal type, so `T` may have a
- *    non-trivial, `virtual`, or non-`constexpr` destructor.
- *    Because `~Storage()` never invokes `~T()`, `T`'s vptr is never overwritten
- *    and older-GCC `constexpr` virtual-destructor synthesis bugs are avoided.
- *  - Holding `storage_` as `mutable` inside the `constexpr` (`const`) wrapper
- *    legally exposes a non-const `T&` ([basic.type.qualifier]) without
- *    `const_cast` (and yields `const U&` when `T` is `const U`).
+ *    non-trivial or `virtual` destructor, and a non-`constexpr` one where the
+ *    compiler allows it (see Constraints). Because `~Storage()` never invokes
+ *    `~T()`, `T`'s vptr is never overwritten and older-GCC `constexpr` virtual
+ *    destructor synthesis bugs are avoided.
+ *  - For non-const `T`, holding `storage` as `mutable` inside the `constexpr`
+ *    (`const`) wrapper legally exposes non-const `T&` ([basic.type.qualifier])
+ *    without `const_cast`. For `const U`, `storage` is non-`mutable` and holds
+ *    non-const `U value` internally so `U`'s constructor can initialize
+ *    members and vptrs in constant expressions on GCC while `get()` yields
+ *    `const U*`.
  *
  *  Immortality guarantee:
  *  - Under [basic.life], a union member's lifetime ends only when its
  *    destructor is invoked or its storage is released/reused. Because
- *    `~Storage()` never destroys `value` and static storage endures until
- *    process exit, `value` remains alive across all static destructors (and
- *    constant initialization already orders the wrapper after all dynamically
- *    initialized statics in reverse teardown order under [basic.start.term]).
+ *    `~Storage()` never invokes `~T()` and static storage endures until
+ *    process termination, `value`'s own lifetime never ends during static
+ *    teardown. Under [basic.start.term], constant-initialized static objects
+ *    also have no dynamic-init destructor ordering dependency ahead of
+ *    dynamically initialized statics; callers remain responsible for any
+ *    external state `T` references during shutdown.
+ *  - Note on C++26 constant destruction: `~Storage()` is empty and does not
+ *    access `mutable` subobjects; `ConstexprIndestructible<const T>` has no
+ *    `mutable` subobjects at all.
  */
 template <typename T>
 class ConstexprIndestructible final {
- public:
-  template <typename S = T, typename = decltype(S())>
-  constexpr ConstexprIndestructible() noexcept(noexcept(T()))
-      : storage_{std::in_place} {}
+  using Value = std::remove_const_t<T>;
 
-  template <typename U = T>
+ public:
+  template <typename S = Value, typename = decltype(S())>
+  constexpr ConstexprIndestructible() noexcept(noexcept(Value()))
+      : holder_{Storage{std::in_place}} {}
+
+  template <typename U = Value>
     requires(
-        std::is_constructible_v<T, U &&> &&
+        std::is_constructible_v<Value, U &&> &&
         !std::is_same_v<ConstexprIndestructible<T>, std::remove_cvref_t<U>>)
-  explicit(!std::is_convertible_v<U&&, T>) constexpr ConstexprIndestructible(
-      U&& u) noexcept(noexcept(T(std::declval<U>())))
-      : storage_{std::in_place, std::forward<U>(u)} {}
+  explicit(!std::is_convertible_v<U&&, Value>) constexpr ConstexprIndestructible(
+      U&& u) noexcept(noexcept(Value(std::declval<U>())))
+      : holder_{Storage{std::in_place, std::forward<U>(u)}} {}
 
   template <typename... Args>
-    requires(sizeof...(Args) >= 2 && std::is_constructible_v<T, Args && ...>)
+    requires(
+        sizeof...(Args) >= 2 && std::is_constructible_v<Value, Args && ...>)
   explicit constexpr ConstexprIndestructible(Args&&... args) noexcept(
-      noexcept(T(std::declval<Args>()...)))
-      : storage_{std::in_place, std::forward<Args>(args)...} {}
+      noexcept(Value(std::declval<Args>()...)))
+      : holder_{Storage{std::in_place, std::forward<Args>(args)...}} {}
 
   template <
       typename U,
       typename... Args,
-      typename = decltype(T(
+      typename = decltype(Value(
           std::declval<std::initializer_list<U>&>(), std::declval<Args>()...))>
   explicit constexpr ConstexprIndestructible( //
       std::initializer_list<U> il,
-      Args&&... args) noexcept(noexcept(T(
+      Args&&... args) noexcept(noexcept(Value(
       std::declval<std::initializer_list<U>&>(), std::declval<Args>()...)))
-      : storage_{std::in_place, il, std::forward<Args>(args)...} {}
+      : holder_{Storage{std::in_place, il, std::forward<Args>(args)...}} {}
 
   template <typename Factory>
   constexpr ConstexprIndestructible(
       factory_constructor_t,
-      Factory&& factory) noexcept(noexcept(T(std::forward<Factory>(factory)())))
-      : storage_{factory_constructor, std::forward<Factory>(factory)} {}
+      Factory&& factory) noexcept( //
+      noexcept(Value(std::forward<Factory>(factory)())))
+      : holder_{Storage{factory_constructor, std::forward<Factory>(factory)}} {}
 
   ConstexprIndestructible(ConstexprIndestructible const&) = delete;
   ConstexprIndestructible& operator=(ConstexprIndestructible const&) = delete;
@@ -305,7 +328,7 @@ class ConstexprIndestructible final {
   constexpr ~ConstexprIndestructible() = default;
 
   constexpr T* get() const noexcept [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
-    return std::addressof(storage_.value);
+    return std::addressof(holder_.storage.value);
   }
   constexpr T& operator*() const noexcept [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return *get();
@@ -322,23 +345,23 @@ class ConstexprIndestructible final {
  private:
   union Storage {
     char dummy;
-    T value;
+    Value value;
 
     template <typename... Args>
     explicit constexpr Storage(std::in_place_t, Args&&... args) noexcept(
-        noexcept(T(std::declval<Args>()...)))
+        noexcept(Value(std::declval<Args>()...)))
         : value(std::forward<Args>(args)...) {}
 
     template <typename Factory>
     constexpr Storage(factory_constructor_t, Factory&& factory) noexcept(
-        noexcept(T(std::forward<Factory>(factory)())))
+        noexcept(Value(std::forward<Factory>(factory)())))
         : value(std::forward<Factory>(factory)()) {}
 
     constexpr ~Storage() noexcept
-      requires std::is_trivially_destructible_v<T>
+      requires std::is_trivially_destructible_v<Value>
     = default;
     constexpr ~Storage() noexcept
-      requires(!std::is_trivially_destructible_v<T>)
+      requires(!std::is_trivially_destructible_v<Value>)
     {}
 
     Storage(Storage const&) = delete;
@@ -347,6 +370,15 @@ class ConstexprIndestructible final {
     Storage& operator=(Storage&&) = delete;
   };
 
-  mutable Storage storage_;
+  template <typename S, bool IsConst>
+  struct Holder {
+    mutable S storage;
+  };
+  template <typename S>
+  struct Holder<S, true> {
+    S storage;
+  };
+
+  Holder<Storage, std::is_const_v<T>> holder_;
 };
 } // namespace folly
