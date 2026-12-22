@@ -144,7 +144,15 @@ class rich_exception_ptr_impl : protected B {
     // the private derived classes of OC, we don't need `derived_from`.
     if constexpr (std::
                       is_same_v<const MaybeConstEx, const OperationCancelled>) {
-      return static_cast<MaybeConstEx*>(exception_ptr_get_object(epg.ref()));
+      // See `get_exception_from_owned_eptr` for this guard.  The stored
+      // object is a `StoppedNoThrow`, not an `OperationCancelled`, so the
+      // typed fallback must query that type; returning its address keeps the
+      // fast path's "non-null means stopped" result.
+      if (exception_ptr_access_ct || exception_ptr_access()) {
+        return static_cast<MaybeConstEx*>(exception_ptr_get_object(epg.ref()));
+      }
+      return static_cast<MaybeConstEx*>(static_cast<void*>(
+          exception_ptr_get_object<StoppedNoThrow>(epg.ref())));
     }
     return nullptr; // Stored OC, but queried for other type.
   }
@@ -164,7 +172,15 @@ class rich_exception_ptr_impl : protected B {
     if constexpr (std::
                       is_same_v<const MaybeConstEx, const OperationCancelled>) {
       if (fast_path_bits == B::IS_OPERATION_CANCELLED_masked_eq) {
-        return static_cast<MaybeConstEx*>(exception_ptr_get_object(ep));
+        // Without `exception_ptr_access()` (Emscripten, iOS < 12), the untyped
+        // `exception_ptr_get_object` fails a `FOLLY_SAFE_CHECK`.  There, we
+        // fall through to `exception_ptr_get_object_hint`, which rethrows and
+        // catches instead.  Testing `exception_ptr_access_ct` first folds the
+        // guard away where it is `true`, which a bare `exception_ptr_access()`
+        // call does not guarantee.
+        if (exception_ptr_access_ct || exception_ptr_access()) {
+          return static_cast<MaybeConstEx*>(exception_ptr_get_object(ep));
+        }
       } else if (fast_path_bits != B::owned_eptr_UNKNOWN_TYPE_masked_eq) {
         return nullptr; // Known type, but not `MaybeConstEx`
       }
@@ -177,8 +193,11 @@ class rich_exception_ptr_impl : protected B {
       // Future: See if knowing that the pointed-to type derives from
       // `rich_error_base` gives a faster `dynamic_cast` than our fallback.
       if (fast_path_bits == B::IS_RICH_ERROR_BASE_masked_eq) {
-        // The owned eptr ctor checks `rich_error_base` has offset 0
-        return static_cast<MaybeConstEx*>(exception_ptr_get_object(ep));
+        // The owned eptr ctor checks `rich_error_base` has offset 0.  Without
+        // `exception_ptr_access()`, fall through as for `OperationCancelled`.
+        if (exception_ptr_access_ct || exception_ptr_access()) {
+          return static_cast<MaybeConstEx*>(exception_ptr_get_object(ep));
+        }
       } else if (fast_path_bits != B::owned_eptr_UNKNOWN_TYPE_masked_eq) {
         return nullptr; // Known type, but not `MaybeConstEx`
       }

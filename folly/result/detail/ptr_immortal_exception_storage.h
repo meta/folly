@@ -116,9 +116,17 @@ class ptr_immortal_exception_storage : immortal_exception_storage {
 
   template <typename Ex>
   Ex* get_mutable_exception_impl() const {
-    // The `LeafRichError` cast is safe, see `ensure_created()` above.
-    return static_cast<Ex*>(static_cast<LeafRichError*>(
-        exception_ptr_get_object(mutable_eptr_singleton_.get())));
+    const auto& ep = mutable_eptr_singleton_.get();
+    // Without `exception_ptr_access()` (Emscripten, iOS < 12), the untyped
+    // `exception_ptr_get_object` fails a `FOLLY_SAFE_CHECK`, so use the typed
+    // one, which rethrows and catches there.  Testing `exception_ptr_access_ct`
+    // first folds the guard away where it is `true`.
+    if (exception_ptr_access_ct || exception_ptr_access()) {
+      // The `LeafRichError` cast is safe, see `ensure_created()` above.
+      return static_cast<Ex*>(
+          static_cast<LeafRichError*>(exception_ptr_get_object(ep)));
+    }
+    return static_cast<Ex*>(exception_ptr_get_object<LeafRichError>(ep));
   }
 
  protected:
