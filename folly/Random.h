@@ -80,15 +80,24 @@ concept RandomValidRNG = std::is_unsigned_v<invoke_result_t<RNG&>>;
 } // namespace detail
 
 /**
- * A PRNG with one instance per thread. This PRNG uses a mersenne twister random
- * number generator and is seeded from /dev/urandom. It should not be used for
- * anything which requires security, only for statistical randomness.
+ * A stateless handle to the calling thread's PRNG. Use it for statistical
+ * randomness, not for security.
  */
 class ThreadLocalPRNG {
   using Generator = detail::DefaultGenerator;
 
  public:
   using result_type = Generator::result_type;
+
+  /// instance
+  ///
+  /// Returns a shared handle for callers that need an lvalue. Only drawing
+  /// from the handle accesses the calling thread's engine.
+  static ThreadLocalPRNG& instance() noexcept {
+    static_assert(std::is_trivially_destructible_v<ThreadLocalPRNG>);
+    /* library-local */ static constinit ThreadLocalPRNG handle;
+    return handle;
+  }
 
   result_type operator()();
 

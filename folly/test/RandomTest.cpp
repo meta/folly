@@ -38,6 +38,11 @@
 
 using namespace folly;
 
+TEST(Random, threadLocalPRNGInstance) {
+  ThreadLocalPRNG& rng = ThreadLocalPRNG::instance();
+  EXPECT_EQ(&rng, &ThreadLocalPRNG::instance());
+}
+
 TEST(Random, Simple) {
   uint32_t prev = 0, seed = 0;
   for (int i = 0; i < 1024; ++i) {
