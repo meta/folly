@@ -777,6 +777,13 @@ inline std::exception_ptr extract_exception_ptr(
   return ret;
 }
 
+// When this and `exception_ptr_access()` hold, `make_exception_ptr_with`
+// constructs the exception directly in the `std::exception_ptr`.  Otherwise,
+// if exceptions are enabled, it falls back to `std::make_exception_ptr`, which
+// copies the exception.
+inline constexpr bool make_exception_ptr_with_in_place_ct =
+    (kIsGlibcxx || kIsLibcpp) && !kIsApple && !kIsWindows && kHasRtti;
+
 struct make_exception_ptr_with_arg_ {
   using dtor_ret_t = std::conditional_t<kIsArchWasm, void*, void>;
 
@@ -877,8 +884,7 @@ struct make_exception_ptr_with_fn {
  public:
   template <typename F, decltype(FOLLY_DECLVAL(F&)())* = nullptr>
   std::exception_ptr operator()(F f) const noexcept {
-    if ((kIsGlibcxx || kIsLibcpp) && !kIsApple && !kIsWindows //
-        && kHasRtti && exception_ptr_access()) {
+    if (detail::make_exception_ptr_with_in_place_ct && exception_ptr_access()) {
       static const detail::make_exception_ptr_with_arg_ arg{tag<F>};
       return detail::make_exception_ptr_with_(arg, &f);
     }
