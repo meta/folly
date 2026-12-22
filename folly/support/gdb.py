@@ -211,36 +211,48 @@ _F14_PACKED_SCALE_SHIFT = 8
 _F14_PACKED_CHUNK_SHIFT_MASK = (1 << _F14_PACKED_SCALE_SHIFT) - 1
 _F14_PACKED_SIZE_SHIFT = 24
 _F14_LEGACY_PACKED_SIZE_SHIFT = 8
-_F14_PACKED_BEGIN_FIELD_NAME = "sizeAndChunkShiftAndPackedBegin_"
-_F14_SIZE_AND_CHUNK_SHIFT_FIELD_NAME = "sizeAndChunkShift_"
-_F14_PACKED_FIELD_NAME = "packedSizeScaleAndChunkShift_"
+_F14_METADATA_FIELD_NAME = "metadata_"
+_F14_PACKED_FIELD_NAME = "packed_"
+_F14_LEGACY_PACKED_BEGIN_FIELD_NAME = "sizeAndChunkShiftAndPackedBegin_"
+_F14_LEGACY_SIZE_AND_CHUNK_SHIFT_FIELD_NAME = "sizeAndChunkShift_"
+_F14_LEGACY_PACKED_SCALE_FIELD_NAME = "packedSizeScaleAndChunkShift_"
 _F14_LEGACY_PACKED_FIELD_NAME = "packedSizeAndChunkShift_"
 
 
-def _f14_size_and_chunk_shift(ht):
-    return ht[_F14_PACKED_BEGIN_FIELD_NAME][_F14_SIZE_AND_CHUNK_SHIFT_FIELD_NAME]
+def _f14_metadata(ht):
+    try:
+        return ht[_F14_METADATA_FIELD_NAME]
+    except gdb.error:
+        return ht[_F14_LEGACY_PACKED_BEGIN_FIELD_NAME][
+            _F14_LEGACY_SIZE_AND_CHUNK_SHIFT_FIELD_NAME
+        ]
 
 
-def _f14_packed_word_and_size_shift(pair):
-    field_names = {f.name for f in pair.type.fields()}
-    if _F14_PACKED_FIELD_NAME in field_names:
-        return pair[_F14_PACKED_FIELD_NAME], _F14_PACKED_SIZE_SHIFT
-    return pair[_F14_LEGACY_PACKED_FIELD_NAME], _F14_LEGACY_PACKED_SIZE_SHIFT
+def _f14_packed_word_and_size_shift(metadata):
+    for field_name, shift in (
+        (_F14_PACKED_FIELD_NAME, _F14_PACKED_SIZE_SHIFT),
+        (_F14_LEGACY_PACKED_SCALE_FIELD_NAME, _F14_PACKED_SIZE_SHIFT),
+    ):
+        try:
+            return metadata[field_name], shift
+        except gdb.error:
+            pass
+    return metadata[_F14_LEGACY_PACKED_FIELD_NAME], _F14_LEGACY_PACKED_SIZE_SHIFT
 
 
-# For Node and Value containers, i.e., kEnableItemIteration == false
+# For Node and Value containers, i.e., kEnableItemIteration == true
 class F14HashtableIterator:
     def __init__(self, ht, is_node_container):
         item_type = gdb.lookup_type("{}::{}".format(ht.type.name, "Item"))
         self.item_ptr_type = item_type.pointer()
         chunk_type = gdb.lookup_type("{}::{}".format(ht.type.name, "Chunk"))
         self.chunk_ptr = ht["chunks_"].cast(chunk_type.pointer())
-        pair = _f14_size_and_chunk_shift(ht)
+        metadata = _f14_metadata(ht)
         size_of_size_t = gdb.lookup_type("size_t").sizeof
         if size_of_size_t == 4:
-            chunk_count = 1 << pair["chunkShift_"]
+            chunk_count = 1 << metadata["chunkShift_"]
         else:
-            packed, _ = _f14_packed_word_and_size_shift(pair)
+            packed, _ = _f14_packed_word_and_size_shift(metadata)
             chunk_count = 1 << (packed & _F14_PACKED_CHUNK_SHIFT_MASK)
         self.chunks_remaining = chunk_count
         chunk = self.chunk_ptr.dereference()
@@ -297,7 +309,7 @@ class F14HashtableIterator:
                 pass
 
 
-# For Vector containers, i.e., kEnableItemIteration == true
+# For Vector containers, i.e., kEnableItemIteration == false
 class F14HashtableItemIterator:
     def __init__(self, start, size):
         self.item = start
@@ -343,12 +355,12 @@ class F14Printer:
         return self.val["table_"]
 
     def size(self):
-        pair = _f14_size_and_chunk_shift(self.hashtable())
+        metadata = _f14_metadata(self.hashtable())
         size_of_size_t = gdb.lookup_type("size_t").sizeof
         if size_of_size_t == 4:
-            return pair["size_"]
+            return metadata["size_"]
         else:
-            packed, size_shift = _f14_packed_word_and_size_shift(pair)
+            packed, size_shift = _f14_packed_word_and_size_shift(metadata)
             return packed >> size_shift
 
     def to_string(self):

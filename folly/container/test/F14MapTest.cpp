@@ -18,6 +18,7 @@
 #include <folly/container/F14Set.h>
 
 #include <algorithm>
+#include <array>
 #include <list>
 #include <random>
 #include <stdexcept>
@@ -1716,7 +1717,7 @@ TEST(F14ValueMap, maxSize) {
   EXPECT_EQ(
       m.max_size(),
       std::min(
-          folly::f14::detail::SizeAndChunkShift::kMaxSize,
+          folly::f14::detail::Metadata::kMaxSize,
           std::allocator_traits<decltype(m)::allocator_type>::max_size(
               m.get_allocator())));
 }
@@ -1726,7 +1727,7 @@ TEST(F14NodeMap, maxSize) {
   EXPECT_EQ(
       m.max_size(),
       std::min(
-          folly::f14::detail::SizeAndChunkShift::kMaxSize,
+          folly::f14::detail::Metadata::kMaxSize,
           std::allocator_traits<decltype(m)::allocator_type>::max_size(
               m.get_allocator())));
 }
@@ -1736,7 +1737,7 @@ TEST(F14VectorMap, vectorMaxSize) {
   EXPECT_EQ(
       m.max_size(),
       std::min(
-          {folly::f14::detail::SizeAndChunkShift::kMaxSize,
+          {folly::f14::detail::Metadata::kMaxSize,
            std::size_t{std::numeric_limits<uint32_t>::max()},
            std::allocator_traits<decltype(m)::allocator_type>::max_size(
                m.get_allocator())}));
@@ -3263,6 +3264,24 @@ TEST(F14Map, constinitDefaultConstruct) {
 #endif
 
 #if FOLLY_F14_VECTOR_INTRINSICS_AVAILABLE
+TEST(F14Map, ContainerSize) {
+  static_assert(
+      sizeof(F14ValueMap<int, int>) ==
+      sizeof(folly::f14::detail::Metadata) + 2 * sizeof(void*));
+  static_assert(
+      sizeof(F14NodeMap<int, int>) ==
+      sizeof(folly::f14::detail::Metadata) + 2 * sizeof(void*));
+  static_assert(
+      sizeof(F14VectorMap<int, int>) ==
+      sizeof(folly::f14::detail::Metadata) + 2 * sizeof(void*));
+  static_assert(
+      sizeof(F14FastMap<int, int>) ==
+      sizeof(folly::f14::detail::Metadata) + 2 * sizeof(void*));
+  static_assert(
+      sizeof(F14FastMap<int, std::array<char, 24>>) ==
+      sizeof(folly::f14::detail::Metadata) + 2 * sizeof(void*));
+}
+
 namespace {
 struct ForwardDeclaredMapped;
 F14NodeMap<int, ForwardDeclaredMapped> nodeMapOfForwardDeclared; // NOLINT
