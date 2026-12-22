@@ -167,6 +167,11 @@ template <typename Promise, typename T>
 class TaskPromiseCrtpBase
     : public TaskPromiseBase,
       public ExtendedCoroutinePromiseCrtp<Promise> {
+  // CI probe: `Task` will store `result<T>`, which bans throwing destructors.
+  static_assert(
+      std::is_void_v<T> || std::is_nothrow_destructible_v<T>,
+      "CI probe: `Task<T>` requires a `T` whose destructor cannot throw");
+
  public:
   using StorageType = detail::lift_lvalue_reference_t<T>;
 
