@@ -26,13 +26,33 @@
 #include <folly/ScopeGuard.h>
 #include <folly/Utility.h>
 #include <folly/concurrency/container/SingleWriterFixedHashMap.h>
+#include <folly/detail/StaticSingletonManager.h>
 #include <folly/tracing/StaticTracepoint.h>
 
 namespace folly {
 // Thread-local cache of raw RequestContext.
 // Updated by setContext() and setShallowCopyContext() to avoid calling
 // SingletonThreadLocal::get() in locations requiring async-signal-safe access.
+// Not shared across duplicate -Bsymbolic copies of Request.cpp, so normal
+// accessors must go through StaticContextThreadLocal (SingletonThreadLocal).
 thread_local RequestContext* gAsyncSignalSafeRequestContextCache = nullptr;
+
+// Store a TLS accessor in the process singleton, not the per-thread pointer.
+// Even when different DSOs construct and destroy the holder, both call the
+// same accessor. The slot itself needs no TLS destructor.
+struct RequestContext::ThreadExitSlot {
+  ThreadLocalContext*& (*const get)() noexcept =
+      []() noexcept -> ThreadLocalContext*& {
+    static thread_local ThreadLocalContext* context = nullptr;
+    return context;
+  };
+
+  static ThreadLocalContext** get_existing() noexcept {
+    auto* slot =
+        detail::StaticSingletonManager::get_existing<ThreadExitSlot, void>();
+    return slot ? &slot->get() : nullptr;
+  }
+};
 
 RequestContext* getCachedRequestContext() {
   return gAsyncSignalSafeRequestContextCache;
@@ -1003,7 +1023,12 @@ void RequestContext::ContextState::swap(ThreadLocalContext& other) noexcept {
 }
 
 RequestContext::ThreadLocalContext::ThreadLocalContext()
-    : borrowedContext(nullptr) {}
+    : borrowedContext(nullptr) {
+  if (threadlocal_detail::StaticMetaBase::dying()) [[unlikely]] {
+    // The pthread key may already have been cleared on TLS-cached platforms.
+    detail::createGlobal<ThreadExitSlot, void>().get() = this;
+  }
+}
 
 RequestContextHandle::Control*
 RequestContext::ThreadLocalContext::localControl() const noexcept {
@@ -1011,8 +1036,7 @@ RequestContext::ThreadLocalContext::localControl() const noexcept {
 }
 
 RequestContext* RequestContext::ThreadLocalContext::get() const noexcept {
-  auto* control = localControl();
-  return control ? &control->context : requestContext.get();
+  return currentContext;
 }
 
 std::shared_ptr<RequestContext> RequestContext::ThreadLocalContext::capture()
@@ -1051,32 +1075,29 @@ BorrowedRequestContextScopeGuard::BorrowedRequestContextScopeGuard(
     const RequestContextHandle& handle)
     : prev_([&]() -> RequestContext::ContextState {
         RequestContext* target = handle.get();
-        if (target == gAsyncSignalSafeRequestContextCache) {
+        auto* staticCtx = RequestContext::tryGetStaticContext();
+        if (target == (staticCtx ? staticCtx->get() : nullptr)) {
           if (target == nullptr) {
             return RequestContext::ContextState();
           }
           if (handle.control_->shared == nullptr) [[likely]] {
             return RequestContext::ContextState(handle);
           }
-          auto& staticCtx = RequestContext::getStaticContext();
-          if (auto* control = staticCtx.localControl()) {
+          if (auto* control = staticCtx->localControl()) {
             return RequestContext::ContextState(*control);
           }
-          return RequestContext::ContextState(staticCtx.requestContext);
+          return RequestContext::ContextState(staticCtx->requestContext);
         }
-        auto& staticCtx = RequestContext::getStaticContext();
+        auto& ctx = staticCtx ? *staticCtx : RequestContext::getStaticContext();
         return RequestContext::setContextImpl(
-            RequestContext::ContextState(handle),
-            staticCtx,
-            staticCtx.rootId,
-            true);
+            RequestContext::ContextState(handle), ctx, ctx.rootId, true);
       }()) {}
 
 BorrowedRequestContextScopeGuard::~BorrowedRequestContextScopeGuard() {
 #ifndef NDEBUG
   DCHECK(thread_ == std::this_thread::get_id());
 #endif
-  if (prev_.get() == gAsyncSignalSafeRequestContextCache) {
+  if (prev_.get() == RequestContext::try_get()) {
     return;
   }
   RequestContext::restoreContextState(std::move(prev_));
@@ -1165,11 +1186,13 @@ void RequestContext::clearContextData(const RequestToken& val) {
     std::shared_ptr<RequestContext>&& newCtx_) {
   auto newCtx = std::move(newCtx_); // enforce that it is really moved-from
 
-  if (newCtx == nullptr && gAsyncSignalSafeRequestContextCache == nullptr) {
-    if (tryGetStaticContext() != nullptr) [[likely]] {
-      return nullptr;
-    }
-    if (threadlocal_detail::StaticMetaBase::dying()) [[unlikely]] {
+  if (newCtx == nullptr) {
+    auto* existingCtx = tryGetStaticContext();
+    if (existingCtx != nullptr) [[likely]] {
+      if (existingCtx->get() == nullptr) {
+        return nullptr;
+      }
+    } else if (threadlocal_detail::StaticMetaBase::dying()) [[unlikely]] {
       return nullptr;
     }
   }
@@ -1208,7 +1231,9 @@ void RequestContext::clearContextData(const RequestToken& val) {
     }
     prevCtx = std::move(staticCtx.requestContext);
     staticCtx.requestContext = std::move(newCtx);
-    gAsyncSignalSafeRequestContextCache = staticCtx.requestContext.get();
+    auto* active = staticCtx.requestContext.get();
+    staticCtx.currentContext = active;
+    gAsyncSignalSafeRequestContextCache = active;
     staticCtx.rootId.store(
         staticCtx.requestContext->getRootId(), std::memory_order_relaxed);
     for (auto it = newcb.begin(); it != newcb.end(); ++it) {
@@ -1224,7 +1249,9 @@ void RequestContext::clearContextData(const RequestToken& val) {
     }
     prevCtx = std::move(staticCtx.requestContext);
     staticCtx.requestContext = std::move(newCtx);
-    gAsyncSignalSafeRequestContextCache = staticCtx.requestContext.get();
+    auto* active = staticCtx.requestContext.get();
+    staticCtx.currentContext = active;
+    gAsyncSignalSafeRequestContextCache = active;
     if (staticCtx.requestContext) {
       staticCtx.rootId.store(
           staticCtx.requestContext->rootId_, std::memory_order_relaxed);
@@ -1247,12 +1274,13 @@ RequestContext::setContextFromLocal(std::shared_ptr<RequestContext>&& context) {
 
 /* static */ RequestContext::ContextState RequestContext::setContextState(
     ContextState&& newCtx) {
-  if (newCtx.get() == nullptr &&
-      gAsyncSignalSafeRequestContextCache == nullptr) {
-    if (tryGetStaticContext() != nullptr) [[likely]] {
-      return ContextState();
-    }
-    if (threadlocal_detail::StaticMetaBase::dying()) [[unlikely]] {
+  if (newCtx.get() == nullptr) {
+    auto* existingCtx = tryGetStaticContext();
+    if (existingCtx != nullptr) [[likely]] {
+      if (existingCtx->get() == nullptr) {
+        return ContextState();
+      }
+    } else if (threadlocal_detail::StaticMetaBase::dying()) [[unlikely]] {
       return ContextState();
     }
   }
@@ -1264,14 +1292,15 @@ RequestContext::setContextFromLocal(std::shared_ptr<RequestContext>&& context) {
 }
 
 /* static */ void RequestContext::restoreContextState(ContextState&& context) {
-  if (context.get() == gAsyncSignalSafeRequestContextCache) {
+  auto* staticCtx = tryGetStaticContext();
+  if (context.get() == (staticCtx ? staticCtx->get() : nullptr)) {
     return;
   }
-  auto& staticCtx = getStaticContext();
-  if (!context.localControl() && !staticCtx.localControl()) {
+  auto& ctx = staticCtx ? *staticCtx : getStaticContext();
+  if (!context.localControl() && !ctx.localControl()) {
     setContext(std::move(context.requestContext));
   } else {
-    setContextImpl(std::move(context), staticCtx, staticCtx.rootId, true);
+    setContextImpl(std::move(context), ctx, ctx.rootId, true);
   }
 }
 
@@ -1322,8 +1351,9 @@ RequestContext::ContextState RequestContext::setContextImpl(
     }
     prevCtx.swap(current);
     newCtx.swap(current);
-    gAsyncSignalSafeRequestContextCache = current.get();
-    rootId.store(current.get()->getRootId(), std::memory_order_relaxed);
+    current.currentContext = newContext;
+    gAsyncSignalSafeRequestContextCache = newContext;
+    rootId.store(newContext->getRootId(), std::memory_order_relaxed);
     for (auto it = newcb.begin(); it != newcb.end(); ++it) {
       DCHECK(it.key());
       auto data = it.key();
@@ -1337,10 +1367,11 @@ RequestContext::ContextState RequestContext::setContextImpl(
     }
     prevCtx.swap(current);
     newCtx.swap(current);
-    gAsyncSignalSafeRequestContextCache = current.get();
-    if (auto* activeContext = current.get()) {
-      rootId.store(activeContext->rootId_, std::memory_order_relaxed);
-      activeContext->state_.onSet();
+    current.currentContext = newContext;
+    gAsyncSignalSafeRequestContextCache = newContext;
+    if (newContext) {
+      rootId.store(newContext->rootId_, std::memory_order_relaxed);
+      newContext->state_.onSet();
     } else {
       rootId.store(0, std::memory_order_relaxed);
     }
@@ -1384,14 +1415,14 @@ RequestContext::getWatcherRegistry() {
 }
 
 /* static */ std::shared_ptr<RequestContext> RequestContext::saveContext() {
-  if (gAsyncSignalSafeRequestContextCache == nullptr) {
+  auto* staticContext = tryGetStaticContext();
+  if (staticContext == nullptr) {
     return nullptr;
   }
-  auto* staticContext = tryGetStaticContext();
-  if (staticContext && staticContext->localControl()) [[unlikely]] {
+  if (staticContext->localControl()) [[unlikely]] {
     return saveContextFromLocal(*staticContext);
   }
-  return staticContext ? staticContext->requestContext : nullptr;
+  return staticContext->requestContext;
 }
 
 FOLLY_NOINLINE std::shared_ptr<RequestContext>
@@ -1423,8 +1454,12 @@ RequestContext::StaticContext::~StaticContext() {
 }
 
 RequestContext::ThreadLocalContext::~ThreadLocalContext() {
+  if (auto** slot = ThreadExitSlot::get_existing(); slot && *slot == this) {
+    *slot = nullptr;
+  }
+  currentContext = nullptr;
   gAsyncSignalSafeRequestContextCache = nullptr;
-  if (borrowedContext) {
+  if (borrowedContext || requestContext) {
     ContextState context;
     context.swap(*this);
   }
@@ -1440,9 +1475,23 @@ RequestContext::getStaticContext() {
   return StaticContextThreadLocal::get();
 }
 
+/* static */ FOLLY_NOINLINE RequestContext::ThreadLocalContext*
+RequestContext::tryGetStaticContextDuringThreadExit() {
+  if (auto** slot = ThreadExitSlot::get_existing(); slot && *slot) {
+    return *slot;
+  }
+  return StaticContextThreadLocal::try_get_during_thread_exit();
+}
+
 /* static */ RequestContext::ThreadLocalContext*
 RequestContext::tryGetStaticContext() {
-  return StaticContextThreadLocal::try_get();
+  if (auto* staticCtx = StaticContextThreadLocal::try_get()) [[likely]] {
+    return staticCtx;
+  }
+  if (threadlocal_detail::StaticMetaBase::dying()) [[unlikely]] {
+    return tryGetStaticContextDuringThreadExit();
+  }
+  return nullptr;
 }
 
 /* static */ RequestContext::StaticContextAccessor
@@ -1462,11 +1511,12 @@ RequestContext::getRootIdsFromAllThreads() {
 
 /* static */ std::shared_ptr<RequestContext>
 RequestContext::setShallowCopyContext() {
-  if (getStaticContext().localControl()) {
-    getStaticContext().ensureShared();
+  auto& staticCtx = getStaticContext();
+  if (staticCtx.localControl()) {
+    staticCtx.ensureShared();
     return std::move(setShallowCopyContextState().requestContext);
   }
-  auto& parent = getStaticContext().requestContext;
+  auto& parent = staticCtx.requestContext;
   auto child = parent
       ? RequestContext::copyAsChild(*parent)
       : std::make_shared<RequestContext>();
@@ -1476,7 +1526,9 @@ RequestContext::setShallowCopyContext() {
   // Do not use setContext to avoid global set/unset
   // Also rootId does not change so do not bother setting it.
   std::swap(child, parent);
-  gAsyncSignalSafeRequestContextCache = parent.get();
+  auto* active = parent.get();
+  staticCtx.currentContext = active;
+  gAsyncSignalSafeRequestContextCache = active;
   getWatcherRegistry().invokeWatchers(child, parent);
   return child;
 }
@@ -1498,19 +1550,23 @@ RequestContext::setShallowCopyContextState() {
   if (watchers) {
     staticCtx.ensureShared();
   }
+  auto* active = child.get();
   ContextState previous;
   previous.swap(staticCtx);
   ContextState current(std::move(child));
   current.swap(staticCtx);
-  gAsyncSignalSafeRequestContextCache = staticCtx.get();
+  staticCtx.currentContext = active;
+  gAsyncSignalSafeRequestContextCache = active;
   getWatcherRegistry().invokeWatchers(
       watchers, previous.requestContext, staticCtx.requestContext);
   return previous;
 }
 
 /* static */ RequestContext* RequestContext::get() {
-  if (auto* context = gAsyncSignalSafeRequestContextCache) [[likely]] {
-    return context;
+  if (auto* staticContext = tryGetStaticContext()) [[likely]] {
+    if (auto* context = staticContext->get()) [[likely]] {
+      return context;
+    }
   }
 
   static RequestContext defaultContext(0);
@@ -1518,11 +1574,14 @@ RequestContext::setShallowCopyContextState() {
 }
 
 /* static */ RequestContext* RequestContext::try_get() {
-  return gAsyncSignalSafeRequestContextCache;
+  if (auto* staticContext = tryGetStaticContext()) [[likely]] {
+    return staticContext->get();
+  }
+  return nullptr;
 }
 
 RequestContextSaverScopeGuard::~RequestContextSaverScopeGuard() {
-  if (prev_.get() == gAsyncSignalSafeRequestContextCache) {
+  if (prev_.get() == RequestContext::try_get()) {
     return;
   }
   RequestContext::setContext(std::move(prev_));
@@ -1533,7 +1592,7 @@ void RequestContextSaverScopeGuard::setContext(
   // Consume the argument even when there is nothing to replace, like
   // RequestContext::setContext() does.
   auto newCtx = std::move(ctx);
-  if (gAsyncSignalSafeRequestContextCache == newCtx.get()) {
+  if (RequestContext::try_get() == newCtx.get()) {
     return; // Nothing to replace.
   }
   // Destruction of the current context happens under prev_ context.
@@ -1542,7 +1601,7 @@ void RequestContextSaverScopeGuard::setContext(
 }
 
 void RequestContextSaverScopeGuard::restoreContext() {
-  if (gAsyncSignalSafeRequestContextCache == prev_.get()) {
+  if (RequestContext::try_get() == prev_.get()) {
     return; // Avoid a shared_ptr copy if there is nothing to do.
   }
   std::ignore = RequestContext::setContext(prev_);

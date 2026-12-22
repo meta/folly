@@ -62,6 +62,32 @@ TEST(SingletonThreadLocalTest, TryGet) {
   EXPECT_EQ(&FooTL::get(), FooTL::try_get());
 }
 
+TEST(SingletonThreadLocalTest, TryGetDuringThreadExit) {
+  struct Tag {};
+  using IntTL = SingletonThreadLocal<int, Tag>;
+  struct Probe {
+    int* expected = nullptr;
+    int* checks = nullptr;
+
+    ~Probe() {
+      EXPECT_TRUE(threadlocal_detail::StaticMetaBase::dying());
+      EXPECT_EQ(expected, IntTL::try_get_during_thread_exit());
+      ++*checks;
+    }
+  };
+
+  ThreadLocal<Probe, Tag> probe;
+  int checks = 0;
+  std::thread([&] {
+    // Allocate the probe's slot first so it runs before the singleton's dtor.
+    auto& p = *probe;
+    p.checks = &checks;
+    p.expected = &IntTL::get();
+  }).join();
+  std::thread([&] { probe->checks = &checks; }).join();
+  EXPECT_EQ(2, checks);
+}
+
 TEST(SingletonThreadLocalTest, OneSingletonPerThread) {
   static constexpr std::size_t targetThreadCount{64};
   folly::Latch allSingletonsCreated(targetThreadCount);

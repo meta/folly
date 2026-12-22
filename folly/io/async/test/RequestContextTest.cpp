@@ -45,8 +45,9 @@
 using namespace folly;
 
 namespace folly {
+extern thread_local RequestContext* gAsyncSignalSafeRequestContextCache;
 RequestContext* getCachedRequestContext();
-}
+} // namespace folly
 
 static_assert(
     noexcept(std::declval<const RequestContextHandle&>().capture()) ==
@@ -2146,4 +2147,356 @@ TEST_F(
   }
 
   EXPECT_LT(std::chrono::steady_clock::now(), deadline);
+}
+
+TEST_F(RequestContextTest, AccessorsAndGuardsIgnoreDesyncedSignalSafeCache) {
+  // Simulates duplicate -Bsymbolic copies of Request.cpp in the same process:
+  // StaticContextThreadLocal is shared via StaticSingletonManager, while
+  // gAsyncSignalSafeRequestContextCache is per-DSO and may be null or stale.
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  auto cleanup = makeGuard([] {
+    RequestContext::setContext(nullptr);
+    gAsyncSignalSafeRequestContextCache = nullptr;
+  });
+
+  auto shared = std::make_shared<RequestContext>();
+  auto other = std::make_shared<RequestContext>();
+  auto stale = std::make_shared<RequestContext>();
+
+  // 1. Shared context active, per-DSO signal-safe cache is null.
+  RequestContext::setContext(shared);
+  gAsyncSignalSafeRequestContextCache = nullptr;
+  EXPECT_EQ(RequestContext::try_get(), shared.get());
+  EXPECT_EQ(RequestContext::get(), shared.get());
+  EXPECT_EQ(RequestContext::saveContext(), shared);
+
+  // SaverScopeGuard must observe shared context even with null or stale cache.
+  {
+    RequestContextSaverScopeGuard guard;
+    gAsyncSignalSafeRequestContextCache = nullptr;
+    guard.setContext(std::shared_ptr<RequestContext>(other));
+    EXPECT_EQ(RequestContext::try_get(), other.get());
+
+    // Stale cache matching prev_ must not skip restoreContext() or destructor.
+    gAsyncSignalSafeRequestContextCache = shared.get();
+    guard.restoreContext();
+    EXPECT_EQ(RequestContext::try_get(), shared.get());
+
+    RequestContext::setContext(other);
+    gAsyncSignalSafeRequestContextCache = shared.get();
+  }
+  EXPECT_EQ(RequestContext::try_get(), shared.get());
+
+  // 2. Shared context active, per-DSO cache holds stale non-null pointer.
+  gAsyncSignalSafeRequestContextCache = stale.get();
+  EXPECT_EQ(RequestContext::try_get(), shared.get());
+  EXPECT_EQ(RequestContext::get(), shared.get());
+  EXPECT_EQ(RequestContext::saveContext(), shared);
+  {
+    RequestContextSaverScopeGuard guard;
+    gAsyncSignalSafeRequestContextCache = stale.get();
+    guard.setContext(std::shared_ptr<RequestContext>(stale));
+    EXPECT_EQ(RequestContext::try_get(), stale.get());
+  }
+  EXPECT_EQ(RequestContext::try_get(), shared.get());
+
+  // setContext(nullptr) must clear active context even when cache is null.
+  gAsyncSignalSafeRequestContextCache = nullptr;
+  EXPECT_EQ(RequestContext::setContext(nullptr), shared);
+  EXPECT_EQ(RequestContext::try_get(), nullptr);
+
+  // 3. No active context, per-DSO cache holds stale non-null pointer.
+  gAsyncSignalSafeRequestContextCache = stale.get();
+  EXPECT_EQ(RequestContext::try_get(), nullptr);
+  EXPECT_NE(RequestContext::get(), stale.get());
+  EXPECT_EQ(RequestContext::get()->getRootId(), 0);
+  EXPECT_EQ(RequestContext::saveContext(), nullptr);
+
+  // 4. Local borrowed context with null and stale cache.
+  auto handle = RequestContextHandle::createLocal();
+  {
+    BorrowedRequestContextScopeGuard outer(handle);
+    gAsyncSignalSafeRequestContextCache = nullptr;
+    EXPECT_EQ(RequestContext::try_get(), handle.get());
+    EXPECT_EQ(RequestContext::get(), handle.get());
+
+    // Empty borrowed guard must switch to nullptr even when cache is null, and
+    // restore handle on exit even when cache falsely matches handle.
+    {
+      RequestContextHandle emptyHandle;
+      BorrowedRequestContextScopeGuard clearGuard(emptyHandle);
+      EXPECT_EQ(RequestContext::try_get(), nullptr);
+      gAsyncSignalSafeRequestContextCache = handle.get();
+    }
+    EXPECT_EQ(RequestContext::try_get(), handle.get());
+
+    // Stale cache must not hide local context or skip guard restore.
+    gAsyncSignalSafeRequestContextCache = stale.get();
+    EXPECT_EQ(RequestContext::try_get(), handle.get());
+    EXPECT_EQ(RequestContext::get(), handle.get());
+    {
+      BorrowedRequestContextScopeGuard nested(handle);
+      RequestContext::setContext(other);
+      EXPECT_EQ(RequestContext::try_get(), other.get());
+      gAsyncSignalSafeRequestContextCache = handle.get();
+    }
+    EXPECT_EQ(RequestContext::try_get(), handle.get());
+
+    // saveContext() promotes local context even when cache is null.
+    gAsyncSignalSafeRequestContextCache = nullptr;
+    EXPECT_EQ(RequestContext::saveContext().get(), handle.get());
+
+    // Leaving outer guard with stale cache matching nullptr must restore null.
+    gAsyncSignalSafeRequestContextCache = nullptr;
+  }
+  EXPECT_EQ(RequestContext::try_get(), nullptr);
+
+  // 5. Local context cleared via setContext(nullptr) when cache is null.
+  {
+    LocalRequestContextScopeGuard localGuard;
+    ASSERT_NE(RequestContext::try_get(), nullptr);
+    gAsyncSignalSafeRequestContextCache = nullptr;
+    auto cleared = RequestContext::setContext(nullptr);
+    EXPECT_NE(cleared, nullptr);
+    EXPECT_EQ(RequestContext::try_get(), nullptr);
+  }
+  EXPECT_EQ(RequestContext::try_get(), nullptr);
+
+  EXPECT_LT(std::chrono::steady_clock::now(), deadline);
+}
+
+TEST_F(RequestContextTest, BoundContextRestoredAndUnsetDuringThreadExit) {
+  // Verify that while StaticMetaBase::dying() is true (e.g. during another
+  // ThreadLocal's destructor such as EventBaseManager destroying an EventBase),
+  // a bound ThreadLocalContext is still visible and restored with onUnset() by
+  // setContext(nullptr), restoreContextState, Saver/Borrowed/Local guards, and
+  // ~EventBase() runLoopCallbacks.
+  struct OnExitRunner {
+    std::promise<void>* done = nullptr;
+    std::shared_ptr<RequestContext> preBound;
+    TestData* preBoundData = nullptr;
+    std::shared_ptr<RequestContext> loopCtx;
+    TestData* loopData = nullptr;
+    std::unique_ptr<EventBase> evb;
+    bool loopCbRan = false;
+    RequestContext* loopCbObservedTryGet = nullptr;
+    RequestContext* loopCbObservedGet = nullptr;
+
+    ~OnExitRunner() {
+      EXPECT_TRUE(threadlocal_detail::StaticMetaBase::dying());
+
+      // 1. If a context bound before thread exit is still active (because this
+      // StaticMeta exited before StaticMeta<RequestContext>), clearing it must
+      // restore nullptr and fire onUnset().
+      if (preBound && RequestContext::try_get() == preBound.get()) {
+        EXPECT_EQ(RequestContext::get(), preBound.get());
+        EXPECT_EQ(RequestContext::saveContext(), preBound);
+        const int unsetsBefore = preBoundData->unset_.load();
+        EXPECT_EQ(RequestContext::setContext(nullptr), preBound);
+        EXPECT_EQ(RequestContext::try_get(), nullptr);
+        EXPECT_EQ(preBoundData->unset_.load(), unsetsBefore + 1);
+      }
+
+      // 2. ~EventBase() draining runLoopCallbacks() with a bound context while
+      // dying() is true must observe loopCtx inside the callback and restore
+      // nullptr with onUnset() before returning.
+      if (evb) {
+        const int setsBefore = loopData->set_.load();
+        const int unsetsBefore = loopData->unset_.load();
+        evb.reset();
+        EXPECT_TRUE(loopCbRan);
+        EXPECT_EQ(loopCbObservedTryGet, loopCtx.get());
+        EXPECT_EQ(loopCbObservedGet, loopCtx.get());
+        EXPECT_EQ(RequestContext::try_get(), nullptr);
+        EXPECT_EQ(loopData->set_.load(), setsBefore + 1);
+        EXPECT_EQ(loopData->unset_.load(), unsetsBefore + 1);
+      }
+
+      // 3. RequestContextSaverScopeGuard: setContext(ctx) -> setContext(null),
+      // restoreContext(), and destructor restore while dying().
+      auto ctx = std::make_shared<RequestContext>();
+      auto dataPtr = std::make_unique<TestData>(1);
+      auto* data = dataPtr.get();
+      ctx->setContextData(testtoken, std::move(dataPtr));
+      const int setsBefore = data->set_.load();
+      {
+        RequestContextSaverScopeGuard guard;
+        guard.setContext(std::shared_ptr<RequestContext>(ctx));
+        EXPECT_EQ(RequestContext::try_get(), ctx.get());
+        EXPECT_EQ(RequestContext::get(), ctx.get());
+        EXPECT_EQ(RequestContext::saveContext(), ctx);
+        EXPECT_EQ(data->set_.load(), setsBefore + 1);
+        EXPECT_EQ(data->unset_.load(), 0);
+
+        guard.setContext(std::shared_ptr<RequestContext>{});
+        EXPECT_EQ(RequestContext::try_get(), nullptr);
+        EXPECT_EQ(data->unset_.load(), 1);
+
+        guard.setContext(std::shared_ptr<RequestContext>(ctx));
+        EXPECT_EQ(RequestContext::try_get(), ctx.get());
+        EXPECT_EQ(data->set_.load(), setsBefore + 2);
+
+        guard.restoreContext();
+        EXPECT_EQ(RequestContext::try_get(), nullptr);
+        EXPECT_EQ(data->unset_.load(), 2);
+
+        guard.setContext(std::shared_ptr<RequestContext>(ctx));
+        EXPECT_EQ(RequestContext::try_get(), ctx.get());
+        EXPECT_EQ(data->set_.load(), setsBefore + 3);
+      }
+      EXPECT_EQ(RequestContext::try_get(), nullptr);
+      EXPECT_EQ(data->unset_.load(), 3);
+
+      // 4. BorrowedRequestContextScopeGuard (including nested empty-handle
+      // clear) and LocalRequestContextScopeGuard while dying().
+      auto handle = RequestContextHandle::createLocal();
+      auto localDataPtr = std::make_unique<TestData>(2);
+      auto* localData = localDataPtr.get();
+      handle->setContextData(testtoken, std::move(localDataPtr));
+      const int localSetsBefore = localData->set_.load();
+      {
+        BorrowedRequestContextScopeGuard outer(handle);
+        EXPECT_EQ(RequestContext::try_get(), handle.get());
+        EXPECT_EQ(localData->set_.load(), localSetsBefore + 1);
+        EXPECT_EQ(localData->unset_.load(), 0);
+        {
+          RequestContextHandle emptyHandle;
+          BorrowedRequestContextScopeGuard clearGuard(emptyHandle);
+          EXPECT_EQ(RequestContext::try_get(), nullptr);
+          EXPECT_EQ(localData->unset_.load(), 1);
+        }
+        EXPECT_EQ(RequestContext::try_get(), handle.get());
+        EXPECT_EQ(localData->set_.load(), localSetsBefore + 2);
+      }
+      EXPECT_EQ(RequestContext::try_get(), nullptr);
+      EXPECT_EQ(localData->unset_.load(), 2);
+
+      {
+        struct OnUnsetCounter : RequestData {
+          explicit OnUnsetCounter(int& count) : count_(count) {}
+          bool hasCallback() noexcept override { return true; }
+          void onSet() override {}
+          void onUnset() override { ++count_; }
+          int& count_;
+        };
+        int localUnsets = 0;
+        {
+          LocalRequestContextScopeGuard localGuard;
+          auto* raw = RequestContext::try_get();
+          EXPECT_NE(raw, nullptr);
+          if (raw != nullptr) {
+            raw->setContextData(
+                testtoken, std::make_unique<OnUnsetCounter>(localUnsets));
+          }
+          EXPECT_EQ(localUnsets, 0);
+        }
+        EXPECT_EQ(RequestContext::try_get(), nullptr);
+        EXPECT_EQ(localUnsets, 1);
+      }
+
+      if (done) {
+        done->set_value();
+      }
+    }
+  };
+
+  // Run both when StaticMeta<RequestContext> had a pre-bound context AND on a
+  // thread that never touched RequestContext while alive (verifying no-op null
+  // ops still never allocate ThreadEntry during dying()).
+  std::promise<void> done;
+  auto doneFuture = done.get_future();
+  folly::ThreadLocal<OnExitRunner> tl;
+  std::thread t([&] {
+    auto& runner = *tl;
+    runner.done = &done;
+    runner.evb = std::make_unique<EventBase>();
+
+    runner.loopCtx = std::make_shared<RequestContext>();
+    auto loopDataPtr = std::make_unique<TestData>(10);
+    runner.loopData = loopDataPtr.get();
+    runner.loopCtx->setContextData(testtoken, std::move(loopDataPtr));
+    {
+      RequestContextScopeGuard guard(runner.loopCtx);
+      runner.evb->runInLoop([&runner] {
+        runner.loopCbRan = true;
+        runner.loopCbObservedTryGet = RequestContext::try_get();
+        runner.loopCbObservedGet = RequestContext::get();
+      });
+    }
+
+    runner.preBound = std::make_shared<RequestContext>();
+    auto preDataPtr = std::make_unique<TestData>(20);
+    runner.preBoundData = preDataPtr.get();
+    runner.preBound->setContextData(testtoken, std::move(preDataPtr));
+    RequestContext::setContext(runner.preBound);
+  });
+
+  ASSERT_EQ(
+      doneFuture.wait_for(std::chrono::seconds(10)), std::future_status::ready);
+  t.join();
+
+  // Verify a thread that never touched RequestContext while alive does not
+  // allocate StaticMeta<RequestContext>'s ThreadEntry on null ops while dying.
+  struct UntouchedExitRunner {
+    std::promise<void>* done = nullptr;
+    ~UntouchedExitRunner() {
+      EXPECT_TRUE(threadlocal_detail::StaticMetaBase::dying());
+      EXPECT_EQ(RequestContext::try_get(), nullptr);
+      EXPECT_EQ(RequestContext::saveContext(), nullptr);
+      EXPECT_EQ(RequestContext::setContext(nullptr), nullptr);
+      {
+        RequestContextSaverScopeGuard guard;
+        guard.setContext(std::shared_ptr<RequestContext>{});
+        guard.restoreContext();
+      }
+      {
+        RequestContextHandle emptyHandle;
+        BorrowedRequestContextScopeGuard guard(emptyHandle);
+        EXPECT_EQ(RequestContext::try_get(), nullptr);
+      }
+      if (done) {
+        done->set_value();
+      }
+    }
+  };
+  std::promise<void> untouchedDone;
+  auto untouchedFuture = untouchedDone.get_future();
+  folly::ThreadLocal<UntouchedExitRunner> untouchedTl;
+  std::thread t2([&] { untouchedTl->done = &untouchedDone; });
+  ASSERT_EQ(
+      untouchedFuture.wait_for(std::chrono::seconds(10)),
+      std::future_status::ready);
+  t2.join();
+
+  // Also test a ThreadLocal with a freshly-created Tag whose onThreadExit runs
+  // after StaticMeta<RequestContext>::onThreadExit on platforms with TLS cache.
+  if constexpr (threadlocal_detail::StaticMetaBase::kUseThreadLocal) {
+    struct AfterRequestContextTag {};
+    std::promise<void> afterDone;
+    auto afterFuture = afterDone.get_future();
+    folly::ThreadLocal<OnExitRunner, AfterRequestContextTag> afterTl;
+    std::thread t3([&] {
+      auto& runner = *afterTl;
+      runner.done = &afterDone;
+      runner.evb = std::make_unique<EventBase>();
+
+      runner.loopCtx = std::make_shared<RequestContext>();
+      auto loopDataPtr = std::make_unique<TestData>(30);
+      runner.loopData = loopDataPtr.get();
+      runner.loopCtx->setContextData(testtoken, std::move(loopDataPtr));
+      {
+        RequestContextScopeGuard guard(runner.loopCtx);
+        runner.evb->runInLoop([&runner] {
+          runner.loopCbRan = true;
+          runner.loopCbObservedTryGet = RequestContext::try_get();
+          runner.loopCbObservedGet = RequestContext::get();
+        });
+      }
+    });
+    ASSERT_EQ(
+        afterFuture.wait_for(std::chrono::seconds(10)),
+        std::future_status::ready);
+    t3.join();
+  }
 }

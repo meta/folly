@@ -295,6 +295,14 @@ class SingletonThreadLocal {
     return wrapper ? &static_cast<T&>(*wrapper) : nullptr;
   }
 
+  // During thread exit, look up only a holder still reachable through the
+  // current thread's active cleanup entry. Never allocate or use cached TLS.
+  static T* try_get_during_thread_exit() noexcept {
+    auto* tl = detail::StaticSingletonManager::get_existing<WrapperTL, Tag>();
+    auto* wrapper = tl ? tl->get_existing_during_thread_exit() : nullptr;
+    return wrapper ? &static_cast<T&>(*wrapper) : nullptr;
+  }
+
   class Accessor {
    private:
     using Inner = typename WrapperTL::Accessor;

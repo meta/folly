@@ -619,6 +619,25 @@ struct FOLLY_EXPORT StaticMeta final : StaticMetaBase {
     return te->elements[id];
   }
 
+  // Only use the entry still published under the pthread key. The TLS cache
+  // may outlive that entry during teardown. Do not allocate an ID or entry.
+  static void* getExistingDuringThreadExit(EntryID& ent) noexcept {
+    const auto id = ent.getOrInvalid();
+    if (id == kEntryIDInvalid) {
+      return nullptr;
+    }
+    auto* meta =
+        detail::StaticSingletonManager::get_existing<StaticMeta, void>();
+    if (!meta) {
+      return nullptr;
+    }
+    auto* te =
+        static_cast<ThreadEntry*>(pthread_getspecific(meta->pthreadKey_));
+    return te && id < te->getElementsCapacity()
+        ? te->elements[id].ptr
+        : nullptr;
+  }
+
   /*
    * In order to facilitate adding/clearing ThreadEntry* to
    * StaticMetaBase::allId2ThreadEntrySets_ during ThreadLocalPtr

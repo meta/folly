@@ -105,6 +105,13 @@ class ThreadLocal {
   Accessor accessAllThreads() const { return tlp_.accessAllThreads(); }
 
  private:
+  template <typename, typename, typename, typename>
+  friend class SingletonThreadLocal;
+
+  T* get_existing_during_thread_exit() const noexcept {
+    return tlp_.get_existing_during_thread_exit();
+  }
+
   // non-copyable
   ThreadLocal(const ThreadLocal&) = delete;
   ThreadLocal& operator=(const ThreadLocal&) = delete;
@@ -443,6 +450,12 @@ class ThreadLocalPtr {
   }
 
  private:
+  friend class ThreadLocal<T, Tag, AccessMode>;
+
+  T* get_existing_during_thread_exit() const noexcept {
+    return static_cast<T*>(StaticMeta::getExistingDuringThreadExit(id_));
+  }
+
   void destroy() noexcept {
     auto const val = id_.value.load(std::memory_order_relaxed);
     if (val == threadlocal_detail::kEntryIDInvalid) {

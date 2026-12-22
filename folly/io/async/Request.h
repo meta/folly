@@ -508,6 +508,7 @@ class RequestContext {
   };
 
  private:
+  struct ThreadExitSlot;
   struct ThreadLocalContext : StaticContext {
     ThreadLocalContext();
     ~ThreadLocalContext();
@@ -525,10 +526,12 @@ class RequestContext {
 
     DelayedDestructionBase::IntrusivePtr<RequestContextHandle::Control>
         borrowedContext;
+    RequestContext* currentContext{nullptr};
   };
 
   static ThreadLocalContext& getStaticContext();
   static ThreadLocalContext* tryGetStaticContext();
+  static ThreadLocalContext* tryGetStaticContextDuringThreadExit();
 
   using StaticContextThreadLocal = SingletonThreadLocal<
       RequestContext::ThreadLocalContext,
