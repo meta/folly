@@ -81,6 +81,9 @@ class rich_exception_ptr_base_storage {
     std::exception_ptr& ref() {
       return *std::launder(reinterpret_cast<std::exception_ptr*>(uintptrs_));
     }
+    // Placement-new target.  Unlike `ref()`, this does not `std::launder`,
+    // which requires a live `std::exception_ptr` at the address.
+    void* raw_storage() { return uintptrs_; }
   };
 
   // On supported platforms, we overwrite the alignment bits (the low 3) of

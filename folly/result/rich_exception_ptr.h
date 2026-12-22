@@ -110,7 +110,7 @@ class rich_exception_ptr_impl : protected B {
       const std::exception_ptr& ep, typename B::bits_t bits) {
     B::apply_bits_after_setting_data_with(
         [&ep](auto& d) {
-          new (&d.eptr_ref_guard_.ref()) std::exception_ptr{ep};
+          new (d.eptr_ref_guard_.raw_storage()) std::exception_ptr{ep};
         },
         bits);
   }
@@ -119,7 +119,7 @@ class rich_exception_ptr_impl : protected B {
       std::exception_ptr&& ep, typename B::bits_t bits) {
     B::apply_bits_after_setting_data_with(
         [&ep](auto& d) {
-          new (&d.eptr_ref_guard_.ref())
+          new (d.eptr_ref_guard_.raw_storage())
               std::exception_ptr{detail::extract_exception_ptr(std::move(ep))};
         },
         bits);
@@ -714,7 +714,7 @@ class rich_exception_ptr_impl : protected B {
     // so the exception_ptr is leaked to avoid SDOF.
     struct InitializedSingleton : B::mutable_eptr_ref_guard {
       InitializedSingleton() {
-        new (&this->ref()) std::exception_ptr{
+        new (this->raw_storage()) std::exception_ptr{
             make_exception_ptr_with(std::in_place_type<StoppedNoThrow>)};
       }
     };
