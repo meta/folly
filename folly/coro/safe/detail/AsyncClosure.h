@@ -188,15 +188,17 @@ async_closure_outer_coro(
   // extra coro frame.
   (co_await std::move(reversed_noexcept_cleanups.get()), ...);
 
-  if (res.hasValue()) [[likely]] {
+  // Check `inner_err` first: if `setParentCancelToken` failed, `res` was never
+  // set, and a default `Try<void>` holds a value.
+  if (inner_err) [[unlikely]] {
+    co_yield co_error(std::move(inner_err));
+  } else if (res.hasValue()) [[likely]] {
     if constexpr (std::is_void_v<ResultT>) {
       co_return;
     } else {
       co_return async_closure_outer_coro_result<AssertNoexcept>(
           priv, std::move(res).value());
     }
-  } else if (res.hasException()) [[likely]] {
-    co_yield co_error(std::move(inner_err));
   } else { // should never happen
     co_yield co_error(UsingUninitializedTry{});
   }

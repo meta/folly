@@ -619,6 +619,38 @@ CO_TEST(AsyncClosure, cleanupAfterError) {
   EXPECT_EQ(111, res.tryGetExceptionObject<MagicError>()->magic_);
 }
 
+struct SetCancelTokenThrows : HasCleanup {
+  using HasCleanup::HasCleanup;
+  [[noreturn]] void setParentCancelToken(
+      async_closure_private_t, const CancellationToken&) {
+    throw std::runtime_error("setParentCancelToken");
+  }
+};
+
+// If `setParentCancelToken()` throws, the closure must skip the inner task,
+// and report that error both to `co_cleanup()` and to the awaiter.  Cover
+// `void` too, since a default `Try<void>` holds a value.
+CO_TEST(AsyncClosure, setParentCancelTokenThrows) {
+  auto checkErrorReported = [](const char* label, auto innerFn) -> now_task<> {
+    std::optional<exception_wrapper> optCleanErr;
+    auto res = co_await co_awaitTry(async_closure(
+        bind::capture_in_place<SetCancelTokenThrows>(&optCleanErr),
+        std::move(innerFn)));
+    SCOPED_TRACE(label);
+    EXPECT_TRUE(
+        optCleanErr && optCleanErr->is_compatible_with<std::runtime_error>());
+    EXPECT_THROW(res.throwUnlessValue(), std::runtime_error);
+  };
+  co_await checkErrorReported("void", [](auto) -> closure_task<void> {
+    ADD_FAILURE() << "Inner task must not run";
+    co_return;
+  });
+  co_await checkErrorReported("int", [](auto) -> closure_task<int> {
+    ADD_FAILURE() << "Inner task must not run";
+    co_return 1;
+  });
+}
+
 struct CustomDerefCleanupProxy : NonCopyableNonMovable {
   explicit CustomDerefCleanupProxy(int y) : y_(y) {}
   auto operator->() { return static_cast<CustomDerefCleanupProxy*>(this); }
