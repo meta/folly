@@ -13,6 +13,7 @@ cargo_config_file =  source/thrift/lib/rust/.cargo/config.toml
 
 [crate.pathmap]
 fbthrift = thrift/lib/rust
+nativeclient = thrift/lib/rust/client
 
 [build]
 builder = cmake
@@ -72,8 +73,10 @@ mvfst
 [shipit.pathmap]
 xplat/thrift/public_tld = .
 xplat/thrift = thrift
+xplat/thrift/lib/rust/public_autocargo = thrift/lib/rust
 
 [shipit.strip]
+^xplat/thrift/lib/rust/(?!public_autocargo/)(.+/)?Cargo\.toml$
 ^xplat/thrift/thrift-config\.h$
 ^xplat/thrift/perf/canary.py$
 ^xplat/thrift/perf/loadtest.py$
