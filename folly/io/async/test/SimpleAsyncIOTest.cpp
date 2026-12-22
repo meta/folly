@@ -367,9 +367,9 @@ TEST_P(SimpleAsyncIOTest, OutlivesProvidedEventBase) {
 }
 
 #if FOLLY_HAS_COROUTINES
-static folly::coro::Task<folly::Unit> doCoAsyncWrites(
+static folly::coro::movable_task<folly::Unit> doCoAsyncWrites(
     SimpleAsyncIO& aio, int fd, std::string const& data, int copies) {
-  std::vector<folly::coro::Task<int>> writes;
+  std::vector<folly::coro::movable_task<int>> writes;
 
   for (int i = 0; i < copies; ++i) {
     writes.emplace_back(
@@ -384,10 +384,10 @@ static folly::coro::Task<folly::Unit> doCoAsyncWrites(
   co_return Unit{};
 }
 
-static folly::coro::Task<folly::Unit> doCoAsyncReads(
+static folly::coro::movable_task<folly::Unit> doCoAsyncReads(
     SimpleAsyncIO& aio, int fd, std::string const& data, int copies) {
   std::vector<std::unique_ptr<char[]>> buffers;
-  std::vector<folly::coro::Task<int>> reads;
+  std::vector<folly::coro::movable_task<int>> reads;
 
   for (int i = 0; i < copies; ++i) {
     buffers.emplace_back(std::make_unique<char[]>(data.length()));

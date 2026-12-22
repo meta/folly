@@ -36,7 +36,7 @@ CO_TEST(AsyncClosure, invalid_co_cleanup) {
   };
 
   struct ValidCleanup : NonCopyableNonMovable {
-    value_or_fatal<Task<>, on_stopped_void> co_cleanup(
+    value_or_fatal<movable_task<>, on_stopped_void> co_cleanup(
         async_closure_private_t) {
       co_return;
     }
@@ -44,8 +44,8 @@ CO_TEST(AsyncClosure, invalid_co_cleanup) {
   co_await checkCleanup(tag<ValidCleanup>);
 
   struct InvalidCleanupNonVoid : NonCopyableNonMovable {
-    [[maybe_unused]] value_or_fatal<Task<int>, on_stopped<0>> co_cleanup(
-        async_closure_private_t) {
+    [[maybe_unused]] value_or_fatal<movable_task<int>, on_stopped<0>>
+    co_cleanup(async_closure_private_t) {
       co_return 1;
     }
   };
@@ -54,7 +54,7 @@ CO_TEST(AsyncClosure, invalid_co_cleanup) {
 #endif
 
   struct InvalidCleanupLacksNoexcept : NonCopyableNonMovable {
-    [[maybe_unused]] Task<void> co_cleanup(async_closure_private_t) {
+    [[maybe_unused]] movable_task<void> co_cleanup(async_closure_private_t) {
       co_return;
     }
   };
@@ -63,7 +63,7 @@ CO_TEST(AsyncClosure, invalid_co_cleanup) {
 #endif
 
   struct InvalidCleanupIsMovable {
-    [[maybe_unused]] value_or_fatal<Task<>, on_stopped_void> co_cleanup(
+    [[maybe_unused]] value_or_fatal<movable_task<>, on_stopped_void> co_cleanup(
         async_closure_private_t) {
       co_return;
     }
@@ -135,10 +135,10 @@ void checkSafety() {
     static_assert(!s.is_safe());
   };
   // Only `safe_task` is allowed as the inner coro.
-  checkIsUnsafe([]() -> Task<int> { co_return 5; }, bind::args{});
-  checkIsUnsafe([]() -> Task<void> { co_return; }, bind::args{});
-  checkIsUnsafe([](int x) -> Task<int> { co_return x; }, bind::args{5});
-  checkIsUnsafe([](auto) -> Task<void> { co_return; }, bind::args{5});
+  checkIsUnsafe([]() -> movable_task<int> { co_return 5; }, bind::args{});
+  checkIsUnsafe([]() -> movable_task<void> { co_return; }, bind::args{});
+  checkIsUnsafe([](int x) -> movable_task<int> { co_return x; }, bind::args{5});
+  checkIsUnsafe([](auto) -> movable_task<void> { co_return; }, bind::args{5});
   // Don't allow passing in `unsafe*` args externally.
   checkIsUnsafe(
       [](auto) -> closure_task<void> { co_return; },
@@ -167,7 +167,7 @@ constexpr auto asyncClosureCheckType(auto fn, auto bargs) {
 }
 
 template <async_closure_config Cfg>
-Task<void> checkNoArgs() {
+movable_task<void> checkNoArgs() {
   auto res = co_await asyncClosureCheckType<value_task<int>, Cfg>(
       []() -> closure_task<int> { co_return 7; }, bind::args{});
   EXPECT_EQ(7, res);
@@ -185,7 +185,7 @@ static bool ran_returnsVoid;
 }
 
 template <async_closure_config Cfg>
-Task<void> checkReturnsVoid() {
+movable_task<void> checkReturnsVoid() {
   ran_returnsVoid = false;
   co_await asyncClosureCheckType<value_task<void>, Cfg>(
       []() -> closure_task<void> {
@@ -204,7 +204,7 @@ CO_TEST(AsyncClosure, returnsVoid) {
 }
 
 template <async_closure_config Cfg>
-Task<void> checkPlainArgs() {
+movable_task<void> checkPlainArgs() {
   int thirtySix = 36; // test passing l-values
   auto res = co_await asyncClosureCheckType<value_task<int>, Cfg>(
       [](int x, auto yPtr, const auto z) -> closure_task<int> {
@@ -361,7 +361,7 @@ void assertArgConst(auto& arg) {
 }
 
 template <async_closure_config Cfg>
-Task<void> checkInPlaceArgs() {
+movable_task<void> checkInPlaceArgs() {
   bool made = false;
   auto res = co_await asyncClosureCheckType<value_task<int>, Cfg>(
       [](int a, auto b, auto c, auto d) -> closure_task<int> {
@@ -569,7 +569,8 @@ CO_TEST(AsyncClosure, nestedRefsWithoutOuterCoro) {
 struct ErrorObliviousHasCleanup : NonCopyableNonMovable {
   explicit ErrorObliviousHasCleanup(int* p) : cleanBits_(p) {}
   int* cleanBits_;
-  value_or_fatal<Task<>, on_stopped_void> co_cleanup(async_closure_private_t) {
+  value_or_fatal<movable_task<>, on_stopped_void> co_cleanup(
+      async_closure_private_t) {
     *cleanBits_ += 3;
     co_return;
   }
@@ -588,7 +589,7 @@ struct HasCleanup : NonCopyableNonMovable {
   std::optional<exception_wrapper>* optCleanupErrPtr_;
   // If the closure (not other cleanups!) exited with an exception, each
   // `co_cleanup` gets to see it.
-  value_or_fatal<Task<>, on_stopped_void> co_cleanup(
+  value_or_fatal<movable_task<>, on_stopped_void> co_cleanup(
       async_closure_private_t, const exception_wrapper* ew) {
     *optCleanupErrPtr_ = *ew;
     co_return;
@@ -677,7 +678,7 @@ struct CustomDerefCleanup : HasCleanup {
 };
 
 template <typename CleanupT>
-Task<void> check_pass_cleanup_arg_to_subclosure(auto validate_ref) {
+movable_task<void> check_pass_cleanup_arg_to_subclosure(auto validate_ref) {
   std::optional<exception_wrapper> optCleanErr;
   co_await async_closure(
       bind::args{bind::capture_in_place<CleanupT>(&optCleanErr), validate_ref},
@@ -717,7 +718,7 @@ CO_TEST(AsyncClosure, passCustomDerefCleanupArgToSubclosure) {
 
 TEST(AsyncClosure, nonSafeTaskIsNotAwaited) {
   bool awaited = false;
-  auto lambda = [&]() -> Task<void> {
+  auto lambda = [&]() -> movable_task<void> {
     awaited = true;
     co_return;
   };
@@ -829,10 +830,10 @@ now_task<void> check_now_closure_with_outer_coro() {
 }
 
 CO_TEST(AsyncClosure, nowClosure) {
-  co_await check_now_closure_no_outer_coro_unsafe_task<Task<int>>();
+  co_await check_now_closure_no_outer_coro_unsafe_task<movable_task<int>>();
   co_await check_now_closure_no_outer_coro_unsafe_task<now_task<int>>();
 
-  co_await check_now_closure_with_outer_coro<Task<int>>();
+  co_await check_now_closure_with_outer_coro<movable_task<int>>();
   co_await check_now_closure_with_outer_coro<now_task<int>>();
 
   // Going from `closure_task` / `member_task` to `now_task` is rare, but it
@@ -852,7 +853,7 @@ CO_TEST(AsyncClosure, nowClosure) {
   EXPECT_EQ(7, co_await makeNowClosure(tag<closure_task<int>, capture<int>>));
   EXPECT_EQ( // Unsafe `Task` -- no ref upgrade
       7,
-      co_await makeNowClosure(tag<Task<int>, after_cleanup_capture<int>>));
+      co_await makeNowClosure(tag<movable_task<int>, after_cleanup_capture<int>>));
 
   HasMemberTask hmt;
   auto memberRes = co_await intAsyncNowClosure(
@@ -874,7 +875,7 @@ CO_TEST(AsyncClosure, captureByReference) {
   EXPECT_EQ(42, n.load());
   // Same, but with shared-cleanup downgrade due to an unsafe inner task type
   co_await async_now_closure(
-      bind::capture_mut_ref{n}, [](auto n) -> Task<void> {
+      bind::capture_mut_ref{n}, [](auto n) -> movable_task<void> {
         static_assert(
             std::is_same_v<
                 after_cleanup_capture<std::atomic_int&>,
@@ -905,7 +906,9 @@ now_task<> checkNowClosureCoCleanup() {
 CO_TEST(AsyncClosure, nowClosureCoCleanup) {
   co_await checkNowClosureCoCleanup<closure_task<int>, capture<int&>>();
   // Downgraded ref safety, since `Task` is unsafe
-  co_await checkNowClosureCoCleanup<Task<int>, after_cleanup_capture<int&>>();
+  co_await checkNowClosureCoCleanup<
+      movable_task<int>,
+      after_cleanup_capture<int&>>();
 }
 
 constexpr bool check_value_or_fatal_closures() {
@@ -931,14 +934,16 @@ constexpr bool check_value_or_fatal_closures() {
       std::is_same_v<
           value_or_fatal<now_task<>, on_stopped_void>,
           decltype(async_now_closure(
-              bind::args{}, []() -> value_or_fatal<Task<>, on_stopped_void> {
+              bind::args{},
+              []() -> value_or_fatal<movable_task<>, on_stopped_void> {
                 co_return;
               }))>);
   static_assert( // now_task, with outer coro
       std::is_same_v<
           value_or_fatal<now_task<>, on_stopped_void>,
           decltype(async_now_closure<ForceOuter>(
-              bind::args{}, []() -> value_or_fatal<Task<>, on_stopped_void> {
+              bind::args{},
+              []() -> value_or_fatal<movable_task<>, on_stopped_void> {
                 co_return;
               }))>);
 
@@ -996,7 +1001,8 @@ struct OrderTracker : NonCopyableNonMovable {
   explicit OrderTracker(int& n, int& cleanupN)
       : myN_(++n), nRef_(n), myCleanupN_(++cleanupN), cleanupNRef_(cleanupN) {}
 
-  value_or_fatal<Task<>, on_stopped_void> co_cleanup(async_closure_private_t) {
+  value_or_fatal<movable_task<>, on_stopped_void> co_cleanup(
+      async_closure_private_t) {
     EXPECT_EQ(myCleanupN_, cleanupNRef_--);
     co_return;
   }

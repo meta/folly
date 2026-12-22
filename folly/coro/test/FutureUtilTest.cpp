@@ -28,13 +28,13 @@
 
 #if FOLLY_HAS_COROUTINES
 
-static folly::coro::Task<int> makeTask() {
+static folly::coro::movable_task<int> makeTask() {
   co_return 42;
 }
 static folly::coro::AsyncGenerator<int> makeGen() {
   co_yield 42;
 }
-static folly::coro::Task<void> makeVoidTask() {
+static folly::coro::movable_task<void> makeVoidTask() {
   co_return;
 }
 
@@ -109,7 +109,7 @@ TEST(FutureUtilTest, ToFuture) {
 }
 
 TEST(FutureUtilTest, VoidRoundtrip) {
-  folly::coro::Task<void> task = makeVoidTask();
+  folly::coro::movable_task<void> task = makeVoidTask();
   folly::SemiFuture<folly::Unit> semi =
       folly::coro::toSemiFuture(std::move(task));
   task = folly::coro::toTask(std::move(semi));
@@ -138,13 +138,13 @@ CO_TEST(FutureUtilTest, ToTaskInterruptOnCancelFutureWithCancellation) {
       // a task that will be cancelled, wrapping a future to be interrupted
       folly::coro::co_withCancellation(
           csource.getToken(),
-          std::invoke([&, f_ = &f1]() -> folly::coro::Task<> {
+          std::invoke([&, f_ = &f1]() -> folly::coro::movable_task<> {
             CO_ASSERT_FALSE(touched.hasException()); // sanity check
             co_await folly::coro::toTaskInterruptOnCancel(std::move(*f_));
           })),
 
       // a task that will do the cancelling, after waiting a bit
-      std::invoke([&]() -> folly::coro::Task<> {
+      std::invoke([&]() -> folly::coro::movable_task<> {
         co_await folly::coro::co_reschedule_on_current_executor;
         csource.requestCancellation();
         CO_ASSERT_FALSE(touched.hasException()); // sanity check

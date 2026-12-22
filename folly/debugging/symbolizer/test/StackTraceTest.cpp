@@ -1015,12 +1015,12 @@ FOLLY_NOINLINE void funcE() {
   compiler_must_not_elide(0); // prevent tail-call above
 }
 
-FOLLY_NOINLINE folly::coro::Task<void> co_funcD() {
+FOLLY_NOINLINE folly::coro::movable_task<void> co_funcD() {
   funcE();
   co_return;
 }
 
-FOLLY_NOINLINE folly::coro::Task<void> co_funcC() {
+FOLLY_NOINLINE folly::coro::movable_task<void> co_funcC() {
   co_await co_funcD();
 }
 
@@ -1034,20 +1034,20 @@ FOLLY_NOINLINE void funcB1() {
   compiler_must_not_elide(0); // prevent tail-call above
 }
 
-FOLLY_NOINLINE folly::coro::Task<void> co_funcB0() {
+FOLLY_NOINLINE folly::coro::movable_task<void> co_funcB0() {
   funcB1();
   co_return;
 }
 
-FOLLY_NOINLINE folly::coro::Task<void> co_funcA2() {
+FOLLY_NOINLINE folly::coro::movable_task<void> co_funcA2() {
   co_await co_funcB0();
 }
 
-FOLLY_NOINLINE folly::coro::Task<void> co_funcA1() {
+FOLLY_NOINLINE folly::coro::movable_task<void> co_funcA1() {
   co_await co_funcA2();
 }
 
-FOLLY_NOINLINE folly::coro::Task<void> co_funcA0() {
+FOLLY_NOINLINE folly::coro::movable_task<void> co_funcA0() {
   co_await co_funcA1();
 }
 } // namespace

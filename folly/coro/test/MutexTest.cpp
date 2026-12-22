@@ -64,7 +64,7 @@ TEST_F(MutexTest, LockAsync) {
 
   int value = 0;
 
-  auto makeTask = [&](coro::Baton& b) -> coro::Task<void> {
+  auto makeTask = [&](coro::Baton& b) -> coro::movable_task<void> {
     co_await m.co_lock();
     ++value;
     co_await b;
@@ -106,7 +106,7 @@ TEST_F(MutexTest, ScopedLockAsync) {
 
   int value = 0;
 
-  auto makeTask = [&](coro::Baton& b) -> coro::Task<void> {
+  auto makeTask = [&](coro::Baton& b) -> coro::movable_task<void> {
     auto lock = co_await m.co_scoped_lock();
     ++value;
     co_await b;
@@ -147,7 +147,7 @@ TEST_F(MutexTest, ThreadSafety) {
   int value = 0;
   coro::Mutex mutex;
 
-  auto makeTask = [&]() -> coro::Task<void> {
+  auto makeTask = [&]() -> coro::movable_task<void> {
     for (int i = 0; i < 10'000; ++i) {
       auto lock = co_await mutex.co_scoped_lock();
       ++value;

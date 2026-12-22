@@ -36,7 +36,7 @@ class ProducerFixture : public Test {
     return consumeChannelWithCallback(
         std::move(receiver),
         &executor_,
-        [=, this](Try<int> resultTry) -> folly::coro::Task<bool> {
+        [=, this](Try<int> resultTry) -> folly::coro::movable_task<bool> {
           onNext_(std::move(resultTry));
           co_return true;
         });
@@ -104,7 +104,9 @@ TEST_F(ProducerFixture, KeepAliveExists_DelaysDestruction) {
           getExecutor(),
           folly::coro::co_invoke(
               [keepAlive = getKeepAlive(), future = std::move(future)]() mutable
-                  -> folly::coro::Task<void> { co_await std::move(future); }))
+                  -> folly::coro::movable_task<void> {
+                co_await std::move(future);
+              }))
           .start();
     }
 
@@ -150,7 +152,7 @@ TEST_F(
           onCancelledCompleted_(std::move(onCancelledCompleted)),
           destructed_(destructed) {}
 
-    folly::coro::Task<void> onClosed() override {
+    folly::coro::movable_task<void> onClosed() override {
       onCancelledStarted_.setValue();
       co_await std::move(onCancelledCompleted_);
     }

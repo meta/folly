@@ -52,7 +52,7 @@ coro::AsyncGenerator<MoveOnly&&> make_generator_rref() {
 }
 
 TEST(AsyncGeneratorTest, IterGeneratorVal) {
-  coro::blockingWait([]() -> coro::Task<void> {
+  coro::blockingWait([]() -> coro::movable_task<void> {
     AsyncGeneratorWrapper<int> generator{make_generator_val()};
     auto v = co_await generator.getNext();
     EXPECT_EQ(*v, 1);
@@ -66,7 +66,7 @@ TEST(AsyncGeneratorTest, IterGeneratorVal) {
 }
 
 TEST(AsyncGeneratorTest, IterGeneratorRef) {
-  coro::blockingWait([]() -> coro::Task<void> {
+  coro::blockingWait([]() -> coro::movable_task<void> {
     AsyncGeneratorWrapper<int&> generator{make_generator_ref()};
     auto v = co_await generator.getNext();
     EXPECT_EQ(&*v, &values[0]);
@@ -80,7 +80,7 @@ TEST(AsyncGeneratorTest, IterGeneratorRef) {
 }
 
 TEST(AsyncGeneratorTest, IterGeneratorRRef) {
-  coro::blockingWait([]() -> coro::Task<void> {
+  coro::blockingWait([]() -> coro::movable_task<void> {
     AsyncGeneratorWrapper<MoveOnly&&> generator{make_generator_rref()};
     auto v = co_await generator.getNext();
     EXPECT_EQ(v->val, 1);

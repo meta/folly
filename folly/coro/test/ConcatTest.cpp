@@ -35,7 +35,7 @@ AsyncGenerator<int> generateInts(int begin, int end) {
   }
 }
 
-Task<std::vector<int>> toVector(AsyncGenerator<int> generator) {
+movable_task<std::vector<int>> toVector(AsyncGenerator<int> generator) {
   std::vector<int> result;
   while (auto x = co_await generator.next()) {
     result.push_back(*x);

@@ -91,7 +91,7 @@ static_assert(kHasOrUnwindAwaitable<or_unwind<result<int>&>>);
 static_assert(kHasOrUnwindAwaitable<or_unwind_owning<result<int>>>);
 static_assert(!kHasOrUnwindAwaitable<std::suspend_always>);
 
-[[maybe_unused]] coro::TaskWithExecutor<int> makeTaskWithExecutor();
+[[maybe_unused]] coro::movable_task_with_executor<int> makeTaskWithExecutor();
 
 // Per the doc on `result_or_unwind_crtp::or_unwind_awaitable`, `result` coros
 // must refuse to await non-`or_unwind` awaitables at compile time.

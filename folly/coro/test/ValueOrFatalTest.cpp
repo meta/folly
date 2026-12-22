@@ -38,7 +38,7 @@ auto fatal_on_non_value(Awaitable awaitable) {
 static_assert(std::is_same_v<
               int,
               await_result_t<decltype(fatal_on_non_value(
-                  FOLLY_DECLVAL(TaskWithExecutor<int>)))>>);
+                  FOLLY_DECLVAL(movable_task_with_executor<int>)))>>);
 static_assert(std::is_same_v<
               int,
               await_result_t<decltype(fatal_on_non_value(
@@ -51,12 +51,12 @@ template <typename T, typename Res = int>
 inline constexpr bool test_semi_await_result_v =
     std::is_same_v<detected_t<semi_await_result_t, T>, Res>;
 
-static_assert(test_semi_await_result_v<Task<int>>);
-static_assert(!test_semi_await_result_v<Task<int>&>);
-static_assert(test_semi_await_result_v<Task<int>&&>);
+static_assert(test_semi_await_result_v<movable_task<int>>);
+static_assert(!test_semi_await_result_v<movable_task<int>&>);
+static_assert(test_semi_await_result_v<movable_task<int>&&>);
 
 using fatal_on_non_value_of_Task =
-    decltype(fatal_on_non_value(FOLLY_DECLVAL(Task<int>)));
+    decltype(fatal_on_non_value(FOLLY_DECLVAL(movable_task<int>)));
 using fatal_on_non_value_of_now_task =
     decltype(fatal_on_non_value(FOLLY_DECLVAL(now_task<int>)));
 
@@ -70,36 +70,39 @@ static_assert(!test_semi_await_result_v<fatal_on_non_value_of_now_task&&, int>);
 // Check `value_only_awaitable_v` is set correctly, and that `await_resume_try`
 // is NOT available (we want compile errors for
 // `co_awaitTry(value_or_fatal(...))`).
-static_assert(!value_only_awaitable_v<Task<int>>);
-static_assert(value_only_awaitable_v<detail::TryAwaitable<Task<int>>>);
+static_assert(!value_only_awaitable_v<movable_task<int>>);
+static_assert(value_only_awaitable_v<detail::TryAwaitable<movable_task<int>>>);
 static_assert(value_only_awaitable_v<fatal_on_non_value_of_Task>);
-static_assert(!value_only_awaitable_v<detail::NothrowAwaitable<Task<int>>>);
+static_assert(
+    !value_only_awaitable_v<detail::NothrowAwaitable<movable_task<int>>>);
 
 // Verify `await_resume_result()` is available on `ValueOrFatalAwaiter` and
 // returns `value_only_result<T>`. This enables composition with
 // `value_or_error`.
 static_assert(
-    detail::is_awaiter_result<
-        awaiter_type_t<value_or_fatal<TaskWithExecutor<int>, on_stopped<0>>>>);
+    detail::is_awaiter_result<awaiter_type_t<
+        value_or_fatal<movable_task_with_executor<int>, on_stopped<0>>>>);
 static_assert(
     std::is_same_v<
         value_only_result<int>,
         decltype(FOLLY_DECLVAL(
-                     awaiter_type_t<
-                         value_or_fatal<TaskWithExecutor<int>, on_stopped<0>>>&)
+                     awaiter_type_t<value_or_fatal<
+                         movable_task_with_executor<int>,
+                         on_stopped<0>>>&)
                      .await_resume_result())>);
 static_assert(
     std::is_same_v<
         value_only_result<void>,
         decltype(FOLLY_DECLVAL(
-                     awaiter_type_t<
-                         value_or_fatal<TaskWithExecutor<>, on_stopped_void>>&)
+                     awaiter_type_t<value_or_fatal<
+                         movable_task_with_executor<>,
+                         on_stopped_void>>&)
                      .await_resume_result())>);
 
 // Verify `await_resume_try()` is NOT available (see comment in ValueOrFatal.h)
 static_assert(
-    !detail::is_awaiter_try<
-        awaiter_type_t<value_or_fatal<TaskWithExecutor<int>, on_stopped<0>>>>);
+    !detail::is_awaiter_try<awaiter_type_t<
+        value_or_fatal<movable_task_with_executor<int>, on_stopped<0>>>>);
 
 struct MyErr : std::exception {};
 
@@ -108,7 +111,7 @@ struct ThrowOnMove {
   ThrowOnMove() = default;
   [[noreturn]] ThrowOnMove(ThrowOnMove&&) { throw MyErr{}; }
 };
-value_or_fatal<Task<ThrowOnMove>, on_stopped_and_error<will_fatal>>
+value_or_fatal<movable_task<ThrowOnMove>, on_stopped_and_error<will_fatal>>
 throwOnMoveTask() {
   co_return ThrowOnMove{};
 }
@@ -184,7 +187,7 @@ now_task<void> checkFatalOnNonValue() {
 }
 
 CO_TEST(ValueOrFatalTest, task) {
-  co_await checkFatalOnNonValue<Task<void>>();
+  co_await checkFatalOnNonValue<movable_task<void>>();
 }
 
 CO_TEST(ValueOrFatalTest, nowTask) {
@@ -208,9 +211,9 @@ CO_TEST(ValueOrFatalTest, nowTaskIsImmediate) {
   auto myNowTask = []() -> now_task<int> { co_return 5; };
   EXPECT_EQ(5, co_await fatal_on_non_value(myNowTask()));
 
-  static_assert(test_make_fatal_on_non_value_v<Task<int>>);
-  static_assert(!test_make_fatal_on_non_value_v<Task<int>&>);
-  static_assert(test_make_fatal_on_non_value_v<Task<int>&&>);
+  static_assert(test_make_fatal_on_non_value_v<movable_task<int>>);
+  static_assert(!test_make_fatal_on_non_value_v<movable_task<int>&>);
+  static_assert(test_make_fatal_on_non_value_v<movable_task<int>&&>);
   static_assert(test_make_fatal_on_non_value_v<now_task<int>>);
   static_assert(!test_make_fatal_on_non_value_v<now_task<int>&>);
   static_assert(!test_make_fatal_on_non_value_v<now_task<int>&&>);
@@ -220,7 +223,7 @@ CO_TEST(ValueOrFatalTest, nowTaskIsImmediate) {
 #endif
 
   using MyValueOrFatalT =
-      decltype(fatal_on_non_value(FOLLY_DECLVAL(Task<int>)));
+      decltype(fatal_on_non_value(FOLLY_DECLVAL(movable_task<int>)));
   static_assert(std::is_same_v<int, semi_await_result_t<MyValueOrFatalT>>);
   static_assert(!is_detected_v<semi_await_result_t, MyValueOrFatalT&>);
   static_assert(std::is_same_v<int, semi_await_result_t<MyValueOrFatalT&&>>);
@@ -249,24 +252,28 @@ consteval bool check_value_or_fatal_awaiter() {
               value_or_fatal<Inner, on_stopped_and_error<will_fatal>>>>);
   return true;
 }
-static_assert(check_value_or_fatal_awaiter<TaskWithExecutor<void>>());
+static_assert(check_value_or_fatal_awaiter<movable_task_with_executor<void>>());
 static_assert(check_value_or_fatal_awaiter<now_task_with_executor<void>>());
-static_assert(check_value_or_fatal_awaiter<TaskWithExecutor<float>, float>());
+static_assert(
+    check_value_or_fatal_awaiter<movable_task_with_executor<float>, float>());
 static_assert(
     check_value_or_fatal_awaiter<now_task_with_executor<float>, float>());
 
 // Check whether `semi_await_result_t` is available for various value
 // categories.  This is part of verifying that wrapping with `value_or_fatal<>`
 // correctly preserves the immediately-awaitable property.
-static_assert(test_semi_await_result_v<
-              value_or_fatal<Task<int>, on_stopped_and_error<will_fatal>>,
-              int>);
-static_assert(!test_semi_await_result_v<
-              value_or_fatal<Task<int>, on_stopped_and_error<will_fatal>>&,
-              int>);
-static_assert(test_semi_await_result_v<
-              value_or_fatal<Task<int>, on_stopped_and_error<will_fatal>>&&,
-              int>);
+static_assert(
+    test_semi_await_result_v<
+        value_or_fatal<movable_task<int>, on_stopped_and_error<will_fatal>>,
+        int>);
+static_assert(
+    !test_semi_await_result_v<
+        value_or_fatal<movable_task<int>, on_stopped_and_error<will_fatal>>&,
+        int>);
+static_assert(
+    test_semi_await_result_v<
+        value_or_fatal<movable_task<int>, on_stopped_and_error<will_fatal>>&&,
+        int>);
 static_assert(test_semi_await_result_v<
               value_or_fatal<now_task<int>, on_stopped_and_error<will_fatal>>,
               int>);
@@ -279,16 +286,17 @@ static_assert(!test_semi_await_result_v<
 
 // Check the `value_only_awaitable_v` trait is applied correctly by
 // `value_or_fatal`
-static_assert(!value_only_awaitable_v<Task<int>>);
-static_assert(value_only_awaitable_v<
-              value_or_fatal<Task<int>, on_stopped_and_error<will_fatal>>>);
+static_assert(!value_only_awaitable_v<movable_task<int>>);
+static_assert(
+    value_only_awaitable_v<
+        value_or_fatal<movable_task<int>, on_stopped_and_error<will_fatal>>>);
 static_assert(!value_only_awaitable_v<now_task<int>>);
 static_assert(value_only_awaitable_v<
               value_or_fatal<now_task<int>, on_stopped_and_error<will_fatal>>>);
-static_assert(!value_only_awaitable_v<TaskWithExecutor<int>>);
+static_assert(!value_only_awaitable_v<movable_task_with_executor<int>>);
 static_assert(
     value_only_awaitable_v<value_or_fatal<
-        TaskWithExecutor<int>,
+        movable_task_with_executor<int>,
         on_stopped_and_error<will_fatal>>>);
 static_assert(!value_only_awaitable_v<now_task_with_executor<int>>);
 static_assert(
@@ -321,7 +329,7 @@ now_task<void> checkValueOrFatalAllFatal() {
 }
 
 CO_TEST(ValueOrFatalTest, allFatalTask) {
-  co_await checkValueOrFatalAllFatal<Task<void>>();
+  co_await checkValueOrFatalAllFatal<movable_task<void>>();
 
   // We want to check `value_or_fatal` for an `AsyncScope` task because
   // this uses a different code path to prepare the awaitable, specifically:
@@ -330,7 +338,9 @@ CO_TEST(ValueOrFatalTest, allFatalTask) {
     AsyncScope scope{/*throwOnJoin*/ true};
     scope.add(co_withExecutor(
         co_await co_current_executor,
-        []() -> value_or_fatal<Task<>, on_stopped_and_error<will_fatal>> {
+        []() -> value_or_fatal<
+                 movable_task<>,
+                 on_stopped_and_error<will_fatal>> {
           throw MyErr{};
           co_return;
         }()));
@@ -345,13 +355,14 @@ CO_TEST(ValueOrFatalTest, allFatalNowTask) {
 
 // Normal completion (no exception) works correctly
 CO_TEST(ValueOrFatalTest, successfulCompletion) {
-  auto coSuccessInt = []() -> value_or_fatal<Task<int>, on_stopped<0>> {
+  auto coSuccessInt = []() -> value_or_fatal<movable_task<int>, on_stopped<0>> {
     co_return 42;
   };
   EXPECT_EQ(42, co_await coSuccessInt());
 
   bool ran = false;
-  auto coSuccessVoid = [&]() -> value_or_fatal<Task<>, on_stopped_void> {
+  auto coSuccessVoid =
+      [&]() -> value_or_fatal<movable_task<>, on_stopped_void> {
     ran = true;
     co_return;
   };
@@ -404,12 +415,14 @@ CO_TEST(ValueOrFatalTest, policySubstitutesValue) {
 // co_withExecutor(as_noexcept<Task>) makes as_noexcept<TaskWithExecutor>
 static_assert(
     std::is_same_v<
-        value_or_fatal<TaskWithExecutor<int>, on_stopped_and_error<will_fatal>>,
+        value_or_fatal<
+            movable_task_with_executor<int>,
+            on_stopped_and_error<will_fatal>>,
         decltype(co_withExecutor(
             FOLLY_DECLVAL(Executor::KeepAlive<>),
             FOLLY_DECLVAL(
                 value_or_fatal<
-                    Task<int>,
+                    movable_task<int>,
                     on_stopped_and_error<will_fatal>>)))>);
 
 // Spot-check the relevant `safe_alias_of` specializations
@@ -443,7 +456,7 @@ static_assert(
 // `await_resume_result()` protocol is used correctly.
 CO_TEST(ValueOrFatalTest, valueOrErrorComposition) {
   { // value_or_error(value_or_fatal(...)) returns value_only_result<T>
-    auto coSuccess = []() -> value_or_fatal<Task<int>, on_stopped<0>> {
+    auto coSuccess = []() -> value_or_fatal<movable_task<int>, on_stopped<0>> {
       co_return 42;
     };
     auto res = co_await value_or_error(coSuccess());
@@ -453,7 +466,7 @@ CO_TEST(ValueOrFatalTest, valueOrErrorComposition) {
 
   { // Also works with void tasks
     bool ran = false;
-    auto coVoid = [&]() -> value_or_fatal<Task<>, on_stopped_void> {
+    auto coVoid = [&]() -> value_or_fatal<movable_task<>, on_stopped_void> {
       ran = true;
       co_return;
     };
@@ -463,7 +476,7 @@ CO_TEST(ValueOrFatalTest, valueOrErrorComposition) {
   }
 
   { // Stopped policy -- intentionally cloned in ValueOrErrorTest.cpp
-    auto coStopped = []() -> value_or_fatal<Task<int>, on_stopped<99>> {
+    auto coStopped = []() -> value_or_fatal<movable_task<int>, on_stopped<99>> {
       co_yield co_stopped_may_throw;
       co_return -1;
     };
@@ -471,7 +484,8 @@ CO_TEST(ValueOrFatalTest, valueOrErrorComposition) {
   }
 
   { // Error policy substitution
-    auto coError = []() -> value_or_fatal<Task<int>, on_stopped_and_error<42>> {
+    auto coError =
+        []() -> value_or_fatal<movable_task<int>, on_stopped_and_error<42>> {
       co_yield co_error{MyErr{}};
       co_return -1;
     };

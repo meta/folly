@@ -29,7 +29,7 @@ constexpr size_t coroDepth = 5;
 #if FOLLY_HAS_COROUTINES
 
 template <size_t Depth, typename Awaitable>
-FOLLY_NOINLINE folly::coro::Task<void> waitOn(Awaitable&& aw) {
+FOLLY_NOINLINE folly::coro::movable_task<void> waitOn(Awaitable&& aw) {
   if constexpr (Depth == 0) {
     co_await std::forward<Awaitable&&>(aw);
   } else {

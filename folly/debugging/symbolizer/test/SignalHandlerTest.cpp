@@ -76,12 +76,12 @@ void callback2() {
   LOG(FATAL) << "Die";
 }
 
-FOLLY_NOINLINE folly::coro::Task<void> co_funcB() {
+FOLLY_NOINLINE folly::coro::movable_task<void> co_funcB() {
   funcC();
   co_return;
 }
 
-FOLLY_NOINLINE folly::coro::Task<void> co_funcA() {
+FOLLY_NOINLINE folly::coro::movable_task<void> co_funcA() {
   co_await co_funcB();
 }
 

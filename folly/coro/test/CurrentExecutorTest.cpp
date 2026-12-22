@@ -32,7 +32,7 @@ TEST_F(CoRescheduleOnCurrentExecutorTest, example) {
   std::vector<int> results;
   folly::coro::blockingWait(
       folly::coro::collectAll(
-          folly::coro::co_invoke([&]() -> folly::coro::Task<void> {
+          folly::coro::co_invoke([&]() -> folly::coro::movable_task<void> {
             for (int i = 0; i <= 10; i += 2) {
               if (i == 6) {
                 co_await folly::coro::co_reschedule_on_current_executor;
@@ -40,7 +40,7 @@ TEST_F(CoRescheduleOnCurrentExecutorTest, example) {
               results.push_back(i);
             }
           }),
-          folly::coro::co_invoke([&]() -> folly::coro::Task<void> {
+          folly::coro::co_invoke([&]() -> folly::coro::movable_task<void> {
             for (int i = 1; i < 10; i += 2) {
               if (i == 7) {
                 co_await folly::coro::co_reschedule_on_current_executor;

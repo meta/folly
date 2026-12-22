@@ -25,7 +25,7 @@
 namespace folly::channels {
 namespace {
 
-coro::Task<size_t> consumeBufferedValues(Receiver<size_t>& receiver) {
+coro::movable_task<size_t> consumeBufferedValues(Receiver<size_t>& receiver) {
   size_t receivedCount = 0;
   while (auto value = co_await receiver.next()) {
     folly::doNotOptimizeAway(*value);

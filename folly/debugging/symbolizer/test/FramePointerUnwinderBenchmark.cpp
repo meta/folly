@@ -197,12 +197,12 @@ unsigned int setupFiberGetStackTraceSafe(int /* iters */, size_t nFrames) {
 // Coroutine benchmarks - getStackTraceSafe inside a coroutine
 // =============================================================================
 
-FOLLY_NOINLINE folly::coro::Task<ssize_t> coroGetStackTraceSafe(
+FOLLY_NOINLINE folly::coro::movable_task<ssize_t> coroGetStackTraceSafe(
     uintptr_t* addresses, size_t maxAddresses) {
   co_return getStackTraceSafe(addresses, maxAddresses);
 }
 
-FOLLY_NOINLINE folly::coro::Task<unsigned int> coroRecurseAndBench(
+FOLLY_NOINLINE folly::coro::movable_task<unsigned int> coroRecurseAndBench(
     size_t nFrames, size_t remaining, uintptr_t* addresses) {
   if (remaining == 0) {
     constexpr unsigned int iters = 100000;

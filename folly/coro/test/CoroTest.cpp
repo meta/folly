@@ -46,7 +46,7 @@ class CoroTest : public testing::Test {};
 
 TEST_F(CoroTest, Basic) {
   ManualExecutor executor;
-  auto task42 = []() -> coro::Task<int> { co_return 42; };
+  auto task42 = []() -> coro::movable_task<int> { co_return 42; };
   auto future = co_withExecutor(&executor, task42()).start();
 
   EXPECT_FALSE(future.isReady());
@@ -59,7 +59,7 @@ TEST_F(CoroTest, Basic) {
 
 TEST_F(CoroTest, BasicSemiFuture) {
   ManualExecutor executor;
-  auto task42 = []() -> coro::Task<int> { co_return 42; };
+  auto task42 = []() -> coro::movable_task<int> { co_return 42; };
   auto future = task42().semi().via(&executor);
 
   EXPECT_FALSE(future.isReady());
@@ -73,7 +73,7 @@ TEST_F(CoroTest, BasicSemiFuture) {
 TEST_F(CoroTest, BasicFuture) {
   ManualExecutor executor;
 
-  auto task42 = []() -> coro::Task<int> { co_return 42; };
+  auto task42 = []() -> coro::movable_task<int> { co_return 42; };
   auto future = co_withExecutor(&executor, task42()).start();
 
   EXPECT_FALSE(future.isReady());
@@ -81,8 +81,8 @@ TEST_F(CoroTest, BasicFuture) {
   EXPECT_EQ(42, std::move(future).via(&executor).getVia(&executor));
 }
 
-coro::Task<void> taskVoid() {
-  auto task42 = []() -> coro::Task<int> { co_return 42; };
+coro::movable_task<void> taskVoid() {
+  auto task42 = []() -> coro::movable_task<int> { co_return 42; };
   (void)co_await task42();
   co_return;
 }
@@ -99,7 +99,7 @@ TEST_F(CoroTest, Basic2) {
 }
 
 TEST_F(CoroTest, TaskOfMoveOnly) {
-  auto f = []() -> coro::Task<std::unique_ptr<int>> {
+  auto f = []() -> coro::movable_task<std::unique_ptr<int>> {
     co_return std::make_unique<int>(123);
   };
 
@@ -108,7 +108,7 @@ TEST_F(CoroTest, TaskOfMoveOnly) {
   EXPECT_EQ(123, *p);
 }
 
-coro::Task<void> taskSleep() {
+coro::movable_task<void> taskSleep() {
   (void)co_await coro::sleep(std::chrono::seconds{1});
   co_return;
 }
@@ -152,7 +152,7 @@ TEST_F(CoroTest, ExecutorKeepAliveDummy) {
   };
 
   struct ExecutorRec {
-    static coro::Task<void> go(int depth) {
+    static coro::movable_task<void> go(int depth) {
       if (depth == 0) {
         co_return;
       }
@@ -176,7 +176,7 @@ TEST_F(CoroTest, ExecutorKeepAliveDummy) {
 }
 
 TEST_F(CoroTest, FutureThrow) {
-  auto taskException = []() -> coro::Task<int> {
+  auto taskException = []() -> coro::movable_task<int> {
     throw std::runtime_error("Test exception");
     co_return 42;
   };
@@ -192,7 +192,7 @@ TEST_F(CoroTest, FutureThrow) {
   EXPECT_THROW(std::move(future).get(), std::runtime_error);
 }
 
-coro::Task<int> taskRecursion(int depth) {
+coro::movable_task<int> taskRecursion(int depth) {
   if (depth > 0) {
     EXPECT_EQ(depth - 1, co_await taskRecursion(depth - 1));
   } else {
@@ -211,14 +211,15 @@ TEST_F(CoroTest, LargeStack) {
 }
 
 TEST_F(CoroTest, NestedThreads) {
-  auto taskThreadNested = [](std::thread::id threadId) -> coro::Task<void> {
+  auto taskThreadNested =
+      [](std::thread::id threadId) -> coro::movable_task<void> {
     EXPECT_EQ(threadId, std::this_thread::get_id());
     (void)co_await coro::sleep(std::chrono::seconds{1});
     EXPECT_EQ(threadId, std::this_thread::get_id());
     co_return;
   };
 
-  auto taskThread = [&]() -> coro::Task<int> {
+  auto taskThread = [&]() -> coro::movable_task<int> {
     auto threadId = std::this_thread::get_id();
 
     // BUG: Under @mode/clang-opt builds this object is placed on the coroutine
@@ -243,10 +244,11 @@ TEST_F(CoroTest, NestedThreads) {
 }
 
 TEST_F(CoroTest, CurrentExecutor) {
-  auto taskGetCurrentExecutor = [](Executor* executor) -> coro::Task<int> {
+  auto taskGetCurrentExecutor =
+      [](Executor* executor) -> coro::movable_task<int> {
     auto current = co_await coro::co_current_executor;
     EXPECT_EQ(executor, current);
-    auto task42 = []() -> coro::Task<int> { co_return 42; };
+    auto task42 = []() -> coro::movable_task<int> { co_return 42; };
     co_return co_await co_withExecutor(current, task42());
   };
 
@@ -258,7 +260,7 @@ TEST_F(CoroTest, CurrentExecutor) {
 }
 
 TEST_F(CoroTest, TimedWaitFuture) {
-  auto taskTimedWaitFuture = []() -> coro::Task<void> {
+  auto taskTimedWaitFuture = []() -> coro::movable_task<void> {
     auto ex = co_await coro::co_current_executor;
     auto fastFuture =
         futures::sleep(std::chrono::milliseconds{50})
@@ -306,8 +308,8 @@ TEST_F(CoroTest, TimedWaitFuture) {
 }
 
 TEST_F(CoroTest, TimedWaitTask) {
-  auto taskTimedWaitTask = []() -> coro::Task<void> {
-    auto fastTask = []() -> coro::Task<int> {
+  auto taskTimedWaitTask = []() -> coro::movable_task<void> {
+    auto fastTask = []() -> coro::movable_task<int> {
       co_await coro::sleep(std::chrono::milliseconds{50});
       co_return 42;
     }();
@@ -320,7 +322,7 @@ TEST_F(CoroTest, TimedWaitTask) {
       ExpectedException() : std::runtime_error("ExpectedException") {}
     };
 
-    auto throwingTask = []() -> coro::Task<void> {
+    auto throwingTask = []() -> coro::movable_task<void> {
       co_await coro::sleep(std::chrono::milliseconds{50});
       throw ExpectedException();
     }();
@@ -329,7 +331,7 @@ TEST_F(CoroTest, TimedWaitTask) {
             std::move(throwingTask), std::chrono::milliseconds{100}),
         ExpectedException);
 
-    auto slowTask = []() -> coro::Task<int> {
+    auto slowTask = []() -> coro::movable_task<int> {
       co_await futures::sleep(std::chrono::milliseconds{200});
       co_return 42;
     }();
@@ -345,7 +347,7 @@ TEST_F(CoroTest, TimedWaitTask) {
 
 TEST_F(CoroTest, TimedWaitKeepAlive) {
   auto start = std::chrono::steady_clock::now();
-  coro::blockingWait([]() -> coro::Task<void> {
+  coro::blockingWait([]() -> coro::movable_task<void> {
     co_await coro::timed_wait(
         coro::sleep(std::chrono::milliseconds{100}), std::chrono::seconds{60});
     co_return;
@@ -355,13 +357,13 @@ TEST_F(CoroTest, TimedWaitKeepAlive) {
 }
 
 TEST_F(CoroTest, TimedWaitNonCopyable) {
-  auto task = []() -> coro::Task<std::unique_ptr<int>> {
+  auto task = []() -> coro::movable_task<std::unique_ptr<int>> {
     co_return std::make_unique<int>(42);
   }();
   EXPECT_EQ(
       42,
       **coro::blockingWait(
-          [&]() -> coro::Task<folly::Optional<std::unique_ptr<int>>> {
+          [&]() -> coro::movable_task<folly::Optional<std::unique_ptr<int>>> {
             co_return co_await coro::timed_wait(
                 std::move(task), std::chrono::seconds{60});
           }()));
@@ -396,7 +398,7 @@ struct AwaitableWithMemberOperator {
 } // namespace
 
 TEST_F(CoroTest, AwaitableWithOperator) {
-  auto taskAwaitableWithOperator = []() -> coro::Task<int> {
+  auto taskAwaitableWithOperator = []() -> coro::movable_task<int> {
     co_return co_await AwaitableWithOperator();
   };
 
@@ -404,7 +406,7 @@ TEST_F(CoroTest, AwaitableWithOperator) {
 }
 
 TEST_F(CoroTest, AwaitableWithMemberOperator) {
-  auto taskAwaitableWithMemberOperator = []() -> coro::Task<int> {
+  auto taskAwaitableWithMemberOperator = []() -> coro::movable_task<int> {
     co_return co_await AwaitableWithMemberOperator();
   };
 
@@ -412,7 +414,7 @@ TEST_F(CoroTest, AwaitableWithMemberOperator) {
 }
 
 TEST_F(CoroTest, Baton) {
-  auto taskBaton = [](fibers::Baton& baton) -> coro::Task<int> {
+  auto taskBaton = [](fibers::Baton& baton) -> coro::movable_task<int> {
     co_await baton;
     co_return 42;
   };
@@ -435,7 +437,7 @@ TEST_F(CoroTest, Baton) {
 }
 
 TEST_F(CoroTest, FulfilledFuture) {
-  auto taskFuture = [](auto value) -> coro::Task<decltype(value)> {
+  auto taskFuture = [](auto value) -> coro::movable_task<decltype(value)> {
     co_return co_await folly::makeFuture(std::move(value));
   };
 
@@ -443,7 +445,7 @@ TEST_F(CoroTest, FulfilledFuture) {
 }
 
 TEST_F(CoroTest, MoveOnlyReturn) {
-  auto taskFuture = [](auto value) -> coro::Task<decltype(value)> {
+  auto taskFuture = [](auto value) -> coro::movable_task<decltype(value)> {
     co_return co_await folly::makeFuture(std::move(value));
   };
 
@@ -457,7 +459,7 @@ TEST_F(CoroTest, co_invoke) {
       co_withExecutor(
           &executor,
           coro::co_invoke(
-              [f = p.getSemiFuture()]() mutable -> coro::Task<void> {
+              [f = p.getSemiFuture()]() mutable -> coro::movable_task<void> {
                 (void)co_await std::move(f);
                 co_return;
               }))
@@ -492,17 +494,18 @@ TEST_F(CoroTest, Semaphore) {
         for (size_t i = 0; i < kTasks; ++i) {
           co_withExecutor(
               &evb,
-              coro::co_invoke([&, completionCounter]() -> coro::Task<void> {
-                for (size_t j = 0; j < kIterations; ++j) {
-                  co_await sem.co_wait();
-                  ++counter;
-                  sem.signal();
-                  --counter;
+              coro::co_invoke(
+                  [&, completionCounter]() -> coro::movable_task<void> {
+                    for (size_t j = 0; j < kIterations; ++j) {
+                      co_await sem.co_wait();
+                      ++counter;
+                      sem.signal();
+                      --counter;
 
-                  EXPECT_LT(counter, kNumTokens);
-                  EXPECT_GE(counter, 0);
-                }
-              }))
+                      EXPECT_LT(counter, kNumTokens);
+                      EXPECT_GE(counter, 0);
+                    }
+                  }))
               .start();
         }
       }
@@ -530,13 +533,13 @@ TEST_F(CoroTest, Semaphore) {
 }
 
 TEST_F(CoroTest, SemaphoreWaitWhenCancellationAlreadyRequested) {
-  folly::coro::blockingWait([&]() -> folly::coro::Task<> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<> {
     folly::CancellationSource cancelSource;
     cancelSource.requestCancellation();
 
     // Run some logic while in an already-cancelled state.
     co_await folly::coro::co_withCancellation(
-        cancelSource.getToken(), []() -> folly::coro::Task<> {
+        cancelSource.getToken(), []() -> folly::coro::movable_task<> {
           folly::fibers::Semaphore sem{1};
 
           // If in a signalled state then should complete normally
@@ -554,14 +557,14 @@ TEST_F(CoroTest, SemaphoreWaitWhenCancellationAlreadyRequested) {
 TEST_F(CoroTest, CancelOutstandingSemaphoreWait) {
   struct ExpectedError : std::exception {};
 
-  folly::coro::blockingWait([&]() -> folly::coro::Task<> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<> {
     folly::fibers::Semaphore sem{0};
     try {
       co_await folly::coro::collectAll(
-          [&]() -> folly::coro::Task<> {
+          [&]() -> folly::coro::movable_task<> {
             EXPECT_THROW(co_await sem.co_wait(), OperationCancelled);
           }(),
-          []() -> folly::coro::Task<> {
+          []() -> folly::coro::movable_task<> {
             co_await folly::coro::co_reschedule_on_current_executor;
             // Completing the second task with an error will cause
             // collectAll() to request cancellation of the other task
@@ -574,20 +577,20 @@ TEST_F(CoroTest, CancelOutstandingSemaphoreWait) {
 }
 
 TEST_F(CoroTest, CancelOneSemaphoreWaitDoesNotAffectOthers) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     folly::fibers::Semaphore sem{0};
 
     folly::CancellationSource cancelSource;
 
     co_await folly::coro::collectAll(
-        [&]() -> folly::coro::Task<> {
+        [&]() -> folly::coro::movable_task<> {
           EXPECT_THROW(
               (co_await folly::coro::co_withCancellation(
                   cancelSource.getToken(), sem.co_wait())),
               OperationCancelled);
         }(),
-        [&]() -> folly::coro::Task<> { co_await sem.co_wait(); }(),
-        [&]() -> folly::coro::Task<> {
+        [&]() -> folly::coro::movable_task<> { co_await sem.co_wait(); }(),
+        [&]() -> folly::coro::movable_task<> {
           co_await folly::coro::co_reschedule_on_current_executor;
           cancelSource.requestCancellation();
           sem.signal();
@@ -596,9 +599,9 @@ TEST_F(CoroTest, CancelOneSemaphoreWaitDoesNotAffectOthers) {
 }
 
 TEST_F(CoroTest, FutureTry) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
-    auto task42 = []() -> coro::Task<int> { co_return 42; };
-    auto taskException = []() -> coro::Task<int> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
+    auto task42 = []() -> coro::movable_task<int> { co_return 42; };
+    auto taskException = []() -> coro::movable_task<int> {
       throw std::runtime_error("Test exception");
       co_return 42;
     };
@@ -638,13 +641,13 @@ TEST_F(CoroTest, CancellableSleep) {
 
   auto start = steady_clock::now();
   EXPECT_THROW(
-      coro::blockingWait([&]() -> coro::Task<void> {
+      coro::blockingWait([&]() -> coro::movable_task<void> {
         co_await coro::collectAll(
-            [&]() -> coro::Task<void> {
+            [&]() -> coro::movable_task<void> {
               co_await coro::co_withCancellation(
                   cancelSrc.getToken(), coro::sleep(10s));
             }(),
-            [&]() -> coro::Task<void> {
+            [&]() -> coro::movable_task<void> {
               co_await coro::co_reschedule_on_current_executor;
               co_await coro::co_reschedule_on_current_executor;
               co_await coro::co_reschedule_on_current_executor;
@@ -657,12 +660,12 @@ TEST_F(CoroTest, CancellableSleep) {
 }
 
 TEST_F(CoroTest, DefaultConstructible) {
-  coro::blockingWait([]() -> coro::Task<void> {
+  coro::blockingWait([]() -> coro::movable_task<void> {
     struct S {
       int x = 42;
     };
 
-    auto taskS = []() -> coro::Task<S> { co_return {}; };
+    auto taskS = []() -> coro::movable_task<S> { co_return {}; };
 
     auto s = co_await taskS();
     EXPECT_EQ(42, s.x);
@@ -672,38 +675,41 @@ TEST_F(CoroTest, DefaultConstructible) {
 FOLLY_PUSH_WARNING
 FOLLY_GNU_DISABLE_WARNING("-Wdeprecated-declarations")
 TEST(Coro, CoReturnTry) {
-  EXPECT_EQ(42, folly::coro::blockingWait([]() -> folly::coro::Task<int> {
-              co_return folly::Try<int>(42);
-            }()));
+  EXPECT_EQ(
+      42, folly::coro::blockingWait([]() -> folly::coro::movable_task<int> {
+        co_return folly::Try<int>(42);
+      }()));
 
   struct ExpectedException : public std::runtime_error {
     ExpectedException() : std::runtime_error("ExpectedException") {}
   };
   EXPECT_THROW(
-      folly::coro::blockingWait([]() -> folly::coro::Task<int> {
+      folly::coro::blockingWait([]() -> folly::coro::movable_task<int> {
         co_return folly::Try<int>(ExpectedException());
       }()),
       ExpectedException);
 
-  EXPECT_EQ(42, folly::coro::blockingWait([]() -> folly::coro::Task<int> {
-              folly::Try<int> t(42);
-              co_return t;
-            }()));
+  EXPECT_EQ(
+      42, folly::coro::blockingWait([]() -> folly::coro::movable_task<int> {
+        folly::Try<int> t(42);
+        co_return t;
+      }()));
 
-  EXPECT_EQ(42, folly::coro::blockingWait([]() -> folly::coro::Task<int> {
-              const folly::Try<int> tConst(42);
-              co_return tConst;
-            }()));
+  EXPECT_EQ(
+      42, folly::coro::blockingWait([]() -> folly::coro::movable_task<int> {
+        const folly::Try<int> tConst(42);
+        co_return tConst;
+      }()));
 
   EXPECT_EQ(
       folly::unit,
-      folly::coro::blockingWait([]() -> folly::coro::Task<folly::Unit> {
+      folly::coro::blockingWait([]() -> folly::coro::movable_task<folly::Unit> {
         co_return folly::Try<folly::Unit>(folly::unit);
       }()));
 
   EXPECT_EQ(
       folly::unit,
-      folly::coro::blockingWait([]() -> folly::coro::Task<folly::Unit> {
+      folly::coro::blockingWait([]() -> folly::coro::movable_task<folly::Unit> {
         co_return folly::Try<void>();
       }()));
 }
@@ -714,7 +720,7 @@ TEST(Coro, CoThrow) {
     ExpectedException() : std::runtime_error("ExpectedException") {}
   };
   EXPECT_THROW(
-      folly::coro::blockingWait([]() -> folly::coro::Task<int> {
+      folly::coro::blockingWait([]() -> folly::coro::movable_task<int> {
         co_yield folly::coro::co_error(ExpectedException());
         ADD_FAILURE() << "unreachable";
         // Intentional lack of co_return statement to check
@@ -724,7 +730,7 @@ TEST(Coro, CoThrow) {
       ExpectedException);
 
   EXPECT_THROW(
-      folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+      folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
         co_yield folly::coro::co_error(ExpectedException());
         ADD_FAILURE() << "unreachable";
       }()),
@@ -732,13 +738,13 @@ TEST(Coro, CoThrow) {
 }
 
 TEST_F(CoroTest, DetachOnCancel) {
-  folly::coro::blockingWait([&]() -> folly::coro::Task<> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<> {
     folly::CancellationSource cancelSource;
     cancelSource.requestCancellation();
 
     // Run some logic while in an already-cancelled state.
     co_await folly::coro::co_withCancellation(
-        cancelSource.getToken(), []() -> folly::coro::Task<> {
+        cancelSource.getToken(), []() -> folly::coro::movable_task<> {
           EXPECT_THROW(
               co_await folly::coro::detachOnCancel(
                   folly::futures::sleep(std::chrono::seconds{1})
@@ -747,11 +753,11 @@ TEST_F(CoroTest, DetachOnCancel) {
         }());
   }());
 
-  folly::coro::blockingWait([&]() -> folly::coro::Task<> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<> {
     folly::CancellationSource cancelSource;
 
     co_await folly::coro::co_withCancellation(
-        cancelSource.getToken(), []() -> folly::coro::Task<> {
+        cancelSource.getToken(), []() -> folly::coro::movable_task<> {
           EXPECT_EQ(
               42,
               co_await folly::coro::detachOnCancel(
@@ -760,14 +766,15 @@ TEST_F(CoroTest, DetachOnCancel) {
         }());
   }());
 
-  folly::coro::blockingWait([&]() -> folly::coro::Task<> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<> {
     folly::CancellationSource cancelSource;
 
     co_await folly::coro::co_withCancellation(
-        cancelSource.getToken(), []() -> folly::coro::Task<> {
-          co_await folly::coro::detachOnCancel([]() -> folly::coro::Task<void> {
-            co_await folly::futures::sleep(std::chrono::milliseconds{10});
-          }());
+        cancelSource.getToken(), []() -> folly::coro::movable_task<> {
+          co_await folly::coro::detachOnCancel(
+              []() -> folly::coro::movable_task<void> {
+                co_await folly::futures::sleep(std::chrono::milliseconds{10});
+              }());
         }());
   }());
 }
@@ -784,7 +791,7 @@ struct CountingManualExecutor : public folly::ManualExecutor {
   std::atomic<ssize_t> addCount_{0};
 };
 
-ssize_t runAndCountExecutorAdd(folly::coro::Task<void> task) {
+ssize_t runAndCountExecutorAdd(folly::coro::movable_task<void> task) {
   CountingManualExecutor executor;
   auto future = co_withExecutor(&executor, std::move(task)).start();
 
@@ -795,25 +802,28 @@ ssize_t runAndCountExecutorAdd(folly::coro::Task<void> task) {
 }
 
 TEST_F(CoroTest, SemiNoReschedule) {
-  auto task42 = []() -> coro::Task<int> { co_return 42; };
+  auto task42 = []() -> coro::movable_task<int> { co_return 42; };
   auto semiFuture42 = []() {
     return makeSemiFuture().deferValue([](auto) { return 42; });
   };
   EXPECT_EQ(
       2, // One extra for keepAlive release logic of ManualExecutor
-      runAndCountExecutorAdd(folly::coro::co_invoke([&]() -> coro::Task<void> {
-        EXPECT_EQ(42, co_await task42());
-      })));
+      runAndCountExecutorAdd(
+          folly::coro::co_invoke([&]() -> coro::movable_task<void> {
+            EXPECT_EQ(42, co_await task42());
+          })));
   EXPECT_EQ(
       2, // One extra for keepAlive release logic of ManualExecutor
-      runAndCountExecutorAdd(folly::coro::co_invoke([&]() -> coro::Task<void> {
-        EXPECT_EQ(42, co_await task42().semi());
-      })));
+      runAndCountExecutorAdd(
+          folly::coro::co_invoke([&]() -> coro::movable_task<void> {
+            EXPECT_EQ(42, co_await task42().semi());
+          })));
   EXPECT_EQ(
       2, // One extra for keepAlive release logic of ManualExecutor
-      runAndCountExecutorAdd(folly::coro::co_invoke([&]() -> coro::Task<void> {
-        EXPECT_EQ(42, co_await semiFuture42());
-      })));
+      runAndCountExecutorAdd(
+          folly::coro::co_invoke([&]() -> coro::movable_task<void> {
+            EXPECT_EQ(42, co_await semiFuture42());
+          })));
 }
 
 CO_TEST(FutureAwaiter, InvalidFutureTerminates) {

@@ -263,7 +263,7 @@ TEST_F(BlockingWaitTest, WaitTaskInFiber) {
 
   auto future = fm.addTaskFuture([&] {
     return folly::coro::blockingWait(
-        folly::coro::co_invoke([&]() -> folly::coro::Task<int> {
+        folly::coro::co_invoke([&]() -> folly::coro::movable_task<int> {
           EXPECT_FALSE(folly::fibers::onFiber());
           auto ret = co_await promise;
           EXPECT_FALSE(folly::fibers::onFiber());
@@ -290,11 +290,12 @@ TEST_F(BlockingWaitTest, WaitTaskInFiberException) {
       fm.addTaskFuture([&] {
           try {
             folly::coro::blockingWait(
-                folly::coro::co_invoke([&]() -> folly::coro::Task<void> {
-                  folly::via(co_await folly::coro::co_current_executor, []() {
-                  });
-                  throw ExpectedException();
-                }));
+                folly::coro::co_invoke(
+                    [&]() -> folly::coro::movable_task<void> {
+                      folly::via(
+                          co_await folly::coro::co_current_executor, []() {});
+                      throw ExpectedException();
+                    }));
             return false;
           } catch (const ExpectedException&) {
             return true;
@@ -311,7 +312,7 @@ TEST_F(BlockingWaitTest, RequestContext) {
   folly::RequestContextScopeGuard outerGuard;
   std::shared_ptr<folly::RequestContext> ctx1, ctx2;
   ctx1 = folly::RequestContext::saveContext();
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     EXPECT_EQ(ctx1.get(), folly::RequestContext::get());
     folly::RequestContextScopeGuard guard;
     ctx2 = folly::RequestContext::saveContext();
@@ -337,7 +338,7 @@ TEST_F(BlockingWaitTest, RequestContext) {
 TEST_F(BlockingWaitTest, DrivableExecutor) {
   folly::ManualExecutor executor;
   folly::coro::blockingWait(
-      [&]() -> folly::coro::Task<void> {
+      [&]() -> folly::coro::movable_task<void> {
         folly::Executor* taskExecutor =
             co_await folly::coro::co_current_executor;
         EXPECT_EQ(&executor, taskExecutor);
@@ -356,7 +357,7 @@ TEST_F(BlockingWaitTest, ReleaseExecutorFromAnotherThread) {
       e = {};
     }};
     folly::coro::blockingWait(
-        [&, &p1_ = p1, &f2_ = f2]() -> folly::coro::Task<void> {
+        [&, &p1_ = p1, &f2_ = f2]() -> folly::coro::movable_task<void> {
           folly::Executor::KeepAlive<> taskExecutor =
               co_await folly::coro::co_current_executor;
           p1_.setValue(std::move(taskExecutor));
@@ -386,7 +387,7 @@ TEST_F(BlockingWaitTest, ReleaseManualExecutorFromAnotherThread) {
     {
       folly::ManualExecutor executor;
       folly::coro::blockingWait(
-          [&, &p1_ = p1, &f2_ = f2]() -> folly::coro::Task<void> {
+          [&, &p1_ = p1, &f2_ = f2]() -> folly::coro::movable_task<void> {
             folly::Executor::KeepAlive<> taskExecutor =
                 co_await folly::coro::co_current_executor;
             p1_.setValue(std::move(taskExecutor));

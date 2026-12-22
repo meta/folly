@@ -96,7 +96,7 @@ TEST(AsyncGeneratorWrapperTest, GetNextOutlivesTheWrapper) {
 }
 
 TEST(AsyncGeneratorWrapperTest, GetNextOnADefaultConstructedWrapper) {
-  coro::blockingWait([]() -> coro::Task<void> {
+  coro::blockingWait([]() -> coro::movable_task<void> {
     AsyncGeneratorWrapper<int> wrapper;
     auto result = co_await wrapper.getNext();
     EXPECT_FALSE(result.has_value());
@@ -104,7 +104,7 @@ TEST(AsyncGeneratorWrapperTest, GetNextOnADefaultConstructedWrapper) {
 }
 
 TEST(AsyncGeneratorWrapperTest, GetNextOnAMovedFromWrapper) {
-  coro::blockingWait([]() -> coro::Task<void> {
+  coro::blockingWait([]() -> coro::movable_task<void> {
     coro::Baton gate;
     std::atomic<int> order{0};
     std::atomic<int> destroyedAt{0};

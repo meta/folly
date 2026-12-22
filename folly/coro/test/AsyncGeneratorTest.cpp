@@ -68,7 +68,7 @@ static_assert(check_for_size_regressions());
 class AsyncGeneratorTest : public testing::Test {};
 
 TEST_F(AsyncGeneratorTest, DefaultConstructedGeneratorIsEmpty) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     folly::coro::AsyncGenerator<int> g;
     auto result = co_await g.next();
     CHECK(!result);
@@ -114,7 +114,7 @@ TEST_F(AsyncGeneratorTest, PartiallyConsumingSequenceDestroysObjectsInScope) {
     co_return;
   };
 
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     {
       auto gen = makeGenerator();
       CHECK(!started);
@@ -136,7 +136,7 @@ TEST_F(AsyncGeneratorTest, FullyConsumeSequence) {
     }
   };
 
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     auto gen = makeGenerator();
     auto result = co_await gen.next();
     CHECK(result);
@@ -167,7 +167,7 @@ TEST_F(AsyncGeneratorTest, ThrowExceptionBeforeFirstYield) {
     co_return;
   };
 
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     auto gen = makeGenerator();
     bool caughtException = false;
     try {
@@ -186,7 +186,7 @@ TEST_F(AsyncGeneratorTest, ThrowExceptionAfterFirstYield) {
     throw SomeError{};
   };
 
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     auto gen = makeGenerator();
     auto result = co_await gen.next();
     CHECK(result);
@@ -210,7 +210,7 @@ TEST_F(
     }
   };
 
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     auto gen = makeGenerator();
     std::uint64_t sum = 0;
     while (auto result = co_await gen.next()) {
@@ -221,7 +221,7 @@ TEST_F(
 }
 
 TEST_F(AsyncGeneratorTest, ProduceResultsAsynchronously) {
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     folly::Executor* executor = co_await folly::coro::co_current_executor;
     auto makeGenerator = [&]() -> folly::coro::AsyncGenerator<int> {
       using namespace std::literals::chrono_literals;
@@ -266,7 +266,7 @@ TEST_F(AsyncGeneratorTest, GeneratorOfLValueReference) {
     co_yield ConvertibleToIntReference{30};
   };
 
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     auto gen = makeGenerator();
     auto result = co_await gen.next();
     CHECK_EQ(10, result.value());
@@ -294,7 +294,7 @@ TEST_F(AsyncGeneratorTest, GeneratorOfConstLValueReference) {
     co_yield ConvertibleToInt{};
   };
 
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     auto gen = makeGenerator();
     auto result = co_await gen.next();
     CHECK_EQ(10, *result);
@@ -317,7 +317,7 @@ TEST_F(AsyncGeneratorTest, GeneratorOfRValueReference) {
     CHECK(ptr == nullptr);
   };
 
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     auto gen = makeGenerator();
 
     auto result = co_await gen.next();
@@ -354,7 +354,7 @@ TEST_F(AsyncGeneratorTest, GeneratorOfMoveOnlyType) {
     co_yield MoveOnly(2);
   };
 
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     auto gen = makeGenerator();
     auto result = co_await gen.next();
 
@@ -382,7 +382,7 @@ TEST_F(AsyncGeneratorTest, GeneratorOfConstValue) {
     co_yield ConvertibleToInt{};
   };
 
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     auto gen = makeGenerator();
     auto result = co_await gen.next();
     CHECK_EQ(42, *result);
@@ -410,7 +410,7 @@ TEST_F(AsyncGeneratorTest, ExplicitValueType) {
     }
   };
 
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     auto gen = makeGenerator();
     auto result = co_await gen.next();
     {
@@ -428,7 +428,7 @@ TEST_F(AsyncGeneratorTest, ExplicitValueType) {
 }
 
 TEST_F(AsyncGeneratorTest, InvokeLambda) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     auto ptr = std::make_unique<int>(123);
     auto gen = folly::coro::co_invoke(
         [p = std::move(ptr), str = std::string("test")]() mutable
@@ -448,7 +448,7 @@ TEST_F(AsyncGeneratorTest, InvokeLambda) {
 }
 
 TEST_F(AsyncGeneratorTest, InvokeLambdaRequiresCleanup) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     auto ptr = std::make_unique<int>(123);
     auto gen = folly::coro::co_invoke(
         [p = std::move(ptr), str = std::string("test")]() mutable
@@ -478,21 +478,21 @@ folly::coro::AsyncGenerator<Ref, Value> neverStream() {
 }
 
 TEST_F(AsyncGeneratorTest, CancellationTokenPropagatesFromConsumer) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     folly::CancellationSource cancelSource;
     bool suspended = false;
     bool done = false;
     co_await folly::coro::collectAll(
         folly::coro::co_withCancellation(
             cancelSource.getToken(),
-            [&]() -> folly::coro::Task<void> {
+            [&]() -> folly::coro::movable_task<void> {
               auto stream = neverStream<int>();
               suspended = true;
               auto result = co_await stream.next();
               CHECK(!result.has_value());
               done = true;
             }()),
-        [&]() -> folly::coro::Task<void> {
+        [&]() -> folly::coro::movable_task<void> {
           co_await folly::coro::co_reschedule_on_current_executor;
           co_await folly::coro::co_reschedule_on_current_executor;
           co_await folly::coro::co_reschedule_on_current_executor;
@@ -545,7 +545,7 @@ TEST_F(AsyncGeneratorTest, SymmetricTransfer) {
   auto testFn = [](void* numItersPtr) -> void* {
     size_t numIters = *reinterpret_cast<size_t*>(numItersPtr);
     size_t sum = 0;
-    folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+    folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
       auto g = sizeRange(1, numIters + 1);
       int* prevAddress = nullptr;
       while (auto result = co_await g.next()) {
@@ -578,7 +578,7 @@ TEST_F(AsyncGeneratorTest, SymmetricTransfer) {
 }
 
 TEST(AsyncGenerator, YieldCoError) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     auto gen = []() -> folly::coro::AsyncGenerator<std::string> {
       co_yield "foo";
       co_yield "bar";
@@ -607,7 +607,7 @@ TEST(AsyncGenerator, YieldCoError) {
 }
 
 TEST(AsyncGenerator, YieldCoResult) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     auto gen = []() -> folly::coro::AsyncGenerator<std::string> {
       co_yield folly::coro::co_result(folly::Try<std::string>("foo"));
       co_yield folly::coro::co_result(folly::Try<std::string>("bar"));
@@ -638,7 +638,7 @@ TEST(AsyncGenerator, YieldCoResult) {
 }
 
 TEST(AsyncGenerator, CoResultProxyExample) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     auto makeProxy = [](folly::coro::AsyncGenerator<int> gen)
         -> folly::coro::AsyncGenerator<int> {
       while (true) {
@@ -679,7 +679,7 @@ TEST(AsyncGenerator, CoResultProxyExample) {
 }
 
 TEST(AsyncGenerator, CoAwaitTry) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     auto gen = []() -> folly::coro::AsyncGenerator<std::string> {
       co_yield "foo";
       co_yield "bar";
@@ -700,7 +700,7 @@ TEST(AsyncGenerator, CoAwaitTry) {
 }
 
 TEST(AsyncGenerator, CoAwaitValueOrError) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     auto gen = []() -> folly::coro::AsyncGenerator<std::string> {
       co_yield "foo";
       co_yield "bar";
@@ -749,7 +749,7 @@ CO_TEST(AsyncGenerator, ValueOrErrorPropagatesStopped) {
 #endif
 
 TEST(AsyncGenerator, SafePoint) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     enum class step_type {
       init,
       before_continue_sp,
@@ -781,7 +781,7 @@ TEST(AsyncGenerator, SafePoint) {
 }
 
 TEST_F(AsyncGeneratorTest, NextAfterCancel) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     folly::CancellationSource cancelSrc;
     auto gen =
         folly::coro::co_invoke([&]() -> folly::coro::AsyncGenerator<int> {
@@ -810,8 +810,8 @@ TEST_F(AsyncGeneratorTest, NextAfterCancel) {
 }
 
 TEST(AsyncGenerator, CoAwaitNothrow) {
-  auto res =
-      folly::coro::blockingWait(co_awaitTry([]() -> folly::coro::Task<void> {
+  auto res = folly::coro::blockingWait(
+      co_awaitTry([]() -> folly::coro::movable_task<void> {
         auto gen = []() -> folly::coro::AsyncGenerator<int> {
           auto inner = []() -> folly::coro::AsyncGenerator<int> {
             co_yield 42;
@@ -837,11 +837,11 @@ TEST(AsyncGenerator, CoAwaitNothrow) {
   EXPECT_TRUE(res.hasException<std::runtime_error>());
 
   // The generator forwards an error that came back from another executor.
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     auto gen = []() -> folly::coro::AsyncGenerator<int> {
       co_await co_nothrow(co_withExecutor(
           folly::getKeepAliveToken(co_await folly::coro::co_current_executor),
-          []() -> folly::coro::Task<void> {
+          []() -> folly::coro::movable_task<void> {
             co_yield folly::coro::co_error(std::runtime_error(""));
           }()));
       ADD_FAILURE();
@@ -852,10 +852,10 @@ TEST(AsyncGenerator, CoAwaitNothrow) {
 }
 
 TEST(AsyncGenerator, CoAwaitNothrowMultiTask) {
-  auto res =
-      folly::coro::blockingWait(co_awaitTry([]() -> folly::coro::Task<void> {
-        auto gen = co_await
-            []() -> folly::coro::Task<folly::coro::AsyncGenerator<int>> {
+  auto res = folly::coro::blockingWait(
+      co_awaitTry([]() -> folly::coro::movable_task<void> {
+        auto gen = co_await []()
+            -> folly::coro::movable_task<folly::coro::AsyncGenerator<int>> {
           auto gen = []() -> folly::coro::AsyncGenerator<int> {
             co_yield 42;
             throw std::runtime_error("");

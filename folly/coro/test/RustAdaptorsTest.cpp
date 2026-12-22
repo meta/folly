@@ -51,7 +51,7 @@ folly::Optional<T> getNextPollStream(folly::coro::PollStream<T>& stream) {
   }
 }
 
-folly::coro::Task<int> task42() {
+folly::coro::movable_task<int> task42() {
   co_await folly::coro::sleep(std::chrono::milliseconds{10});
   co_await folly::coro::sleep(std::chrono::milliseconds{10});
   co_return 42;
@@ -84,7 +84,7 @@ TEST(RustAdaptorsTest, PollStream) {
   EXPECT_FALSE(getNextPollStream(stream).hasValue());
 }
 
-folly::coro::Task<void> cancellationTask(bool& done) {
+folly::coro::movable_task<void> cancellationTask(bool& done) {
   folly::coro::Baton b;
   folly::CancellationCallback cb(
       co_await folly::coro::co_current_cancellation_token, [&] { b.post(); });

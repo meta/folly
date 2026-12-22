@@ -32,7 +32,7 @@ TEST(AsyncPipeTest, PublishConsume) {
   for (int i = 0; i < 5; ++i) {
     EXPECT_TRUE(pipe.second.write(i));
   }
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     for (int i = 0; i < 5; ++i) {
       auto val = co_await pipe.first.next();
       EXPECT_TRUE(val);
@@ -47,7 +47,7 @@ TEST(AsyncPipeTest, PublishLRValue) {
   std::string val1 = val;
   EXPECT_TRUE(pipe.second.write(val1));
   EXPECT_TRUE(pipe.second.write(std::move(val1)));
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     auto gen = std::move(pipe.first);
     for (int i = 0; i < 2; ++i) {
       auto val2 = co_await gen.next();
@@ -65,7 +65,7 @@ TEST(AsyncPipeTest, PublishConsumeClose) {
   std::move(pipe.second).close();
   EXPECT_FALSE(pipe.second.write(0));
 
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     for (int i = 0; i < 5; ++i) {
       auto val = co_await pipe.first.next();
       EXPECT_TRUE(val);
@@ -84,7 +84,7 @@ TEST(AsyncPipeTest, PublishConsumeError) {
   std::move(pipe.second).close(std::runtime_error(""));
   EXPECT_FALSE(pipe.second.write(0));
 
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     for (int i = 0; i < 5; ++i) {
       auto val = co_await pipe.first.next();
       EXPECT_TRUE(val);
@@ -104,7 +104,7 @@ TEST(AsyncPipeTest, PublishConsumeDestroy) {
     gen = std::move(pipe.first);
   }
 
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     for (int i = 0; i < 5; ++i) {
       auto val = co_await gen.next();
       EXPECT_TRUE(val);
@@ -134,7 +134,7 @@ TEST(AsyncPipeTest, PublishConsumeWithMoves) {
   // Should still read all values
   folly::coro::blockingWait(
       [generator_2 =
-           std::move(generator)]() mutable -> folly::coro::Task<void> {
+           std::move(generator)]() mutable -> folly::coro::movable_task<void> {
         for (int i = 0; i < 6; ++i) {
           auto val = co_await generator_2.next();
           EXPECT_TRUE(val);
@@ -171,7 +171,7 @@ TEST(AsyncPipeTest, WriteWhileBlocking) {
       co_withExecutor(
           &ex,
           folly::coro::co_invoke(
-              [&]() -> folly::coro::Task<
+              [&]() -> folly::coro::movable_task<
                         folly::coro::AsyncGenerator<int&&>::NextResult> {
                 co_return co_await pipe.first.next();
               }))
@@ -193,7 +193,7 @@ TEST(AsyncPipeTest, CloseWhileBlocking) {
       co_withExecutor(
           &ex,
           folly::coro::co_invoke(
-              [&]() -> folly::coro::Task<
+              [&]() -> folly::coro::movable_task<
                         folly::coro::AsyncGenerator<int&&>::NextResult> {
                 co_return co_await pipe.first.next();
               }))
@@ -215,7 +215,7 @@ TEST(AsyncPipeTest, DestroyWhileBlocking) {
       co_withExecutor(
           &ex,
           folly::coro::co_invoke(
-              [&]() -> folly::coro::Task<
+              [&]() -> folly::coro::movable_task<
                         folly::coro::AsyncGenerator<int&&>::NextResult> {
                 co_return co_await pipe.first.next();
               }))
@@ -246,7 +246,7 @@ TEST(AsyncPipeTest, OnClosedCallbackCalledWhenGeneratorDestroyed) {
               cancellationSource.getToken(),
               folly::coro::co_invoke(
                   [gen = std::move(pipe.first)]() mutable
-                      -> folly::coro::Task<
+                      -> folly::coro::movable_task<
                           folly::coro::AsyncGenerator<int&&>::NextResult> {
                     co_return co_await gen.next();
                   })))
@@ -306,7 +306,7 @@ TEST(
               cancellationSource.getToken(),
               folly::coro::co_invoke(
                   [gen = std::move(pipe.first)]() mutable
-                      -> folly::coro::Task<
+                      -> folly::coro::movable_task<
                           folly::coro::AsyncGenerator<int&&>::NextResult> {
                     co_return co_await gen.next();
                   })))
@@ -357,7 +357,7 @@ TEST(AsyncPipeTest, PublisherMustCloseIfCallbackSetAndGeneratorAlive) {
 }
 
 TEST(BoundedAsyncPipeTest, PublishConsume) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     auto [generator, pipe] =
         folly::coro::BoundedAsyncPipe<int>::create(/* tokens */ 10);
     for (int i = 0; i < 15; ++i) {
@@ -373,7 +373,7 @@ TEST(BoundedAsyncPipeTest, PublishConsume) {
 }
 
 TEST(BoundedAsyncPipeTest, PipeCapacity) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     auto [generator, pipe] =
         folly::coro::BoundedAsyncPipe<int>::create(/* tokens */ 10);
     EXPECT_EQ(pipe.getAvailableSpace(), 10);
@@ -393,7 +393,7 @@ TEST(BoundedAsyncPipeTest, PipeCapacity) {
 }
 
 TEST(BoundedAsyncPipeTest, PublisherBlocks) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     folly::ManualExecutor executor;
     auto [generator, pipe] =
         folly::coro::BoundedAsyncPipe<int>::create(/* tokens */ 10);
@@ -408,7 +408,7 @@ TEST(BoundedAsyncPipeTest, PublisherBlocks) {
         co_withExecutor(
             &executor,
             folly::coro::co_invoke(
-                [&pipe_2 = pipe]() -> folly::coro::Task<bool> {
+                [&pipe_2 = pipe]() -> folly::coro::movable_task<bool> {
                   co_return co_await pipe_2.write(20);
                 }))
             .start();
@@ -436,7 +436,7 @@ TEST(BoundedAsyncPipeTest, IsClosed) {
 }
 
 TEST(BoundedAsyncPipeTest, BlockingPublisherCanceledOnDestroy) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     folly::ManualExecutor executor;
     auto [generator, pipe] =
         folly::coro::BoundedAsyncPipe<int>::create(/* tokens */ 2);
@@ -451,7 +451,7 @@ TEST(BoundedAsyncPipeTest, BlockingPublisherCanceledOnDestroy) {
           co_withExecutor(
               &executor,
               folly::coro::co_invoke(
-                  [&pipe_2 = pipe]() -> folly::coro::Task<bool> {
+                  [&pipe_2 = pipe]() -> folly::coro::movable_task<bool> {
                     co_return co_await pipe_2.write(20);
                   }))
               .start();
@@ -474,7 +474,7 @@ TEST(BoundedAsyncPipeTest, BlockingPublisherCanceledOnDestroy) {
 }
 
 TEST(BoundedAsyncPipeTest, PublisherFailsAfterDestroyWithRemainingTokens) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     auto [generator, pipe] =
         folly::coro::BoundedAsyncPipe<int>::create(/* tokens */ 2);
     {
@@ -492,7 +492,7 @@ TEST(BoundedAsyncPipeTest, PublisherFailsAfterDestroyWithRemainingTokens) {
 }
 
 TEST(BoundedAsyncPipeTest, BlockingPublisherCancelsWithParent) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     folly::ManualExecutor executor;
     auto [generator, pipe] =
         folly::coro::BoundedAsyncPipe<int>::create(/* tokens */ 2);
@@ -508,7 +508,7 @@ TEST(BoundedAsyncPipeTest, BlockingPublisherCancelsWithParent) {
             folly::coro::co_withCancellation(
                 cs.getToken(),
                 folly::coro::co_invoke(
-                    [&pipe_2 = pipe]() -> folly::coro::Task<bool> {
+                    [&pipe_2 = pipe]() -> folly::coro::movable_task<bool> {
                       co_return co_await pipe_2.write(100);
                     })))
             .start();
@@ -523,7 +523,7 @@ TEST(BoundedAsyncPipeTest, BlockingPublisherCancelsWithParent) {
 }
 
 TEST(BoundedAsyncPipeTest, ClosingPublisherEndsConsumer) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     auto [generator, pipe] =
         folly::coro::BoundedAsyncPipe<int>::create(/* tokens */ 2);
 
@@ -539,7 +539,7 @@ TEST(BoundedAsyncPipeTest, ClosingPublisherEndsConsumer) {
 }
 
 TEST(BoundedAsyncPipeTest, ClosingPublisherWithException) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     auto [generator, pipe] =
         folly::coro::BoundedAsyncPipe<int>::create(/* tokens */ 2);
 

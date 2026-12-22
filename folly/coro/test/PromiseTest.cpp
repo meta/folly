@@ -170,10 +170,10 @@ CO_TEST(PromiseTest, ImmediateWithExceptionVoid) {
 
 CO_TEST(PromiseTest, SuspendValue) {
   auto [this_promise, this_future] = coro::makePromiseContract<int>();
-  auto waiter = [](auto future) -> coro::Task<int> {
+  auto waiter = [](auto future) -> coro::movable_task<int> {
     co_return co_await std::move(future);
   }(std::move(this_future));
-  auto fulfiller = [](auto promise) -> coro::Task<> {
+  auto fulfiller = [](auto promise) -> coro::movable_task<> {
     EXPECT_TRUE(promise.trySetValue(42));
     co_return;
   }(std::move(this_promise));
@@ -186,10 +186,10 @@ CO_TEST(PromiseTest, SuspendValue) {
 
 CO_TEST(PromiseTest, SuspendException) {
   auto [this_promise, this_future] = coro::makePromiseContract<int>();
-  auto waiter = [](auto future) -> coro::Task<int> {
+  auto waiter = [](auto future) -> coro::movable_task<int> {
     co_return co_await std::move(future);
   }(std::move(this_future));
-  auto fulfiller = [](auto promise) -> coro::Task<> {
+  auto fulfiller = [](auto promise) -> coro::movable_task<> {
     EXPECT_TRUE(promise.trySetException(std::logic_error("")));
     co_return;
   }(std::move(this_promise));
@@ -235,10 +235,10 @@ CO_TEST(PromiseTest, SuspendCancel) {
   bool cancelled = false;
   CancellationCallback cb{
       promise.getCancellationToken(), [&] { cancelled = true; }};
-  auto waiter = [](auto future) -> coro::Task<int> {
+  auto waiter = [](auto future) -> coro::movable_task<int> {
     co_return co_await std::move(future);
   }(co_withCancellation(cs.getToken(), std::move(this_future)));
-  auto fulfiller = [](auto cs) -> coro::Task<> {
+  auto fulfiller = [](auto cs) -> coro::movable_task<> {
     cs.requestCancellation();
     co_return;
   }(cs);
@@ -263,10 +263,10 @@ CO_TEST(PromiseTest, ImmediateBreakPromise) {
 
 CO_TEST(PromiseTest, SuspendBreakPromise) {
   auto [this_promise, this_future] = coro::makePromiseContract<int>();
-  auto waiter = [](auto future) -> coro::Task<int> {
+  auto waiter = [](auto future) -> coro::movable_task<int> {
     co_return co_await std::move(future);
   }(std::move(this_future));
-  auto fulfiller = [](auto promise) -> coro::Task<> {
+  auto fulfiller = [](auto promise) -> coro::movable_task<> {
     (void)promise;
     co_return;
   }(std::move(this_promise));

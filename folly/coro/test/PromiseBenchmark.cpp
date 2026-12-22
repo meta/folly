@@ -86,10 +86,10 @@ BENCHMARK_COUNTERS(CoroFutureSuspend, counters, iters) {
 
   for (std::size_t i = 0; i < iters; ++i) {
     auto [this_promise, this_future] = folly::coro::makePromiseContract<int>();
-    auto waiter = [](auto future) -> folly::coro::Task<int> {
+    auto waiter = [](auto future) -> folly::coro::movable_task<int> {
       co_return co_await std::move(future);
     }(std::move(this_future));
-    auto fulfiller = [](auto promise) -> folly::coro::Task<> {
+    auto fulfiller = [](auto promise) -> folly::coro::movable_task<> {
       promise.setValue(42);
       co_return;
     }(std::move(this_promise));
@@ -107,10 +107,10 @@ BENCHMARK_COUNTERS(FuturesFutureSuspend, counters, iters) {
 
   for (std::size_t i = 0; i < iters; ++i) {
     auto [this_promise, this_future] = folly::makePromiseContract<int>();
-    auto waiter = [](auto future) -> folly::coro::Task<int> {
+    auto waiter = [](auto future) -> folly::coro::movable_task<int> {
       co_return co_await std::move(future);
     }(std::move(this_future));
-    auto fulfiller = [](auto promise) -> folly::coro::Task<> {
+    auto fulfiller = [](auto promise) -> folly::coro::movable_task<> {
       promise.setValue(42);
       co_return;
     }(std::move(this_promise));

@@ -39,7 +39,7 @@ TEST_F(AsyncScopeTest, ConstructDestruct) {
 
 CO_TEST_F(AsyncScopeTest, AddAndJoin) {
   std::atomic<int> count = 0;
-  auto makeTask = [&]() -> folly::coro::Task<> {
+  auto makeTask = [&]() -> folly::coro::movable_task<> {
     ++count;
     co_return;
   };
@@ -60,12 +60,12 @@ CO_TEST_F(AsyncScopeTest, StartChildTasksAfterCleanupStarted) {
   bool childFinished = false;
   auto executor = co_await folly::coro::co_current_executor;
 
-  auto childTask = [&]() -> folly::coro::Task<> {
+  auto childTask = [&]() -> folly::coro::movable_task<> {
     co_await folly::coro::co_reschedule_on_current_executor;
     childFinished = true;
   };
 
-  auto parentTask = [&]() -> folly::coro::Task<> {
+  auto parentTask = [&]() -> folly::coro::movable_task<> {
     co_await baton;
     scope.add(co_withExecutor(executor, childTask()));
   };
@@ -73,7 +73,7 @@ CO_TEST_F(AsyncScopeTest, StartChildTasksAfterCleanupStarted) {
   scope.add(co_withExecutor(executor, parentTask()));
 
   co_await folly::coro::collectAll(
-      scope.joinAsync(), [&]() -> folly::coro::Task<> {
+      scope.joinAsync(), [&]() -> folly::coro::movable_task<> {
         baton.post();
         co_return;
       }());
@@ -84,7 +84,7 @@ CO_TEST_F(AsyncScopeTest, StartChildTasksAfterCleanupStarted) {
 CO_TEST_F(AsyncScopeTest, QueryRemainingCount) {
   folly::coro::Baton baton;
 
-  auto makeTask = [&]() -> folly::coro::Task<> { co_await baton; };
+  auto makeTask = [&]() -> folly::coro::movable_task<> { co_await baton; };
   auto executor = co_await folly::coro::co_current_executor;
 
   folly::coro::AsyncScope scope;
@@ -105,14 +105,14 @@ CO_TEST_F(AsyncScopeTest, QueryRemainingCountAfterJoined) {
   folly::coro::AsyncScope scope;
   folly::coro::Baton baton;
 
-  auto makeTask = [&]() -> folly::coro::Task<> { co_await baton; };
+  auto makeTask = [&]() -> folly::coro::movable_task<> { co_await baton; };
   auto executor = co_await folly::coro::co_current_executor;
   scope.add(co_withExecutor(executor, makeTask()));
 
   EXPECT_EQ(scope.remaining(), 1);
 
   folly::coro::Baton validateBaton;
-  auto validateTask = [&]() -> folly::coro::Task<> {
+  auto validateTask = [&]() -> folly::coro::movable_task<> {
     EXPECT_EQ(scope.remaining(), 1);
     validateBaton.post();
     // sleep for scope.joinAsync() to get called.
@@ -127,9 +127,9 @@ CO_TEST_F(AsyncScopeTest, QueryRemainingCountAfterJoined) {
 }
 
 namespace {
-folly::coro::Task<> crash() {
+folly::coro::movable_task<> crash() {
   folly::coro::AsyncScope scope{false};
-  auto makeTask = [&]() -> folly::coro::Task<> {
+  auto makeTask = [&]() -> folly::coro::movable_task<> {
     // sleep to force yielding
     co_await folly::coro::sleep(std::chrono::milliseconds(100));
     throw std::runtime_error("Computer says no");
@@ -146,7 +146,7 @@ CO_TEST_F(AsyncScopeTest, DontThrowOnJoin) {
 
 CO_TEST_F(AsyncScopeTest, ThrowOnJoin) {
   folly::coro::AsyncScope scope{true};
-  auto makeTask = [&]() -> folly::coro::Task<> {
+  auto makeTask = [&]() -> folly::coro::movable_task<> {
     // sleep to force yielding
     co_await folly::coro::sleep(std::chrono::milliseconds(100));
     throw std::runtime_error("Computer says no");
@@ -165,7 +165,7 @@ TEST_F(CancellableAsyncScopeTest, ConstructDestruct) {
 
 CO_TEST_F(CancellableAsyncScopeTest, AddAndJoin) {
   std::atomic<int> count = 0;
-  auto makeTask = [&]() -> folly::coro::Task<> {
+  auto makeTask = [&]() -> folly::coro::movable_task<> {
     ++count;
     co_return;
   };
@@ -188,12 +188,12 @@ CO_TEST_F(CancellableAsyncScopeTest, StartChildTasksAfterCleanupStarted) {
   bool childFinished = false;
   auto executor = co_await folly::coro::co_current_executor;
 
-  auto childTask = [&]() -> folly::coro::Task<> {
+  auto childTask = [&]() -> folly::coro::movable_task<> {
     co_await folly::coro::co_reschedule_on_current_executor;
     childFinished = true;
   };
 
-  auto parentTask = [&]() -> folly::coro::Task<> {
+  auto parentTask = [&]() -> folly::coro::movable_task<> {
     co_await baton;
     scope.add(co_withExecutor(executor, childTask()));
   };
@@ -201,7 +201,7 @@ CO_TEST_F(CancellableAsyncScopeTest, StartChildTasksAfterCleanupStarted) {
   scope.add(co_withExecutor(executor, parentTask()));
 
   co_await folly::coro::collectAll(
-      scope.joinAsync(), [&]() -> folly::coro::Task<> {
+      scope.joinAsync(), [&]() -> folly::coro::movable_task<> {
         baton.post();
         co_return;
       }());
@@ -212,7 +212,7 @@ CO_TEST_F(CancellableAsyncScopeTest, StartChildTasksAfterCleanupStarted) {
 CO_TEST_F(CancellableAsyncScopeTest, QueryRemainingCount) {
   folly::coro::Baton baton;
 
-  auto makeTask = [&]() -> folly::coro::Task<> { co_await baton; };
+  auto makeTask = [&]() -> folly::coro::movable_task<> { co_await baton; };
   auto executor = co_await folly::coro::co_current_executor;
 
   folly::coro::CancellableAsyncScope scope;
@@ -232,7 +232,7 @@ CO_TEST_F(CancellableAsyncScopeTest, QueryRemainingCount) {
 CO_TEST_F(CancellableAsyncScopeTest, QueryIsCancellationRequested) {
   using namespace std::chrono_literals;
 
-  auto makeTask = [&]() -> folly::coro::Task<> {
+  auto makeTask = [&]() -> folly::coro::movable_task<> {
     while (true) {
       co_await folly::coro::sleep(500s);
     }
@@ -307,7 +307,7 @@ CO_TEST_F(CancellableAsyncScopeTest, QueryIsCancellationRequested) {
 CO_TEST_F(CancellableAsyncScopeTest, CancelSuspendedWork) {
   using namespace std::chrono_literals;
 
-  auto makeTask = [&]() -> folly::coro::Task<> {
+  auto makeTask = [&]() -> folly::coro::movable_task<> {
     co_await folly::coro::sleep(300s);
   };
 
@@ -356,7 +356,7 @@ CO_TEST_F(CancellableAsyncScopeTest, CancelSuspendedWork) {
 CO_TEST_F(CancellableAsyncScopeTest, CancelSuspendedWorkCoSchedule) {
   using namespace std::chrono_literals;
 
-  auto makeTask = [&]() -> folly::coro::Task<> {
+  auto makeTask = [&]() -> folly::coro::movable_task<> {
     co_await folly::coro::sleep(300s);
   };
 

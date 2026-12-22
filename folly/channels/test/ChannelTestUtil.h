@@ -75,7 +75,7 @@ class ChannelConsumerBase {
         .start();
   }
 
-  folly::coro::Task<void> processValuesCoro(Receiver<TValue> receiver) {
+  folly::coro::movable_task<void> processValuesCoro(Receiver<TValue> receiver) {
     if (mode_ == ConsumptionMode::CoroWithTry ||
         mode_ == ConsumptionMode::CoroWithoutTry) {
       do {
@@ -107,7 +107,7 @@ class ChannelConsumerBase {
       auto callbackHandle = consumeChannelWithCallback(
           std::move(receiver),
           getExecutor(),
-          [=, this](Try<TValue> resultTry) -> folly::coro::Task<bool> {
+          [=, this](Try<TValue> resultTry) -> folly::coro::movable_task<bool> {
             onNext(std::move(resultTry));
             co_return co_await folly::coro::detachOnCancel(
                 continueConsuming_.getSemiFuture());
@@ -203,7 +203,8 @@ class StressTestProducer {
         [=,
          this,
          sender = std::move(sender),
-         ex = std::move(closeException)]() mutable -> folly::coro::Task<void> {
+         ex = std::move(
+             closeException)]() mutable -> folly::coro::movable_task<void> {
           for (int i = 1; !stopped_.load(std::memory_order_relaxed); i++) {
             if (i % 1000 == 0) {
               co_await folly::coro::sleep(std::chrono::milliseconds(100));

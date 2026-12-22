@@ -95,7 +95,7 @@ TEST(RequestContextTest, Main) {
 
   // Main coroutine of the test. Awaits on various things and checks that
   // request context was preserved/unpreserved when expected.
-  auto task = [&]() -> folly::coro::Task<void> {
+  auto task = [&]() -> folly::coro::movable_task<void> {
     EXPECT_EQ(getTag(), 1);
     clearTag();
     setTag(2);
@@ -122,7 +122,7 @@ TEST(RequestContextTest, Main) {
     EXPECT_EQ(getTag(), 2);
 
     // blockingWait.
-    folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+    folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
       co_await folly::coro::co_reschedule_on_current_executor;
       co_return;
     }());
@@ -135,7 +135,7 @@ TEST(RequestContextTest, Main) {
 
     // Task that doesn't suspend. If it changes request context before
     // returning, the change is propagated to us.
-    v = co_await []() -> folly::coro::Task<int> {
+    v = co_await []() -> folly::coro::movable_task<int> {
       EXPECT_EQ(getTag(), 2);
       folly::RequestContext::create();
       setTag(3);
@@ -146,7 +146,7 @@ TEST(RequestContextTest, Main) {
     EXPECT_EQ(getTag(), 3);
 
     // Task that suspends. Same as above, request context gets out.
-    v = co_await [&]() -> folly::coro::Task<int> {
+    v = co_await [&]() -> folly::coro::movable_task<int> {
       EXPECT_EQ(getTag(), 3);
       folly::RequestContext::create();
       EXPECT_EQ(getTag(), -1);
@@ -239,7 +239,7 @@ TEST(RequestContextTest, AsyncScopeJoinKeepsJoinerContext) {
   folly::coro::Baton baton;
 
   // A scoped task that finishes after the join began, under its own context.
-  auto scopedTask = [&]() -> folly::coro::Task<void> {
+  auto scopedTask = [&]() -> folly::coro::movable_task<void> {
     co_await baton;
     EXPECT_EQ(getTag(), 1);
   };
@@ -250,7 +250,7 @@ TEST(RequestContextTest, AsyncScopeJoinKeepsJoinerContext) {
   }
 
   // The joiner, which that task's end resumes.
-  auto join = [&]() -> folly::coro::Task<void> {
+  auto join = [&]() -> folly::coro::movable_task<void> {
     EXPECT_EQ(getTag(), 2);
     co_await scope.joinAsync();
     EXPECT_EQ(getTag(), 2);

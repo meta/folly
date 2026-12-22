@@ -35,7 +35,7 @@ CO_TEST_F(SleepTest, Basic) {
 
   size_t sleepCompletedCount = 0;
 
-  auto func = [&]() -> folly::coro::Task<> {
+  auto func = [&]() -> folly::coro::movable_task<> {
     while (true) {
       co_await folly::coro::sleep(kSleepDuration, &manualTimekeeper);
       ++sleepCompletedCount;

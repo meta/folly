@@ -38,7 +38,7 @@ using namespace folly::coro;
 class AsyncStackTest : public testing::Test {};
 
 TEST_F(AsyncStackTest, SimpleStackTrace) {
-  blockingWait([&]() -> Task<void> {
+  blockingWait([&]() -> movable_task<void> {
     auto trace = co_await co_current_async_stack_trace;
     // [0] - current coroutine IP
     // [1] - BlockingWaitTask IP
@@ -74,7 +74,8 @@ CO_TEST(AsyncStackMetadataTest, MetadataAssociatesWithVisibleWrappers) {
     // addInnerMetadata [metadata 111]
     // `capture()` is the inner wrapper's child, so its saved return address is
     // the entry that carries 222.
-    FOLLY_NOINLINE static auto capture() -> Task<CapturedNestedMetadataTrace> {
+    FOLLY_NOINLINE static auto capture()
+        -> movable_task<CapturedNestedMetadataTrace> {
       auto& childFrame =
           co_await folly::coro::detail::co_current_async_stack_frame;
       co_return CapturedNestedMetadataTrace{
@@ -84,7 +85,7 @@ CO_TEST(AsyncStackMetadataTest, MetadataAssociatesWithVisibleWrappers) {
     }
 
     FOLLY_NOINLINE static auto addInnerMetadata()
-        -> Task<CapturedNestedMetadataTrace> {
+        -> movable_task<CapturedNestedMetadataTrace> {
       co_return co_await co_withMetadata(222, capture());
     }
   };
@@ -103,9 +104,9 @@ CO_TEST(AsyncStackMetadataTest, MetadataAssociatesWithVisibleWrappers) {
 #endif // FOLLY_HAS_ASYNC_STACK_METADATA
 
 TEST_F(AsyncStackTest, NestedStackTrace) {
-  blockingWait([]() -> Task<void> { // Coroutine 1
-    co_await []() -> Task<void> { // Coroutine 2
-      co_await []() -> Task<void> { // Coroutine 3
+  blockingWait([]() -> movable_task<void> { // Coroutine 1
+    co_await []() -> movable_task<void> { // Coroutine 2
+      co_await []() -> movable_task<void> { // Coroutine 3
         auto trace = co_await co_current_async_stack_trace;
         // [0] - Coroutine 3 IP
         // [1] - Coroutine 2 IP
@@ -126,9 +127,9 @@ TEST_F(AsyncStackTest, NestedStackTrace) {
 }
 
 TEST_F(AsyncStackTest, CollectAll) {
-  blockingWait([]() -> Task<void> { // Coroutine 1
+  blockingWait([]() -> movable_task<void> { // Coroutine 1
     folly::coro::Baton b;
-    auto makeTask = [&]() -> Task<std::vector<std::uintptr_t>> {
+    auto makeTask = [&]() -> movable_task<std::vector<std::uintptr_t>> {
       co_return co_await co_current_async_stack_trace;
     };
 
@@ -222,12 +223,12 @@ FOLLY_NOINLINE void normalFunction() {
           stack1.begin() + 1, stack1.end(), stack2.begin() + 1, stack2.end()));
 }
 
-folly::coro::Task<void> coro1() {
+folly::coro::movable_task<void> coro1() {
   normalFunction();
   co_return;
 }
 
-folly::coro::Task<void> coro2() {
+folly::coro::movable_task<void> coro2() {
   co_await coro1();
 }
 

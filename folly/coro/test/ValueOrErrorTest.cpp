@@ -139,7 +139,7 @@ struct ThrowingMove {
 struct NothrowMove {};
 
 template <typename T>
-using TestAwaiter = detail::ResultAwaiter<TaskWithExecutor<T>>;
+using TestAwaiter = detail::ResultAwaiter<movable_task_with_executor<T>>;
 
 // While it's unclear if anything cares about `await_resume()` `noexcept`
 // discipline, it's easy enough to check.
@@ -183,7 +183,7 @@ CO_TEST(ValueOrErrorTest, coAwaitTryRequiresNoexceptAwait) {
 // would be intercepted at the promise level, before the inner awaitable's
 // `on_stopped` policy could substitute the default value.
 CO_TEST(ValueOrErrorTest, valueOrErrorAroundValueOnlyAwaitable) {
-  auto coStopped = []() -> value_or_fatal<Task<int>, on_stopped<99>> {
+  auto coStopped = []() -> value_or_fatal<movable_task<int>, on_stopped<99>> {
     co_yield co_stopped_may_throw;
     co_return -1;
   };

@@ -95,7 +95,7 @@ CO_TEST(BoundedQueueTest, EnqueueDequeMultiProducer) {
           break;
         }
         folly::coro::blockingWait(
-            [&, next]() mutable -> folly::coro::Task<void> {
+            [&, next]() mutable -> folly::coro::movable_task<void> {
               co_await queue.enqueue(std::move(next));
             }());
       }
@@ -119,7 +119,7 @@ CO_TEST(BoundedQueueTest, EnqueueDequeMultiConsumer) {
   std::vector<std::thread> dequeuers;
   for (int n = 0; n < 5; ++n) {
     dequeuers.emplace_back([&] {
-      folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+      folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
         while (++seen <= 100) {
           co_await queue.dequeue();
         }
@@ -143,22 +143,23 @@ CO_TEST(BoundedQueueTest, EnqueueDequeMPMCWithSingleSlot) {
   std::vector<std::thread> enqueuers;
   for (int n = 0; n < 5; ++n) {
     enqueuers.emplace_back([&] {
-      folly::coro::blockingWait([&]() mutable -> folly::coro::Task<void> {
-        while (true) {
-          int next = i++;
-          if (next >= 100) {
-            break;
-          }
-          co_await queue.enqueue(std::move(next));
-        }
-      }());
+      folly::coro::blockingWait(
+          [&]() mutable -> folly::coro::movable_task<void> {
+            while (true) {
+              int next = i++;
+              if (next >= 100) {
+                break;
+              }
+              co_await queue.enqueue(std::move(next));
+            }
+          }());
     });
   }
 
   std::vector<std::thread> dequeuers;
   for (int n = 0; n < 5; ++n) {
     dequeuers.emplace_back([&] {
-      folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+      folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
         while (++seen <= 100) {
           co_await queue.dequeue();
         }
@@ -193,13 +194,13 @@ CO_TEST(
 CO_TEST(BoundedQueueTest, EnqueueWait) {
   folly::coro::BoundedQueue<int> queue(2);
   co_await folly::coro::collectAll(
-      [&]() -> folly::coro::Task<void> {
+      [&]() -> folly::coro::movable_task<void> {
         for (int i = 0; i < 100; i++) {
           auto val = i;
           co_await queue.enqueue(std::move(val));
         }
       }(),
-      [&]() -> folly::coro::Task<void> {
+      [&]() -> folly::coro::movable_task<void> {
         for (int i = 0; i < 100; i++) {
           int val = co_await queue.dequeue();
           EXPECT_EQ(val, i);
@@ -210,13 +211,13 @@ CO_TEST(BoundedQueueTest, EnqueueWait) {
 CO_TEST(BoundedQueueTest, DequeueWait) {
   folly::coro::BoundedQueue<int> queue(2);
   co_await folly::coro::collectAll(
-      [&]() -> folly::coro::Task<void> {
+      [&]() -> folly::coro::movable_task<void> {
         for (int i = 0; i < 100; i++) {
           auto val = i;
           co_await queue.enqueue(std::move(val));
         }
       }(),
-      [&]() -> folly::coro::Task<void> {
+      [&]() -> folly::coro::movable_task<void> {
         for (int i = 0; i < 100; i++) {
           int val = co_await queue.dequeue();
           EXPECT_EQ(val, i);
@@ -308,7 +309,7 @@ TEST(BoundedQueueTest, UnorderedDequeueCompletion) {
 }
 
 TEST(BoundedQueueTest, TryDequeueFor) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     folly::coro::BoundedQueue<int> queue(2);
 
     EXPECT_THROW(
@@ -319,11 +320,11 @@ TEST(BoundedQueueTest, TryDequeueFor) {
     EXPECT_EQ(val, 42);
 
     co_await folly::coro::collectAll(
-        [&]() -> folly::coro::Task<void> {
+        [&]() -> folly::coro::movable_task<void> {
           co_await folly::coro::co_reschedule_on_current_executor;
           co_await queue.enqueue(43);
         }(),
-        [&]() -> folly::coro::Task<void> {
+        [&]() -> folly::coro::movable_task<void> {
           EXPECT_TRUE(queue.empty());
           val = co_await queue.co_try_dequeue_for(1h);
           EXPECT_EQ(val, 43);
@@ -331,11 +332,11 @@ TEST(BoundedQueueTest, TryDequeueFor) {
 
     folly::CancellationSource cancelSource;
     co_await folly::coro::collectAll(
-        [&]() -> folly::coro::Task<void> {
+        [&]() -> folly::coro::movable_task<void> {
           co_await folly::coro::co_reschedule_on_current_executor;
           cancelSource.requestCancellation();
         }(),
-        [&]() -> folly::coro::Task<void> {
+        [&]() -> folly::coro::movable_task<void> {
           EXPECT_THROW(
               (co_await folly::coro::co_withCancellation(
                   cancelSource.getToken(), queue.co_try_dequeue_for(1h))),

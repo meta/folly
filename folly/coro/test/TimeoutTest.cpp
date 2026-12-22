@@ -65,7 +65,7 @@ static_assert(std::is_same_v<
 // Passing a `Timekeeper` pointer changes the safety
 static_assert(
     std::is_same_v<
-        Task<int>,
+        movable_task<int>,
         decltype(timeout(
             FOLLY_DECLVAL(value_task<int>), 1s, FOLLY_DECLVAL(Timekeeper*)))>);
 static_assert(
@@ -103,18 +103,19 @@ using TimeoutTestTypes = ::testing::Types<Timeout, TimeoutNoDiscard>;
 TYPED_TEST_SUITE(TimeoutFixture, TimeoutTestTypes);
 
 TYPED_TEST(TimeoutFixture, CompletesSynchronously) {
-  coro::blockingWait([&fn = this->fn]() -> coro::Task<> {
+  coro::blockingWait([&fn = this->fn]() -> coro::movable_task<> {
     // Completing synchronously with void
-    co_await fn([]() -> coro::Task<void> { co_return; }(), 1s);
+    co_await fn([]() -> coro::movable_task<void> { co_return; }(), 1s);
 
     // Completing synchronously with a value.
 
-    auto result = co_await fn([]() -> coro::Task<int> { co_return 42; }(), 1s);
+    auto result =
+        co_await fn([]() -> coro::movable_task<int> { co_return 42; }(), 1s);
     EXPECT_EQ(42, result);
 
     // Test that it handles failing synchronously
     auto tryResult = co_await coro::co_awaitTry(fn(
-        [&]() -> coro::Task<int> {
+        [&]() -> coro::movable_task<int> {
           if (true) {
             throw std::runtime_error{"bad value"};
           }
@@ -126,10 +127,10 @@ TYPED_TEST(TimeoutFixture, CompletesSynchronously) {
 }
 
 TYPED_TEST(TimeoutFixture, CompletesWithinTimeout) {
-  coro::blockingWait([&fn = this->fn]() -> coro::Task<> {
+  coro::blockingWait([&fn = this->fn]() -> coro::movable_task<> {
     // Completing synchronously with void
     co_await fn(
-        []() -> coro::Task<void> {
+        []() -> coro::movable_task<void> {
           co_await coro::sleep(1ms);
           co_return;
         }(),
@@ -137,7 +138,7 @@ TYPED_TEST(TimeoutFixture, CompletesWithinTimeout) {
 
     // Completing synchronously with a value.
     auto result = co_await fn(
-        []() -> coro::Task<int> {
+        []() -> coro::movable_task<int> {
           co_await coro::sleep(1ms);
           co_return 42;
         }(),
@@ -146,7 +147,7 @@ TYPED_TEST(TimeoutFixture, CompletesWithinTimeout) {
 
     // Test that it handles failing synchronously
     auto tryResult = co_await coro::co_awaitTry(fn(
-        [&]() -> coro::Task<int> {
+        [&]() -> coro::movable_task<int> {
           co_await coro::sleep(1ms);
           if (true) {
             throw std::runtime_error{"bad value"};
@@ -159,9 +160,9 @@ TYPED_TEST(TimeoutFixture, CompletesWithinTimeout) {
 }
 
 TEST(TimeoutNoDiscard, ResultOnTimeout) {
-  coro::blockingWait([]() -> coro::Task<> {
+  coro::blockingWait([]() -> coro::movable_task<> {
     co_await coro::timeoutNoDiscard(
-        []() -> coro::Task<void> {
+        []() -> coro::movable_task<void> {
           co_await coro::sleepReturnEarlyOnCancel(10s);
           EXPECT_TRUE((co_await coro::co_current_cancellation_token)
                           .isCancellationRequested());
@@ -170,7 +171,7 @@ TEST(TimeoutNoDiscard, ResultOnTimeout) {
         1ms);
 
     auto result = co_await coro::timeoutNoDiscard(
-        []() -> coro::Task<int> {
+        []() -> coro::movable_task<int> {
           co_await coro::sleepReturnEarlyOnCancel(10s);
           EXPECT_TRUE((co_await coro::co_current_cancellation_token)
                           .isCancellationRequested());
@@ -182,7 +183,7 @@ TEST(TimeoutNoDiscard, ResultOnTimeout) {
     struct sentinel : public std::exception {};
     auto tryResult = co_await coro::co_awaitTry(
         coro::timeoutNoDiscard(
-            [&]() -> coro::Task<int> {
+            [&]() -> coro::movable_task<int> {
               co_await coro::sleepReturnEarlyOnCancel(10s);
               EXPECT_TRUE((co_await coro::co_current_cancellation_token)
                               .isCancellationRequested());
@@ -195,11 +196,11 @@ TEST(TimeoutNoDiscard, ResultOnTimeout) {
 
 TYPED_TEST(TimeoutFixture, TimeoutElapsed) {
   using ExType = typename decltype(this->fn)::ExType;
-  coro::blockingWait([&fn = this->fn]() -> coro::Task<> {
+  coro::blockingWait([&fn = this->fn]() -> coro::movable_task<> {
     // Completing synchronously with void
     auto start = std::chrono::steady_clock::now();
     folly::Try<void> voidResult = co_await coro::co_awaitTry(fn(
-        []() -> coro::Task<void> {
+        []() -> coro::movable_task<void> {
           co_await coro::sleep(1s);
           EXPECT_TRUE((co_await coro::co_current_cancellation_token)
                           .isCancellationRequested());
@@ -213,7 +214,7 @@ TYPED_TEST(TimeoutFixture, TimeoutElapsed) {
     // Completing synchronously with a value.
     start = std::chrono::steady_clock::now();
     auto result = co_await coro::co_awaitTry(fn(
-        []() -> coro::Task<int> {
+        []() -> coro::movable_task<int> {
           co_await coro::sleep(1s);
           EXPECT_TRUE((co_await coro::co_current_cancellation_token)
                           .isCancellationRequested());
@@ -227,7 +228,7 @@ TYPED_TEST(TimeoutFixture, TimeoutElapsed) {
     // Test that it handles failing synchronously
     start = std::chrono::steady_clock::now();
     auto failResult = co_await coro::co_awaitTry(fn(
-        [&]() -> coro::Task<int> {
+        [&]() -> coro::movable_task<int> {
           co_await coro::sleep(1s);
           EXPECT_TRUE((co_await coro::co_current_cancellation_token)
                           .isCancellationRequested());
@@ -244,7 +245,7 @@ TYPED_TEST(TimeoutFixture, TimeoutElapsed) {
 }
 
 TYPED_TEST(TimeoutFixture, CancelParent) {
-  coro::blockingWait([&fn = this->fn]() -> coro::Task<> {
+  coro::blockingWait([&fn = this->fn]() -> coro::movable_task<> {
     CancellationSource cancelSource;
 
     auto start = std::chrono::steady_clock::now();
@@ -253,12 +254,12 @@ TYPED_TEST(TimeoutFixture, CancelParent) {
         coro::co_withCancellation(
             cancelSource.getToken(),
             fn(
-                []() -> coro::Task<bool> {
+                []() -> coro::movable_task<bool> {
                   auto result = co_await coro::co_awaitTry(coro::sleep(5s));
                   co_return result.template hasException<OperationCancelled>();
                 }(),
                 10s)),
-        [&]() -> coro::Task<void> {
+        [&]() -> coro::movable_task<void> {
           cancelSource.requestCancellation();
           co_return;
         }());
@@ -271,7 +272,7 @@ TYPED_TEST(TimeoutFixture, CancelParent) {
 }
 
 TYPED_TEST(TimeoutFixture, AsyncGenerator) {
-  coro::blockingWait([&fn = this->fn]() -> coro::Task<> {
+  coro::blockingWait([&fn = this->fn]() -> coro::movable_task<> {
     // Completing synchronously with a value.
     auto result = co_await fn(
         []() -> coro::AsyncGenerator<int> { co_yield 42; }().next(), 1s);
@@ -299,9 +300,9 @@ TYPED_TEST(TimeoutFixture, RequestContextInCancellationCallback) {
   ASSERT_TRUE(ctx);
 
   bool cancelled = false;
-  coro::blockingWait([&, &fn = this->fn]() -> coro::Task<> {
+  coro::blockingWait([&, &fn = this->fn]() -> coro::movable_task<> {
     co_await coro::co_awaitTry(fn(
-        [&]() -> coro::Task<void> {
+        [&]() -> coro::movable_task<void> {
           CancellationCallback cb{
               co_await coro::co_current_cancellation_token, [&] {
                 EXPECT_EQ(folly::RequestContext::try_get(), ctx);
@@ -315,10 +316,11 @@ TYPED_TEST(TimeoutFixture, RequestContextInCancellationCallback) {
 }
 
 TYPED_TEST(TimeoutFixture, TimeoutTaskType) {
-  coro::blockingWait([&fn = this->fn]() -> coro::Task<> {
+  coro::blockingWait([&fn = this->fn]() -> coro::movable_task<> {
     // timeout(Task) -> Task
-    auto five = []() -> coro::Task<int> { co_return 5; };
-    static_assert(std::is_same_v<decltype(fn(five(), 1s)), coro::Task<int>>);
+    auto five = []() -> coro::movable_task<int> { co_return 5; };
+    static_assert(
+        std::is_same_v<decltype(fn(five(), 1s)), coro::movable_task<int>>);
     EXPECT_EQ(5, co_await fn(five(), 1s));
 
     // timeout(now_task) -> now_task

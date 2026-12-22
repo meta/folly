@@ -36,12 +36,13 @@ CO_TEST_F(QueueRunnerTest, example) {
   std::vector<size_t> nums;
   for (size_t i = 0; i < 10; ++i) {
     co_await folly::coro::co_reschedule_on_current_executor;
-    queue.add(folly::coro::co_invoke([&nums, i]() -> folly::coro::Task<> {
-      for (size_t j = 0; j < 10; ++j) {
-        co_await folly::coro::co_reschedule_on_current_executor;
-        nums.push_back(i);
-      }
-    }));
+    queue.add(
+        folly::coro::co_invoke([&nums, i]() -> folly::coro::movable_task<> {
+          for (size_t j = 0; j < 10; ++j) {
+            co_await folly::coro::co_reschedule_on_current_executor;
+            nums.push_back(i);
+          }
+        }));
   }
   co_await folly::coro::co_reschedule_on_current_executor;
   queue.done();

@@ -244,8 +244,8 @@ TEST(Channel, CancelNextWithoutClose) {
           folly::coro::co_withCancellation(
               cancelSource.getToken(),
               folly::coro::co_invoke(
-                  [&receiver_2 =
-                       receiver]() -> folly::coro::Task<std::optional<int>> {
+                  [&receiver_2 = receiver]()
+                      -> folly::coro::movable_task<std::optional<int>> {
                     co_return co_await receiver_2.next(
                         false /* closeOnCancel */);
                   })))
@@ -323,7 +323,7 @@ TEST(Channel, BufferedThenWaitingReadPreservesRequestContext) {
   folly::RequestContextScopeGuard requestContext;
   auto consumerContext = folly::RequestContext::saveContext();
   std::vector<int> receivedValues;
-  auto consume = [&]() -> folly::coro::Task<void> {
+  auto consume = [&]() -> folly::coro::movable_task<void> {
     while (auto value = co_await receiver.next()) {
       EXPECT_EQ(folly::RequestContext::try_get(), consumerContext.get());
       receivedValues.push_back(*value);

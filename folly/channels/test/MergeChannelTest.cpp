@@ -120,7 +120,7 @@ class MergeChannelFixture : public Test {
         std::move(receiver),
         &executor_,
         [=, this](Try<MergeChannelEvent<std::string, int>> resultTry)
-            -> folly::coro::Task<bool> {
+            -> folly::coro::movable_task<bool> {
           if (resultTry.hasValue()) {
             std::visit(
                 [](const auto& eventType) {

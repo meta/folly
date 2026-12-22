@@ -42,7 +42,7 @@ class FanoutSenderFixture : public Test {
         std::move(receiver),
         &executor_,
         [cbk = std::move(callback)](
-            Try<int> resultTry) mutable -> folly::coro::Task<bool> {
+            Try<int> resultTry) mutable -> folly::coro::movable_task<bool> {
           (*cbk)(std::move(resultTry));
           co_return true;
         });

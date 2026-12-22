@@ -96,16 +96,16 @@ namespace {
   throw std::runtime_error("test ex");
 }
 
-FOLLY_NOINLINE folly::coro::Task<void> co_funcC() {
+FOLLY_NOINLINE folly::coro::movable_task<void> co_funcC() {
   funcD();
   co_return;
 }
 
-FOLLY_NOINLINE folly::coro::Task<void> co_funcB() {
+FOLLY_NOINLINE folly::coro::movable_task<void> co_funcB() {
   co_await co_funcC();
 }
 
-FOLLY_NOINLINE folly::coro::Task<void> co_funcA() {
+FOLLY_NOINLINE folly::coro::movable_task<void> co_funcA() {
   co_await co_funcB();
 }
 

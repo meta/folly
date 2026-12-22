@@ -40,21 +40,23 @@ namespace {
 class Foo {
  public:
   virtual ~Foo() = default;
-  virtual folly::coro::Task<std::vector<std::string>> getValues() = 0;
+  virtual folly::coro::movable_task<std::vector<std::string>> getValues() = 0;
 
-  virtual folly::coro::Task<std::string> getString() = 0;
-  virtual folly::coro::Task<std::string> getStringArg(std::string) = 0;
+  virtual folly::coro::movable_task<std::string> getString() = 0;
+  virtual folly::coro::movable_task<std::string> getStringArg(std::string) = 0;
 
-  virtual folly::coro::Task<void> getVoid() = 0;
+  virtual folly::coro::movable_task<void> getVoid() = 0;
 };
 
 class MockFoo : Foo {
  public:
-  MOCK_METHOD(folly::coro::Task<std::vector<std::string>>, getValues, ());
+  MOCK_METHOD(
+      folly::coro::movable_task<std::vector<std::string>>, getValues, ());
 
-  MOCK_METHOD(folly::coro::Task<std::string>, getString, ());
-  MOCK_METHOD(folly::coro::Task<std::string>, getStringArg, (std::string));
-  MOCK_METHOD(folly::coro::Task<void>, getVoid, ());
+  MOCK_METHOD(folly::coro::movable_task<std::string>, getString, ());
+  MOCK_METHOD(
+      folly::coro::movable_task<std::string>, getStringArg, (std::string));
+  MOCK_METHOD(folly::coro::movable_task<void>, getVoid, ());
 };
 
 class ExplicitlyCopyableString : public std::string {
@@ -73,8 +75,8 @@ TEST(CoroGTestHelpers, CoInvokeAvoidsDanglingReferences) {
 
   const std::vector<std::string> values{"1", "2", "3"};
   EXPECT_CALL(mock, getValues())
-      .WillRepeatedly(
-          CoInvoke([&values]() -> folly::coro::Task<std::vector<std::string>> {
+      .WillRepeatedly(CoInvoke(
+          [&values]() -> folly::coro::movable_task<std::vector<std::string>> {
             co_return values;
           }));
 
@@ -90,8 +92,8 @@ TEST(CoroGTestHelpers, CoInvokeWithoutArgsTest) {
   int numCalls = 0;
 
   EXPECT_CALL(mock, getString())
-      .WillRepeatedly(
-          CoInvokeWithoutArgs([&numCalls]() -> folly::coro::Task<std::string> {
+      .WillRepeatedly(CoInvokeWithoutArgs(
+          [&numCalls]() -> folly::coro::movable_task<std::string> {
             if (numCalls++ == 0) {
               co_return "123";
             } else {
@@ -207,8 +209,10 @@ CO_TEST(CoAssertThat, CoAssertThat) {
 
 CO_TEST(CoroGTestHelpers, CoInvokeMemberFunction) {
   struct S {
-    folly::coro::Task<std::string> arg(std::string x) { co_return x + " bar"; }
-    folly::coro::Task<std::string> noArg() { co_return "foo"; }
+    folly::coro::movable_task<std::string> arg(std::string x) {
+      co_return x + " bar";
+    }
+    folly::coro::movable_task<std::string> noArg() { co_return "foo"; }
   } s;
 
   MockFoo mock;
@@ -222,7 +226,7 @@ CO_TEST(CoroGTestHelpers, CoInvokeMemberFunction) {
 
 TEST(CoroGTestHelpers, CoThrowsMatcherBasic) {
   EXPECT_THAT(
-      []() -> folly::coro::Task<void> {
+      []() -> folly::coro::movable_task<void> {
         throw std::runtime_error("test error message");
         co_return;
       }(),
@@ -231,7 +235,7 @@ TEST(CoroGTestHelpers, CoThrowsMatcherBasic) {
 
 TEST(CoroGTestHelpers, CoThrowsMatcherWithExceptionMatcher) {
   EXPECT_THAT(
-      []() -> folly::coro::Task<int> {
+      []() -> folly::coro::movable_task<int> {
         throw std::runtime_error("specific error");
         co_return 42;
       }(),
@@ -241,7 +245,7 @@ TEST(CoroGTestHelpers, CoThrowsMatcherWithExceptionMatcher) {
 
 TEST(CoroGTestHelpers, CoThrowsMessageMatcher) {
   EXPECT_THAT(
-      []() -> folly::coro::Task<void> {
+      []() -> folly::coro::movable_task<void> {
         throw std::runtime_error("database connection failed");
         co_return;
       }(),
@@ -250,7 +254,7 @@ TEST(CoroGTestHelpers, CoThrowsMessageMatcher) {
 
 TEST(CoroGTestHelpers, CoThrowsMessageMatcherExactMatch) {
   EXPECT_THAT(
-      []() -> folly::coro::Task<std::string> {
+      []() -> folly::coro::movable_task<std::string> {
         throw std::invalid_argument("invalid input");
         co_return "never reached";
       }(),
@@ -259,13 +263,13 @@ TEST(CoroGTestHelpers, CoThrowsMessageMatcherExactMatch) {
 
 TEST(CoroGTestHelpers, CoThrowsNoExceptionFails) {
   EXPECT_THAT(
-      []() -> folly::coro::Task<void> { co_return; }(),
+      []() -> folly::coro::movable_task<void> { co_return; }(),
       Not(CoThrows<std::runtime_error>()));
 }
 
 TEST(CoroGTestHelpers, CoThrowsWrongExceptionTypeFails) {
   EXPECT_THAT(
-      []() -> folly::coro::Task<void> {
+      []() -> folly::coro::movable_task<void> {
         throw std::logic_error("wrong type");
         co_return;
       }(),

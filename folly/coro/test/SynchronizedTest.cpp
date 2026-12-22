@@ -25,8 +25,8 @@
 #include <folly/portability/GTest.h>
 
 using folly::coro::Baton;
+using folly::coro::movable_task;
 using folly::coro::Synchronized;
-using folly::coro::Task;
 
 namespace {
 
@@ -78,7 +78,8 @@ TEST_F(SynchronizedTest, ConcurrentReads) {
   int64_t activeReaders = 0;
   for (auto i = 0; i < kNumReaders; i++) {
     auto readTask = counter.withRLock(
-        [&b, &activeReaders](auto /* unused */) mutable -> Task<folly::Unit> {
+        [&b, &activeReaders](
+            auto /* unused */) mutable -> movable_task<folly::Unit> {
           activeReaders++;
           co_await b;
           activeReaders--;
@@ -92,7 +93,7 @@ TEST_F(SynchronizedTest, ConcurrentReads) {
   bool writeComplete = false;
   auto writeTask = counter.withWLock(
       [&writeComplete,
-       &activeReaders](auto /* unused */) mutable -> Task<folly::Unit> {
+       &activeReaders](auto /* unused */) mutable -> movable_task<folly::Unit> {
         EXPECT_EQ(activeReaders, 0);
         writeComplete = true;
         co_return folly::unit;
@@ -119,8 +120,8 @@ TEST_F(SynchronizedTest, ConcurrentReadsWithUnlock) {
   int64_t activeReaders = 0;
   for (auto i = 0; i < kNumReaders; i++) {
     auto readTask = counter.withRLock(
-        [&b1, &b2, &activeReaders](
-            auto counterReadPtr) mutable -> folly::coro::Task<folly::Unit> {
+        [&b1, &b2, &activeReaders](auto counterReadPtr) mutable
+            -> folly::coro::movable_task<folly::Unit> {
           activeReaders++;
           co_await b1;
 
@@ -138,7 +139,7 @@ TEST_F(SynchronizedTest, ConcurrentReadsWithUnlock) {
   bool writeComplete = false;
   auto writeTask = counter.withWLock(
       [&writeComplete](
-          auto /* unused */) mutable -> folly::coro::Task<folly::Unit> {
+          auto /* unused */) mutable -> folly::coro::movable_task<folly::Unit> {
         writeComplete = true;
         co_return folly::unit;
       });
@@ -168,7 +169,7 @@ TEST_F(SynchronizedTest, ThreadSafety) {
   static auto kBumpCount = 10000;
   Synchronized<int64_t> counter = {};
 
-  auto makeTask = [&]() -> Task<void> {
+  auto makeTask = [&]() -> movable_task<void> {
     for (int i = 0; i < kBumpCount; ++i) {
       co_await counter.withWLock([](auto cnt) -> void { (*cnt)++; });
     }

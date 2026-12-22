@@ -95,7 +95,7 @@ void coroLockBenchmark(int iters, size_t numThreads) {
   std::vector<std::thread> threads{numThreads};
   for (auto& t : threads) {
     t = std::thread([&] {
-      folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+      folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
         for (int i = 0; i < iters; ++i) {
           co_await mutex.co_lock();
           mutex.unlock();
@@ -109,7 +109,7 @@ void coroLockBenchmark(int iters, size_t numThreads) {
   }
 }
 
-folly::coro::Task<void> coroStTask(TimedMutex& mutex, unsigned iters) {
+folly::coro::movable_task<void> coroStTask(TimedMutex& mutex, unsigned iters) {
   for (unsigned j = 0; j < iters; ++j) {
     co_await mutex.co_lock();
     mutex.unlock();

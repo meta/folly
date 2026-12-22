@@ -21,7 +21,7 @@
 using namespace ::testing;
 
 namespace {
-folly::coro::Task<int> co_getInt(int x) {
+folly::coro::movable_task<int> co_getInt(int x) {
   co_return x;
 }
 
@@ -60,7 +60,7 @@ template <typename T>
 struct GtestHelpersTypedTest : public ::testing::Test {
   using type = T;
 
-  folly::coro::Task<std::string> type_str() const {
+  folly::coro::movable_task<std::string> type_str() const {
     co_return std::string(folly::demangle(typeid(type).name()));
   }
 };
@@ -72,7 +72,7 @@ template <>
 struct GtestHelpersTypedTest<Foo> : public ::testing::Test {
   using type = Foo;
 
-  folly::coro::Task<std::string> type_str() const { co_return "Foo_x"; }
+  folly::coro::movable_task<std::string> type_str() const { co_return "Foo_x"; }
 };
 
 using CoroTypedTests = ::testing::Types<int, char, Foo>;
@@ -118,7 +118,7 @@ CO_TEST(GtestHelpersTest, testCoAssertNoThrow) {
 }
 
 CO_TEST(GtestHelpersTest, testCoAssertThrow) {
-  constexpr auto co_throwInvalidArgument = []() -> folly::coro::Task<> {
+  constexpr auto co_throwInvalidArgument = []() -> folly::coro::movable_task<> {
     throw std::invalid_argument{""};
   };
   CO_ASSERT_THROW(co_await co_throwInvalidArgument(), std::invalid_argument);

@@ -183,8 +183,8 @@ TEST(AsyncTest, asyncFuture) {
 
 #if FOLLY_HAS_COROUTINES
 TEST(AsyncTest, asyncTask) {
-  auto coroFn =
-      []() -> folly::coro::Task<std::tuple<std::thread::id, bool, bool>> {
+  auto coroFn = []()
+      -> folly::coro::movable_task<std::tuple<std::thread::id, bool, bool>> {
     co_await folly::coro::sleep(std::chrono::milliseconds(1));
     co_return std::make_tuple(
         std::this_thread::get_id(),
@@ -192,7 +192,7 @@ TEST(AsyncTest, asyncTask) {
         onFiber());
   };
 
-  auto voidCoroFn = []() -> folly::coro::Task<void> {
+  auto voidCoroFn = []() -> folly::coro::movable_task<void> {
     co_await folly::coro::sleep(std::chrono::milliseconds(1));
   };
 
@@ -538,7 +538,7 @@ TEST(AsyncStack, coroToFiber) {
   expectStackSize(1, [&]() {
     folly::EventBase evb;
     return folly::coro::blockingWait(
-        [&]() -> folly::coro::Task<std::vector<std::uintptr_t>> {
+        [&]() -> folly::coro::movable_task<std::vector<std::uintptr_t>> {
           // coro
           co_return co_await async::addFiberFuture(
               []() -> async::Async<std::vector<std::uintptr_t>> {
@@ -558,7 +558,7 @@ TEST(AsyncStack, coroToFiber) {
   expectStackSize(5, [&]() {
     folly::EventBase evb;
     return folly::coro::blockingWait(
-        [&]() -> folly::coro::Task<std::vector<std::uintptr_t>> {
+        [&]() -> folly::coro::movable_task<std::vector<std::uintptr_t>> {
           // coro
           auto* cf = currentFrame();
           co_return co_await async::addFiberFuture(

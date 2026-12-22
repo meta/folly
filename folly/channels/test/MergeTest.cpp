@@ -36,7 +36,7 @@ class MergeFixture : public Test {
     return consumeChannelWithCallback(
         std::move(receiver),
         &executor_,
-        [=, this](Try<int> resultTry) -> folly::coro::Task<bool> {
+        [=, this](Try<int> resultTry) -> folly::coro::movable_task<bool> {
           onNext_(std::move(resultTry));
           co_return true;
         });

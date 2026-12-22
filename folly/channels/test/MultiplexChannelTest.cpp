@@ -53,7 +53,7 @@ class MultiplexChannelFixture : public Test {
         std::move(receiver),
         &executor_,
         [cbk = std::move(callback)](
-            Try<T> resultTry) mutable -> folly::coro::Task<bool> {
+            Try<T> resultTry) mutable -> folly::coro::movable_task<bool> {
           (*cbk)(std::move(resultTry));
           co_return true;
         });
@@ -91,7 +91,7 @@ struct TestMultiplexer {
     return executor_;
   }
 
-  folly::coro::Task<std::vector<int>> onNewSubscription(
+  folly::coro::movable_task<std::vector<int>> onNewSubscription(
       std::string key,
       TestContext& subscriptionContext,
       TestSubscriptionArg subscriptionArg) {
@@ -106,7 +106,7 @@ struct TestMultiplexer {
     co_return toVector(subscriptionArg.initialValue);
   }
 
-  folly::coro::Task<void> onInputValue(
+  folly::coro::movable_task<void> onInputValue(
       Try<TestInputValue> inputValue,
       MultiplexedSubscriptions<TestMultiplexer>& subscriptions) {
     for (auto& [key, value] : inputValue.value().values) {
@@ -135,7 +135,7 @@ struct KeysRecordingMultiplexer : TestMultiplexer {
       std::vector<std::string>& keys)
       : TestMultiplexer(std::move(executor)), keys_(&keys) {}
 
-  folly::coro::Task<void> onInputValue(
+  folly::coro::movable_task<void> onInputValue(
       Try<TestInputValue> /* inputValue */,
       MultiplexedSubscriptions<KeysRecordingMultiplexer>& subscriptions) {
     keys_->clear();
@@ -497,12 +497,12 @@ struct TestMultiplexerStress {
     return nullptr; // No rate limiting
   }
 
-  folly::coro::Task<std::vector<int>> onNewSubscription(
+  folly::coro::movable_task<std::vector<int>> onNewSubscription(
       int, NoContext&, NoSubscriptionArg) {
     co_return std::vector<int>(); // No initial values
   }
 
-  folly::coro::Task<void> onInputValue(
+  folly::coro::movable_task<void> onInputValue(
       Try<int> inputValue,
       MultiplexedSubscriptions<TestMultiplexerStress>& subscriptions) {
     if (subscriptions.hasSubscription(inputValue.value() % 3)) {

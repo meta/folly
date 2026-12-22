@@ -32,7 +32,7 @@
 struct SomeError : std::exception {};
 
 BENCHMARK(asyncGeneratorThrowError, iters) {
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     for (size_t iter = 0; iter < iters; ++iter) {
       auto gen = []() -> folly::coro::AsyncGenerator<int> {
         co_yield 42;
@@ -50,7 +50,7 @@ BENCHMARK(asyncGeneratorThrowError, iters) {
 }
 
 BENCHMARK(asyncGeneratorThrowErrorAwaitTry, iters) {
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     for (size_t iter = 0; iter < iters; ++iter) {
       auto gen = []() -> folly::coro::AsyncGenerator<int> {
         co_yield 42;
@@ -68,7 +68,7 @@ BENCHMARK(asyncGeneratorThrowErrorAwaitTry, iters) {
 }
 
 BENCHMARK(asyncGeneratorYieldError, iters) {
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     for (size_t iter = 0; iter < iters; ++iter) {
       auto gen = []() -> folly::coro::AsyncGenerator<int> {
         co_yield 42;
@@ -86,7 +86,7 @@ BENCHMARK(asyncGeneratorYieldError, iters) {
 }
 
 BENCHMARK(asyncGeneratorYieldErrorAwaitTry, iters) {
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     for (size_t iter = 0; iter < iters; ++iter) {
       auto gen = []() -> folly::coro::AsyncGenerator<int> {
         co_yield 42;
@@ -117,7 +117,7 @@ compareToSynchronousGeneratorYieldValues                    4.43ns   225.72M
 */
 
 BENCHMARK(asyncGeneratorYieldValues, iters) {
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     auto gen = [](size_t iters) -> folly::coro::AsyncGenerator<size_t> {
       for (size_t iter = 0; iter < iters; ++iter) {
         co_yield iter;

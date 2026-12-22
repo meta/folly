@@ -45,17 +45,17 @@ void collectAllFutureInline(size_t batchSize) {
   folly::collectAll(std::move(futures)).get();
 }
 
-folly::coro::Task<void> co_doWork() {
+folly::coro::movable_task<void> co_doWork() {
   co_await folly::coro::co_reschedule_on_current_executor;
   doWork();
 }
 
 void collectAllCoro(size_t batchSize) {
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     co_await co_withExecutor(
         &executor,
         folly::coro::collectAllRange(
-            [&]() -> folly::coro::Generator<folly::coro::Task<void>&&> {
+            [&]() -> folly::coro::Generator<folly::coro::movable_task<void>&&> {
               for (size_t i = 0; i < batchSize; ++i) {
                 co_yield co_doWork();
               }

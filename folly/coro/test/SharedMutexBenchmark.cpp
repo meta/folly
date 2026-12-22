@@ -31,7 +31,7 @@ void runBenchmark(double writePercent, size_t numThreads, size_t numTasks) {
   coro::SharedMutex mutex;
   int valueProtected{42};
   std::atomic<bool> go(false);
-  auto task = [&]() -> coro::Task<void> {
+  auto task = [&]() -> coro::movable_task<void> {
     // decide if this will be a writer or reader before start benchmarking
     bool isWrite = (folly::Random::randDouble01() < writePercent);
     while (!go.load()) {

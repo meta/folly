@@ -33,11 +33,11 @@
 
 struct BenchmarkError : std::exception {};
 
-folly::coro::Task<int> succeedingTask(int value) {
+folly::coro::movable_task<int> succeedingTask(int value) {
   co_return value;
 }
 
-folly::coro::Task<int> failingTask() {
+folly::coro::movable_task<int> failingTask() {
   co_yield folly::coro::co_error(BenchmarkError{});
 }
 
@@ -71,7 +71,7 @@ class [[FOLLY_ATTR_CLANG_CORO_AWAIT_ELIDABLE]] WithoutTryAwaitable
   }
 };
 
-using Task = folly::coro::Task<int>;
+using Task = folly::coro::movable_task<int>;
 using TaskWithoutTry = WithoutTryAwaitable<Task>;
 using Awaiter = folly::coro::semi_await_awaitable_t<Task>;
 using AwaiterWithoutTry = folly::coro::semi_await_awaitable_t<TaskWithoutTry>;
@@ -105,7 +105,7 @@ auto makeBenchmarkTask(bool fail, int value) {
 
 template <bool UseTryCatch, size_t Failures, size_t... Indices>
 void benchmarkCollectAllTry(size_t iters, std::index_sequence<Indices...>) {
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     for (size_t iter = 0; iter < iters; ++iter) {
       auto results = co_await folly::coro::collectAllTry(
           makeBenchmarkTask<UseTryCatch>(Indices < Failures, int(Indices))...);
@@ -160,7 +160,7 @@ template <
     typename IsFailure,
     typename Collect>
 void benchmarkCollectRange(size_t iters, IsFailure isFailure, Collect collect) {
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     for (size_t iter = 0; iter < iters; ++iter) {
       std::vector<decltype(makeBenchmarkTask<UseTryCatch>(false, 0))> tasks;
       tasks.reserve(TaskCount);
@@ -261,7 +261,7 @@ BENCHMARK_DRAW_LINE();
 
 template <bool UseTryCatch, bool Fail>
 void benchmarkSingleTask(size_t iters) {
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     for (size_t iter = 0; iter < iters; ++iter) {
       if constexpr (UseTryCatch) {
         folly::Try<int> result;

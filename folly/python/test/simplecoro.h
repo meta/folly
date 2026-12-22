@@ -32,14 +32,14 @@ namespace folly {
 namespace python {
 namespace test {
 
-inline folly::coro::Task<uint64_t> coro_getValueX5(uint64_t val) {
+inline folly::coro::movable_task<uint64_t> coro_getValueX5(uint64_t val) {
   if (val == 0) {
     throw std::invalid_argument("0 is not allowed");
   }
   co_return val * 5;
 }
 
-inline folly::coro::Task<uint64_t> coro_returnFiveAfterCancelled() {
+inline folly::coro::movable_task<uint64_t> coro_returnFiveAfterCancelled() {
   folly::coro::Baton baton;
   const folly::CancellationToken& ct =
       co_await folly::coro::co_current_cancellation_token;
@@ -48,7 +48,7 @@ inline folly::coro::Task<uint64_t> coro_returnFiveAfterCancelled() {
   co_return 5;
 }
 
-inline coro::Task<uint64_t> coro_sleepThenEcho(
+inline coro::movable_task<uint64_t> coro_sleepThenEcho(
     uint32_t sleepMs, uint64_t echoVal) {
   co_await folly::futures::sleep(std::chrono::milliseconds{sleepMs});
   co_return echoVal;
@@ -59,7 +59,7 @@ inline NotificationQueueAsyncioExecutor* getNotificationQueueAsyncioExecutor() {
   return dynamic_cast<NotificationQueueAsyncioExecutor*>(executor);
 }
 
-inline coro::Task<uint64_t> coro_blockingTask(
+inline coro::movable_task<uint64_t> coro_blockingTask(
     uint32_t blockMs, uint64_t echoVal) {
   co_await coro::co_reschedule_on_current_executor;
   // Block the thread with sleep to simulate blocking work

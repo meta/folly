@@ -34,7 +34,7 @@ TEST(SmallUnboundedQueueTest, EnqueueDeque) {
   std::string val1 = val;
   queue.enqueue(val1);
   queue.enqueue(std::move(val1));
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     for (int i = 0; i < 2; ++i) {
       auto val2 = co_await queue.dequeue();
       EXPECT_EQ(val2, val);
@@ -73,7 +73,7 @@ TEST(SmallUnboundedQueueTest, EnqueueDequeMultiProducer) {
     });
   }
 
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
     for (int n = 0; n < 100; ++n) {
       co_await queue.dequeue();
     }
@@ -91,7 +91,7 @@ TEST(SmallUnboundedQueueTest, EnqueueDequeMultiConsumer) {
   std::vector<std::thread> dequeuers;
   for (int n = 0; n < 5; ++n) {
     dequeuers.emplace_back([&] {
-      folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+      folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
         while (++seen <= 100) {
           co_await queue.dequeue();
         }
@@ -127,7 +127,7 @@ TEST(SmallUnboundedQueueTest, EnqueueDequeMPMC) {
   std::vector<std::thread> dequeuers;
   for (int n = 0; n < 5; ++n) {
     dequeuers.emplace_back([&] {
-      folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+      folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
         while (++seen <= 100) {
           co_await queue.dequeue();
         }
@@ -144,18 +144,18 @@ TEST(SmallUnboundedQueueTest, EnqueueDequeMPMC) {
 }
 
 TEST(SmallUnboundedQueueTest, CancelledDequeueThrowsOperationCancelled) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     folly::coro::SmallUnboundedQueue<int> queue;
     folly::CancellationSource cancelSource;
 
     co_await folly::coro::collectAll(
-        [&]() -> folly::coro::Task<void> {
+        [&]() -> folly::coro::movable_task<void> {
           EXPECT_THROW(
               (co_await folly::coro::co_withCancellation(
                   cancelSource.getToken(), queue.dequeue())),
               folly::OperationCancelled);
         }(),
-        [&]() -> folly::coro::Task<void> {
+        [&]() -> folly::coro::movable_task<void> {
           co_await folly::coro::co_reschedule_on_current_executor;
           co_await folly::coro::co_reschedule_on_current_executor;
           cancelSource.requestCancellation();
@@ -166,7 +166,7 @@ TEST(SmallUnboundedQueueTest, CancelledDequeueThrowsOperationCancelled) {
 TEST(
     SmallUnboundedQueueTest,
     CancelledDequeueCompletesNormallyIfAnItemIsAvailable) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     folly::coro::SmallUnboundedQueue<int> queue;
     folly::CancellationSource cancelSource;
     cancelSource.requestCancellation();

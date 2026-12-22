@@ -44,7 +44,8 @@ class TransformFixture : public Test {
     return consumeChannelWithCallback(
         std::move(receiver),
         &executor_,
-        [=, this](Try<std::string> resultTry) -> folly::coro::Task<bool> {
+        [=,
+         this](Try<std::string> resultTry) -> folly::coro::movable_task<bool> {
           onNext_(std::move(resultTry));
           co_return true;
         });
@@ -528,7 +529,7 @@ TEST_F(
       toVector("abc"s, "def"s),
       [receiver = std::move(untransformedReceiver)](
           std::vector<std::string> initializeArg) mutable
-          -> folly::coro::Task<
+          -> folly::coro::movable_task<
               std::pair<std::vector<std::string>, Receiver<int>>> {
         co_return std::make_pair(std::move(initializeArg), std::move(receiver));
       },
@@ -567,7 +568,7 @@ TEST_F(
       toVector("abc"s, "def"s),
       [receiver = std::move(untransformedReceiver)](
           std::vector<std::string> initializeArg) mutable
-          -> folly::coro::Task<
+          -> folly::coro::movable_task<
               std::pair<std::vector<std::string>, Receiver<int>>> {
         co_return std::make_pair(std::move(initializeArg), std::move(receiver));
       },
@@ -606,7 +607,7 @@ TEST_F(
       toVector("abc"s, "def"s),
       [receiver = std::move(untransformedReceiver)](
           std::vector<std::string> initializeArg) mutable
-          -> folly::coro::Task<
+          -> folly::coro::movable_task<
               std::pair<std::vector<std::string>, Receiver<int>>> {
         co_return std::make_pair(std::move(initializeArg), std::move(receiver));
       },
@@ -640,7 +641,7 @@ TEST_F(
       toVector("abc1"s),
       [&receiver = untransformedReceiver](
           std::vector<std::string> initializeArg) mutable
-          -> folly::coro::Task<
+          -> folly::coro::movable_task<
               std::pair<std::vector<std::string>, Receiver<int>>> {
         co_return std::make_pair(std::move(initializeArg), std::move(receiver));
       },
@@ -692,7 +693,7 @@ TEST_F(
       toVector("abc"s),
       [alreadyInitialized = false, receiver = std::move(untransformedReceiver)](
           std::vector<std::string> initializeArg) mutable
-          -> folly::coro::Task<
+          -> folly::coro::movable_task<
               std::pair<std::vector<std::string>, Receiver<int>>> {
         CHECK(!alreadyInitialized);
         alreadyInitialized = true;
@@ -726,7 +727,7 @@ TEST_F(
       toVector("abc1"s),
       [&receiver = untransformedReceiver](
           std::vector<std::string> initializeArg) mutable
-          -> folly::coro::Task<
+          -> folly::coro::movable_task<
               std::pair<std::vector<std::string>, Receiver<int>>> {
         co_return std::make_pair(std::move(initializeArg), std::move(receiver));
       },
@@ -773,7 +774,7 @@ TEST_F(ResumableTransformFixture, TransformThrows_NoReinitialization_Rethrows) {
       toVector("abc"s),
       [alreadyInitialized = false, &receiver = untransformedReceiver](
           std::vector<std::string> initializeArg) mutable
-          -> folly::coro::Task<
+          -> folly::coro::movable_task<
               std::pair<std::vector<std::string>, Receiver<int>>> {
         CHECK(!alreadyInitialized);
         alreadyInitialized = true;
@@ -815,7 +816,7 @@ TEST_F(ResumableTransformFixture, MultipleResumableTransformsWithRateLimiter) {
        receiver = std::move(untransformedReceiver1),
        &controlReceiver1_2 =
            controlReceiver1](std::vector<std::string> initializeArg) mutable
-          -> folly::coro::Task<
+          -> folly::coro::movable_task<
               std::pair<std::vector<std::string>, Receiver<int>>> {
         transform1Executions++;
         co_await controlReceiver1_2.next();
@@ -839,7 +840,7 @@ TEST_F(ResumableTransformFixture, MultipleResumableTransformsWithRateLimiter) {
        receiver = std::move(untransformedReceiver2),
        &controlReceiver2_2 =
            controlReceiver2](std::vector<std::string> initializeArg) mutable
-          -> folly::coro::Task<
+          -> folly::coro::movable_task<
               std::pair<std::vector<std::string>, Receiver<int>>> {
         transform2Executions++;
         co_await controlReceiver2_2.next();
@@ -958,7 +959,7 @@ TEST_F(ResumableTransformFixtureStress, Close) {
       folly::SerialExecutor::create(&transformExecutor),
       toVector("start"s),
       [&](std::vector<std::string> initializeArg)
-          -> folly::coro::Task<
+          -> folly::coro::movable_task<
               std::pair<std::vector<std::string>, Receiver<int>>> {
         auto [receiver, sender] = Channel<int>::create();
         auto newProducer = makeProducer();
@@ -1005,7 +1006,7 @@ TEST_F(ResumableTransformFixtureStress, CancelDuringReinitialization) {
       folly::SerialExecutor::create(&transformExecutor),
       toVector("start"s),
       [&, g = std::move(guard)](std::vector<std::string> initializeArg)
-          -> folly::coro::Task<
+          -> folly::coro::movable_task<
               std::pair<std::vector<std::string>, Receiver<int>>> {
         initializationStarted.setValue(unit);
         co_await folly::coro::detachOnCancel(

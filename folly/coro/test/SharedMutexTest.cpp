@@ -145,7 +145,7 @@ TEST_F(SharedMutexTest, ManualLockAsync) {
   coro::SharedMutex mutex;
   int value = 0;
 
-  auto makeReaderTask = [&](coro::Baton& b) -> coro::Task<int> {
+  auto makeReaderTask = [&](coro::Baton& b) -> coro::movable_task<int> {
     co_await mutex.co_lock_shared();
     int valueCopy = value;
     co_await b;
@@ -153,7 +153,7 @@ TEST_F(SharedMutexTest, ManualLockAsync) {
     co_return valueCopy;
   };
 
-  auto makeWriterTask = [&](coro::Baton& b) -> coro::Task<void> {
+  auto makeWriterTask = [&](coro::Baton& b) -> coro::movable_task<void> {
     co_await mutex.co_lock();
     co_await b;
     value += 1;
@@ -201,10 +201,12 @@ TEST_F(SharedMutexTest, ManualLockAsync) {
 }
 
 void testAllStateTransitions(
-    std::function<folly::coro::Task<void>(coro::SharedMutex&)> lock,
-    std::function<folly::coro::Task<void>(coro::SharedMutex&)> lock_upgrade,
-    std::function<folly::coro::Task<void>(coro::SharedMutex&)> lock_shared,
-    std::function<folly::coro::Task<void>(coro::SharedMutex&)>
+    std::function<folly::coro::movable_task<void>(coro::SharedMutex&)> lock,
+    std::function<folly::coro::movable_task<void>(coro::SharedMutex&)>
+        lock_upgrade,
+    std::function<folly::coro::movable_task<void>(coro::SharedMutex&)>
+        lock_shared,
+    std::function<folly::coro::movable_task<void>(coro::SharedMutex&)>
         unlock_upgrade_and_lock) {
   // all possible initial state
   auto unlocked = [](coro::SharedMutex&) {};
@@ -237,9 +239,9 @@ void testAllStateTransitions(
   std::vector<std::tuple<
       std::string /* test name */,
       std::function<void(coro::SharedMutex&)> /* set up initial state*/,
-      std::optional<std::function<coro::Task<void>(
+      std::optional<std::function<coro::movable_task<void>(
           coro::SharedMutex&)>> /* optionally arrange a waiter */,
-      std::function<coro::Task<void>(coro::SharedMutex&)> /* action */,
+      std::function<coro::movable_task<void>(coro::SharedMutex&)> /* action */,
       bool /* expect the task to complete or not */,
       std::optional<std::function<void(coro::SharedMutex&)>> /* optional
                                                                   cleanup */
@@ -727,19 +729,20 @@ void testAllStateTransitions(
 
 TEST_F(SharedMutexTest, ManualLockAllStateTransitions) {
   // these are all the async operations that can happen to the mutex
-  auto lock = [](coro::SharedMutex& m) -> coro::Task<void> {
+  auto lock = [](coro::SharedMutex& m) -> coro::movable_task<void> {
     co_await m.co_lock();
     m.unlock();
   };
-  auto lock_upgrade = [](coro::SharedMutex& m) -> coro::Task<void> {
+  auto lock_upgrade = [](coro::SharedMutex& m) -> coro::movable_task<void> {
     co_await m.co_lock_upgrade();
     m.unlock_upgrade();
   };
-  auto lock_shared = [](coro::SharedMutex& m) -> coro::Task<void> {
+  auto lock_shared = [](coro::SharedMutex& m) -> coro::movable_task<void> {
     co_await m.co_lock_shared();
     m.unlock_shared();
   };
-  auto unlock_upgrade_and_lock = [](coro::SharedMutex& m) -> coro::Task<void> {
+  auto unlock_upgrade_and_lock =
+      [](coro::SharedMutex& m) -> coro::movable_task<void> {
     co_await m.co_unlock_upgrade_and_lock();
     m.unlock();
   };
@@ -752,13 +755,13 @@ TEST_F(SharedMutexTest, ScopedLockAsync) {
   coro::SharedMutex mutex;
   int value = 0;
 
-  auto makeReaderTask = [&](coro::Baton& b) -> coro::Task<int> {
+  auto makeReaderTask = [&](coro::Baton& b) -> coro::movable_task<int> {
     auto lock = co_await mutex.co_scoped_lock_shared();
     co_await b;
     co_return value;
   };
 
-  auto makeWriterTask = [&](coro::Baton& b) -> coro::Task<void> {
+  auto makeWriterTask = [&](coro::Baton& b) -> coro::movable_task<void> {
     auto lock = co_await mutex.co_scoped_lock();
     co_await b;
     value += 1;
@@ -805,11 +808,13 @@ TEST_F(SharedMutexTest, ScopedLockAsync) {
 
 TEST_F(SharedMutexTest, MultipleWaiters) {
   coro::SharedMutex mutex;
-  auto writer = [&]() -> coro::Task<void> { co_await mutex.co_lock(); };
-  auto upgrader = [&]() -> coro::Task<void> {
+  auto writer = [&]() -> coro::movable_task<void> { co_await mutex.co_lock(); };
+  auto upgrader = [&]() -> coro::movable_task<void> {
     co_await mutex.co_lock_upgrade();
   };
-  auto reader = [&]() -> coro::Task<void> { co_await mutex.co_lock_shared(); };
+  auto reader = [&]() -> coro::movable_task<void> {
+    co_await mutex.co_lock_shared();
+  };
 
   {
     // test that the long reader scan does not go pass a waiting writer
@@ -896,16 +901,17 @@ TEST_F(SharedMutexTest, MultipleWaiters) {
 
 TEST_F(SharedMutexTest, ScopedLockAllStateTransitions) {
   // these are all the async operations that can happen to the mutex
-  auto lock = [](coro::SharedMutex& m) -> coro::Task<void> {
+  auto lock = [](coro::SharedMutex& m) -> coro::movable_task<void> {
     auto l = co_await m.co_scoped_lock();
   };
-  auto lock_upgrade = [](coro::SharedMutex& m) -> coro::Task<void> {
+  auto lock_upgrade = [](coro::SharedMutex& m) -> coro::movable_task<void> {
     auto l = co_await m.co_scoped_lock_upgrade();
   };
-  auto lock_shared = [](coro::SharedMutex& m) -> coro::Task<void> {
+  auto lock_shared = [](coro::SharedMutex& m) -> coro::movable_task<void> {
     auto l = co_await m.co_scoped_lock_shared();
   };
-  auto unlock_upgrade_and_lock = [](coro::SharedMutex& m) -> coro::Task<void> {
+  auto unlock_upgrade_and_lock =
+      [](coro::SharedMutex& m) -> coro::movable_task<void> {
     auto l = co_await m.co_scoped_unlock_upgrade_and_lock();
   };
 
@@ -916,7 +922,7 @@ TEST_F(SharedMutexTest, ScopedLockAllStateTransitions) {
 TEST_F(SharedMutexTest, AsyncLockTransition) {
   coro::SharedMutex mutex;
   int value = 0;
-  auto conditionalWrite = [&]() -> coro::Task<void> {
+  auto conditionalWrite = [&]() -> coro::movable_task<void> {
     auto uLock = co_await mutex.co_scoped_lock_upgrade();
     if (value == 0) {
       auto wLock = co_await folly::coro::co_transition_lock(uLock);
@@ -924,7 +930,7 @@ TEST_F(SharedMutexTest, AsyncLockTransition) {
     }
   };
 
-  auto read = [&]() -> coro::Task<int> {
+  auto read = [&]() -> coro::movable_task<int> {
     auto rLock = co_await mutex.co_scoped_lock_shared();
     int copyValue = value;
     co_return copyValue;
@@ -977,7 +983,7 @@ TEST_F(SharedMutexTest, ThreadSafety) {
   int value1 = 0;
   int value2 = 0;
 
-  auto makeWriterTask = [&]() -> coro::Task<void> {
+  auto makeWriterTask = [&]() -> coro::movable_task<void> {
     for (int i = 0; i < iterationCount; ++i) {
       auto lock = co_await mutex.co_scoped_lock();
       ++value1;
@@ -985,7 +991,7 @@ TEST_F(SharedMutexTest, ThreadSafety) {
     }
   };
 
-  auto makeReaderTask = [&]() -> coro::Task<void> {
+  auto makeReaderTask = [&]() -> coro::movable_task<void> {
     for (int i = 0; i < iterationCount; ++i) {
       auto lock = co_await mutex.co_scoped_lock_shared();
       CHECK_EQ(value1, value2);
@@ -1021,7 +1027,7 @@ TEST_F(SharedMutexTest, StressTest) {
   folly::relaxed_atomic<size_t> earlyExists{0};
   constexpr int target = folly::kIsSanitize ? 10'000 : 100'000;
 
-  auto incrementIfEven = [&]() -> coro::Task<void> {
+  auto incrementIfEven = [&]() -> coro::movable_task<void> {
     {
       auto rLock = co_await mutex.co_scoped_lock_shared();
       if (value1 % 2 != 0) {
@@ -1038,7 +1044,7 @@ TEST_F(SharedMutexTest, StressTest) {
     ++value1;
     ++value2;
   };
-  auto incrementIfOdd = [&]() -> coro::Task<void> {
+  auto incrementIfOdd = [&]() -> coro::movable_task<void> {
     {
       auto rLock = co_await mutex.co_scoped_lock_shared();
       if (value1 % 2 == 0) {
@@ -1055,12 +1061,12 @@ TEST_F(SharedMutexTest, StressTest) {
     ++value1;
     ++value2;
   };
-  auto read = [&]() -> coro::Task<int> {
+  auto read = [&]() -> coro::movable_task<int> {
     auto rLock = co_await mutex.co_scoped_lock_shared();
     EXPECT_EQ(value1, value2);
     co_return value1;
   };
-  auto check = [&]() -> coro::Task<void> {
+  auto check = [&]() -> coro::movable_task<void> {
     auto rLock = co_await mutex.co_scoped_lock_shared();
     if (value1 >= target) {
       reachedTarget = true;

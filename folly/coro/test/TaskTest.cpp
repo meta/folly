@@ -44,8 +44,8 @@ using namespace folly;
 constexpr bool check_for_size_regressions() {
   namespace detail = folly::coro::detail;
 
-  static_assert(sizeof(coro::Task<>) == sizeof(void*));
-  static_assert(sizeof(coro::Task<int>) == sizeof(void*));
+  static_assert(sizeof(coro::movable_task<>) == sizeof(void*));
+  static_assert(sizeof(coro::movable_task<int>) == sizeof(void*));
 
   // Prevent size regressions due to member or base ordering
   constexpr size_t promiseSize =
@@ -66,20 +66,22 @@ constexpr bool check_for_size_regressions() {
 }
 static_assert(check_for_size_regressions());
 
-static_assert(std::is_same_v<folly::coro::movable_task<>, folly::coro::Task<>>);
 static_assert(
-    std::is_same_v<folly::coro::movable_task<int>, folly::coro::Task<int>>);
+    std::is_same_v<folly::coro::movable_task<>, folly::coro::movable_task<>>);
+static_assert(std::is_same_v<
+              folly::coro::movable_task<int>,
+              folly::coro::movable_task<int>>);
 static_assert(std::is_same_v<
               folly::coro::movable_task_with_executor<int>,
-              folly::coro::TaskWithExecutor<int>>);
+              folly::coro::movable_task_with_executor<int>>);
 
 static_assert( //
     std::is_same<
-        folly::coro::semi_await_result_t<folly::coro::Task<void>>,
+        folly::coro::semi_await_result_t<folly::coro::movable_task<void>>,
         void>::value);
 static_assert( //
     std::is_same<
-        folly::coro::semi_await_result_t<folly::coro::Task<int>>,
+        folly::coro::semi_await_result_t<folly::coro::movable_task<int>>,
         int>::value);
 
 static_assert(
@@ -120,7 +122,7 @@ class TestRequestData : public RequestData {
 
 } // namespace
 
-static coro::Task<void> childRequest(coro::Mutex& m, coro::Baton& b) {
+static coro::movable_task<void> childRequest(coro::Mutex& m, coro::Baton& b) {
   ShallowCopyRequestContextScopeGuard requestScope;
 
   auto* parentContext = dynamic_cast<TestRequestData*>(
@@ -171,7 +173,7 @@ static coro::Task<void> childRequest(coro::Mutex& m, coro::Baton& b) {
           RequestContext::get()->getContextData(testToken2)));
 }
 
-static coro::Task<void> parentRequest(int id) {
+static coro::movable_task<void> parentRequest(int id) {
   ShallowCopyRequestContextScopeGuard requestScope;
 
   // Should have captured the value at the time the coroutine was co_awaited
@@ -224,7 +226,7 @@ class TaskTest : public testing::Test {};
 
 TEST_F(TaskTest, F14Lookup) {
   const F14FastMap<int, int> map{{1, 42}};
-  auto lookup = [&](int key) -> coro::Task<int> {
+  auto lookup = [&](int key) -> coro::movable_task<int> {
     auto it = map.find(key);
     co_return it == map.end() ? -1 : it->second;
   };
@@ -287,7 +289,7 @@ TEST_F(TaskTest, ContextPreservedAcrossMutexLock) {
   folly::coro::Mutex mutex;
 
   auto handleRequest =
-      [&](folly::coro::Baton& event) -> folly::coro::Task<void> {
+      [&](folly::coro::Baton& event) -> folly::coro::movable_task<void> {
     RequestContextScopeGuard requestScope;
 
     RequestData* contextDataPtr = nullptr;
@@ -356,7 +358,7 @@ TEST_F(TaskTest, RequestContextSideEffectsArePreserved) {
     co_return;
   };
 
-  auto g = [&](folly::coro::Baton& baton) -> folly::coro::Task<void> {
+  auto g = [&](folly::coro::Baton& baton) -> folly::coro::movable_task<void> {
     EXPECT_EQ(RequestContext::get()->getContextData(testToken1), nullptr);
     co_await f(baton);
     EXPECT_NE(RequestContext::get()->getContextData(testToken1), nullptr);
@@ -386,7 +388,7 @@ TEST_F(TaskTest, FutureTailCall) {
   EXPECT_EQ(
       42,
       folly::coro::blockingWait(
-          folly::coro::co_invoke([&]() -> folly::coro::Task<int> {
+          folly::coro::co_invoke([&]() -> folly::coro::movable_task<int> {
             co_return co_await folly::makeSemiFuture().deferValue([](auto) {
               return folly::makeSemiFuture(42);
             });
@@ -396,7 +398,7 @@ TEST_F(TaskTest, FutureTailCall) {
 TEST_F(TaskTest, CoInvokeMemberFunctionPointer) {
   struct Adder {
     int base;
-    folly::coro::Task<int> add(int x) const { co_return base + x; }
+    folly::coro::movable_task<int> add(int x) const { co_return base + x; }
   };
   const Adder adder{40};
   EXPECT_EQ(
@@ -405,17 +407,17 @@ TEST_F(TaskTest, CoInvokeMemberFunctionPointer) {
 }
 
 TEST_F(TaskTest, FutureRoundtrip) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     co_yield folly::coro::co_result(
         co_await folly::coro::co_awaitTry(
-            []() -> folly::coro::Task<void> { co_return; }().semi()));
+            []() -> folly::coro::movable_task<void> { co_return; }().semi()));
   }());
 
   EXPECT_THROW(
-      folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+      folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
         co_yield folly::coro::co_result(
             co_await folly::coro::co_awaitTry(
-                []() -> folly::coro::Task<void> {
+                []() -> folly::coro::movable_task<void> {
                   co_yield folly::coro::co_error(std::runtime_error(""));
                 }()
                             .semi()));
@@ -425,13 +427,13 @@ TEST_F(TaskTest, FutureRoundtrip) {
 
 CO_TEST_F(TaskTest, CoResultUnitCompletesVoidTask) {
   { // `Try<Unit>` value
-    auto res = co_await co_awaitTry([]() -> folly::coro::Task<void> {
+    auto res = co_await co_awaitTry([]() -> folly::coro::movable_task<void> {
       co_yield folly::coro::co_result(folly::Try<folly::Unit>{folly::unit});
     }());
     EXPECT_TRUE(res.hasValue());
   }
   { // `Try<Unit>` error
-    auto res = co_await co_awaitTry([]() -> folly::coro::Task<void> {
+    auto res = co_await co_awaitTry([]() -> folly::coro::movable_task<void> {
       co_yield folly::coro::co_result(
           folly::Try<folly::Unit>{
               folly::make_exception_wrapper<std::runtime_error>("try")});
@@ -442,13 +444,13 @@ CO_TEST_F(TaskTest, CoResultUnitCompletesVoidTask) {
   }
 #if FOLLY_HAS_RESULT
   { // `result<Unit>` value
-    auto res = co_await co_awaitTry([]() -> folly::coro::Task<void> {
+    auto res = co_await co_awaitTry([]() -> folly::coro::movable_task<void> {
       co_yield folly::coro::co_result(folly::result<folly::Unit>{folly::unit});
     }());
     EXPECT_TRUE(res.hasValue());
   }
   { // `result<Unit>` error
-    auto res = co_await co_awaitTry([]() -> folly::coro::Task<void> {
+    auto res = co_await co_awaitTry([]() -> folly::coro::movable_task<void> {
       co_yield folly::coro::co_result(
           folly::result<folly::Unit>{
               folly::error_or_stopped{std::runtime_error{"result"}}});
@@ -458,7 +460,7 @@ CO_TEST_F(TaskTest, CoResultUnitCompletesVoidTask) {
     EXPECT_STREQ("result", ex->what());
   }
   { // `value_only_result<Unit>` value
-    auto res = co_await co_awaitTry([]() -> folly::coro::Task<void> {
+    auto res = co_await co_awaitTry([]() -> folly::coro::movable_task<void> {
       co_yield folly::coro::co_result(
           folly::value_only_result<folly::Unit>{folly::unit});
     }());
@@ -470,7 +472,7 @@ CO_TEST_F(TaskTest, CoResultUnitCompletesVoidTask) {
 namespace {
 
 // We just want to make sure this compiles without errors or warnings.
-[[maybe_unused]] folly::coro::Task<void>
+[[maybe_unused]] folly::coro::movable_task<void>
 checkAwaitingFutureOfUnitDoesntWarnAboutDiscardedResult() {
   co_await folly::makeSemiFuture();
 
@@ -481,7 +483,7 @@ checkAwaitingFutureOfUnitDoesntWarnAboutDiscardedResult() {
 } // namespace
 
 TEST_F(TaskTest, TaskOfLvalueReference) {
-  auto returnIntRef = [](int& value) -> folly::coro::Task<int&> {
+  auto returnIntRef = [](int& value) -> folly::coro::movable_task<int&> {
     co_return value;
   };
 
@@ -492,8 +494,8 @@ TEST_F(TaskTest, TaskOfLvalueReference) {
 }
 
 TEST_F(TaskTest, TaskOfLvalueReferenceAsTry) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
-    auto returnIntRef = [](int& value) -> folly::coro::Task<int&> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
+    auto returnIntRef = [](int& value) -> folly::coro::movable_task<int&> {
       co_return value;
     };
 
@@ -508,8 +510,8 @@ TEST_F(TaskTest, TaskOfLvalueReferenceAsTry) {
 }
 
 TEST_F(TaskTest, TaskOfLvalueReferenceAsResult) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
-    auto returnIntRef = [](int& value) -> folly::coro::Task<int&> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
+    auto returnIntRef = [](int& value) -> folly::coro::movable_task<int&> {
       co_return value;
     };
 
@@ -525,21 +527,21 @@ TEST_F(TaskTest, TaskOfLvalueReferenceAsResult) {
 }
 
 TEST_F(TaskTest, CancellationPropagation) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     auto token = co_await folly::coro::co_current_cancellation_token;
     CHECK(!token.canBeCancelled());
 
     folly::CancellationSource cancelSource;
 
     co_await folly::coro::co_withCancellation(
-        cancelSource.getToken(), [&]() -> folly::coro::Task<void> {
+        cancelSource.getToken(), [&]() -> folly::coro::movable_task<void> {
           auto token2 = co_await folly::coro::co_current_cancellation_token;
           CHECK(token2.canBeCancelled());
           CHECK(!token2.isCancellationRequested());
 
           // The cancellation token should implicitly propagate into the
           //
-          co_await [&]() -> folly::coro::Task<void> {
+          co_await [&]() -> folly::coro::movable_task<void> {
             auto token3 = co_await folly::coro::co_current_cancellation_token;
             CHECK(token3 == token2);
             cancelSource.requestCancellation();
@@ -555,7 +557,7 @@ TEST_F(TaskTest, CancellationPropagatesThroughCoAwaitTry) {
   folly::Try<int> result = folly::coro::blockingWait(
       folly::coro::co_withCancellation(
           source.getToken(),
-          folly::coro::co_awaitTry([&]() -> folly::coro::Task<int> {
+          folly::coro::co_awaitTry([&]() -> folly::coro::movable_task<int> {
             auto cancelToken =
                 co_await folly::coro::co_current_cancellation_token;
             EXPECT_TRUE(cancelToken == source.getToken());
@@ -569,7 +571,7 @@ TEST_F(TaskTest, CancellationOverrideConsumesMovedToken) {
   folly::CancellationSource ignoredSource;
   auto firstToken = firstSource.getToken();
   auto ignoredToken = ignoredSource.getToken();
-  auto readToken = []() -> folly::coro::Task<folly::CancellationToken> {
+  auto readToken = []() -> folly::coro::movable_task<folly::CancellationToken> {
     co_return co_await folly::coro::co_current_cancellation_token;
   };
 
@@ -584,7 +586,7 @@ TEST_F(TaskTest, EmptyCancellationOverrideConsumesMovedTokenWithExecutor) {
   folly::ManualExecutor executor;
   folly::CancellationSource ignoredSource;
   auto ignoredToken = ignoredSource.getToken();
-  auto readToken = []() -> folly::coro::Task<folly::CancellationToken> {
+  auto readToken = []() -> folly::coro::movable_task<folly::CancellationToken> {
     co_return co_await folly::coro::co_current_cancellation_token;
   };
 
@@ -601,11 +603,11 @@ TEST_F(TaskTest, EmptyCancellationOverrideConsumesMovedTokenWithExecutor) {
 }
 
 TEST_F(TaskTest, StartInlineUnsafe) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     auto executor = co_await folly::coro::co_current_executor;
     bool hasStarted = false;
     bool hasFinished = false;
-    auto makeTask = [&]() -> folly::coro::Task<void> {
+    auto makeTask = [&]() -> folly::coro::movable_task<void> {
       hasStarted = true;
       co_await folly::coro::co_reschedule_on_current_executor;
       hasFinished = true;
@@ -626,7 +628,7 @@ TEST_F(TaskTest, StartInlineUnsafe) {
 }
 
 TEST_F(TaskTest, StartInlineUnsafePreservesRequestContext) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     RequestContextScopeGuard parentGuard;
     auto* parentCtx = RequestContext::try_get();
     auto executor = co_await folly::coro::co_current_executor;
@@ -634,7 +636,7 @@ TEST_F(TaskTest, StartInlineUnsafePreservesRequestContext) {
     bool hasStarted = false;
     coro::Baton baton;
 
-    auto makeTask = [&]() -> folly::coro::Task<void> {
+    auto makeTask = [&]() -> folly::coro::movable_task<void> {
       RequestContextScopeGuard childGuard;
       auto* childCtx = RequestContext::try_get();
       hasStarted = true;
@@ -652,41 +654,42 @@ TEST_F(TaskTest, StartInlineUnsafePreservesRequestContext) {
 }
 
 TEST_F(TaskTest, YieldTry) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
-    auto innerTaskVoid = []() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
+    auto innerTaskVoid = []() -> folly::coro::movable_task<void> {
       co_yield folly::coro::co_error(std::runtime_error(""));
     }();
-    auto retVoid = co_await co_awaitTry([&]() -> folly::coro::Task<void> {
-      co_yield folly::coro::co_result(
-          co_await co_awaitTry(std::move(innerTaskVoid)));
-    }());
+    auto retVoid =
+        co_await co_awaitTry([&]() -> folly::coro::movable_task<void> {
+          co_yield folly::coro::co_result(
+              co_await co_awaitTry(std::move(innerTaskVoid)));
+        }());
     EXPECT_TRUE(retVoid.hasException());
 
-    innerTaskVoid = []() -> folly::coro::Task<void> { co_return; }();
-    retVoid = co_await co_awaitTry([&]() -> folly::coro::Task<void> {
+    innerTaskVoid = []() -> folly::coro::movable_task<void> { co_return; }();
+    retVoid = co_await co_awaitTry([&]() -> folly::coro::movable_task<void> {
       co_yield folly::coro::co_result(
           co_await co_awaitTry(std::move(innerTaskVoid)));
     }());
     EXPECT_FALSE(retVoid.hasException());
 
-    auto innerTaskInt = []() -> folly::coro::Task<int> {
+    auto innerTaskInt = []() -> folly::coro::movable_task<int> {
       co_yield folly::coro::co_error(std::runtime_error(""));
     }();
-    auto retInt = co_await co_awaitTry([&]() -> folly::coro::Task<int> {
+    auto retInt = co_await co_awaitTry([&]() -> folly::coro::movable_task<int> {
       co_yield folly::coro::co_result(
           co_await co_awaitTry(std::move(innerTaskInt)));
     }());
     EXPECT_TRUE(retInt.hasException());
 
-    innerTaskInt = []() -> folly::coro::Task<int> { co_return 0; }();
-    retInt = co_await co_awaitTry([&]() -> folly::coro::Task<int> {
+    innerTaskInt = []() -> folly::coro::movable_task<int> { co_return 0; }();
+    retInt = co_await co_awaitTry([&]() -> folly::coro::movable_task<int> {
       co_yield folly::coro::co_result(
           co_await co_awaitTry(std::move(innerTaskInt)));
     }());
     EXPECT_TRUE(retInt.hasValue());
 
     EXPECT_THROW(
-        co_await [&]() -> folly::coro::Task<int> {
+        co_await [&]() -> folly::coro::movable_task<int> {
           co_yield folly::coro::co_result(folly::Try<int>());
         }(),
         UsingUninitializedTry);
@@ -694,7 +697,7 @@ TEST_F(TaskTest, YieldTry) {
 }
 
 TEST_F(TaskTest, MakeTask) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     auto ret = co_await folly::coro::makeTask(42);
     EXPECT_EQ(ret, 42);
 
@@ -734,14 +737,14 @@ TEST_F(TaskTest, MakeTask) {
 
 TEST_F(TaskTest, ScheduleOnRestoresExecutor) {
   folly::ScopedEventBaseThread ebt;
-  folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
-    co_await co_withExecutor(&ebt, [&]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
+    co_await co_withExecutor(&ebt, [&]() -> folly::coro::movable_task<void> {
       EXPECT_TRUE(ebt.getEventBase()->inRunningEventBaseThread());
       co_return;
     }());
     EXPECT_FALSE(ebt.getEventBase()->inRunningEventBaseThread());
     try {
-      co_await co_withExecutor(&ebt, [&]() -> folly::coro::Task<void> {
+      co_await co_withExecutor(&ebt, [&]() -> folly::coro::movable_task<void> {
         EXPECT_TRUE(ebt.getEventBase()->inRunningEventBaseThread());
         throw std::runtime_error("");
         co_return;
@@ -753,8 +756,8 @@ TEST_F(TaskTest, ScheduleOnRestoresExecutor) {
 }
 
 TEST_F(TaskTest, CoAwaitTryWithScheduleOn) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
-    auto t = []() -> folly::coro::Task<int> { co_return 42; }();
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
+    auto t = []() -> folly::coro::movable_task<int> { co_return 42; }();
 
     folly::Try<int> result = co_await folly::coro::co_awaitTry(
         co_withExecutor(folly::getGlobalCPUExecutor(), std::move(t)));
@@ -763,10 +766,10 @@ TEST_F(TaskTest, CoAwaitTryWithScheduleOn) {
 }
 
 TEST_F(TaskTest, CoAwaitTryWithScheduleOnAndCancellation) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     folly::CancellationSource cancelSrc;
 
-    auto makeTask = [&]() -> folly::coro::Task<int> {
+    auto makeTask = [&]() -> folly::coro::movable_task<int> {
       auto ct = co_await folly::coro::co_current_cancellation_token;
       EXPECT_FALSE(ct.isCancellationRequested());
       cancelSrc.requestCancellation();
@@ -797,8 +800,8 @@ TEST_F(TaskTest, CoAwaitTryWithScheduleOnAndCancellation) {
 TEST_F(TaskTest, Moved) {
   if (folly::kIsDebug) {
     ASSERT_DEATH_IF_SUPPORTED(
-        folly::coro::blockingWait([]() -> folly::coro::Task<void> {
-          folly::coro::Task<int> task = folly::coro::makeTask(1);
+        folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
+          folly::coro::movable_task<int> task = folly::coro::makeTask(1);
           co_await std::move(task);
           co_await std::move(task);
         }()),
@@ -807,7 +810,7 @@ TEST_F(TaskTest, Moved) {
 }
 
 TEST_F(TaskTest, SafePoint) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     enum class step_type {
       init,
       before_continue_sp,
@@ -818,7 +821,7 @@ TEST_F(TaskTest, SafePoint) {
     step_type step = step_type::init;
 
     folly::CancellationSource cancelSrc;
-    auto makeTask = [&]() -> folly::coro::Task<void> {
+    auto makeTask = [&]() -> folly::coro::movable_task<void> {
       step = step_type::before_continue_sp;
       co_await folly::coro::co_safe_point;
       step = step_type::after_continue_sp;
@@ -838,14 +841,14 @@ TEST_F(TaskTest, SafePoint) {
 }
 
 TEST_F(TaskTest, CoAwaitNothrow) {
-  auto res =
-      folly::coro::blockingWait(co_awaitTry([]() -> folly::coro::Task<void> {
-        auto t = []() -> folly::coro::Task<int> { co_return 42; }();
+  auto res = folly::coro::blockingWait(
+      co_awaitTry([]() -> folly::coro::movable_task<void> {
+        auto t = []() -> folly::coro::movable_task<int> { co_return 42; }();
 
         int result = co_await folly::coro::co_nothrow(std::move(t));
         EXPECT_EQ(42, result);
 
-        t = []() -> folly::coro::Task<int> {
+        t = []() -> folly::coro::movable_task<int> {
           co_yield folly::coro::co_error(std::runtime_error(""));
         }();
 
@@ -860,15 +863,15 @@ TEST_F(TaskTest, CoAwaitNothrow) {
 }
 
 TEST_F(TaskTest, CoAwaitNothrowWithScheduleOn) {
-  auto res =
-      folly::coro::blockingWait(co_awaitTry([]() -> folly::coro::Task<void> {
-        auto t = []() -> folly::coro::Task<int> { co_return 42; }();
+  auto res = folly::coro::blockingWait(
+      co_awaitTry([]() -> folly::coro::movable_task<void> {
+        auto t = []() -> folly::coro::movable_task<int> { co_return 42; }();
 
         int result = co_await folly::coro::co_nothrow(
             co_withExecutor(folly::getGlobalCPUExecutor(), std::move(t)));
         EXPECT_EQ(42, result);
 
-        t = []() -> folly::coro::Task<int> {
+        t = []() -> folly::coro::movable_task<int> {
           co_yield folly::coro::co_error(std::runtime_error(""));
         }();
 
@@ -889,29 +892,31 @@ TEST_F(TaskTest, CoAwaitNestedNothrowWithScheduleOn) {
   // `co_nothrow` levels directly above a stack-aware `co_withExecutor` hop. The
   // innermost bypass must report the frame that is now active; reporting the
   // immediate (already-popped) parent frame crashes the resumer.
-  auto res =
-      folly::coro::blockingWait(co_awaitTry([]() -> folly::coro::Task<void> {
-        co_await folly::coro::co_nothrow([]() -> folly::coro::Task<void> {
-          co_await folly::coro::co_nothrow(co_withExecutor(
-              folly::getGlobalCPUExecutor(), []() -> folly::coro::Task<void> {
-                co_yield folly::coro::co_error(std::runtime_error(""));
-              }()));
-          ADD_FAILURE();
-        }());
+  auto res = folly::coro::blockingWait(
+      co_awaitTry([]() -> folly::coro::movable_task<void> {
+        co_await folly::coro::co_nothrow(
+            []() -> folly::coro::movable_task<void> {
+              co_await folly::coro::co_nothrow(co_withExecutor(
+                  folly::getGlobalCPUExecutor(),
+                  []() -> folly::coro::movable_task<void> {
+                    co_yield folly::coro::co_error(std::runtime_error(""));
+                  }()));
+              ADD_FAILURE();
+            }());
         ADD_FAILURE();
       }()));
   EXPECT_TRUE(res.hasException<std::runtime_error>());
 }
 
 TEST_F(TaskTest, CoAwaitThrowAfterNothrow) {
-  auto res =
-      folly::coro::blockingWait(co_awaitTry([]() -> folly::coro::Task<void> {
-        auto t = []() -> folly::coro::Task<int> { co_return 42; }();
+  auto res = folly::coro::blockingWait(
+      co_awaitTry([]() -> folly::coro::movable_task<void> {
+        auto t = []() -> folly::coro::movable_task<int> { co_return 42; }();
 
         int result = co_await folly::coro::co_nothrow(std::move(t));
         EXPECT_EQ(42, result);
 
-        t = []() -> folly::coro::Task<int> {
+        t = []() -> folly::coro::movable_task<int> {
           co_yield folly::coro::co_error(std::runtime_error(""));
         }();
 
@@ -927,16 +932,16 @@ TEST_F(TaskTest, CoAwaitThrowAfterNothrow) {
 
 TEST_F(TaskTest, CoAwaitNothrowDestructorOrdering) {
   int i = 0;
-  folly::coro::blockingWait(co_awaitTry([&]() -> folly::coro::Task<> {
-    co_await folly::coro::co_nothrow([&]() -> folly::coro::Task<> {
+  folly::coro::blockingWait(co_awaitTry([&]() -> folly::coro::movable_task<> {
+    co_await folly::coro::co_nothrow([&]() -> folly::coro::movable_task<> {
       SCOPE_EXIT {
         i *= i;
       };
-      co_await folly::coro::co_nothrow([&]() -> folly::coro::Task<> {
+      co_await folly::coro::co_nothrow([&]() -> folly::coro::movable_task<> {
         SCOPE_EXIT {
           i *= 3;
         };
-        co_await folly::coro::co_nothrow([&]() -> folly::coro::Task<> {
+        co_await folly::coro::co_nothrow([&]() -> folly::coro::movable_task<> {
           SCOPE_EXIT {
             i += 1;
           };
@@ -955,7 +960,7 @@ struct ExpectedException : public std::runtime_error {
 TEST_F(TaskTest, CoYieldCoErrorSameExecutor) {
   folly::ScopedEventBaseThread ebThread;
 
-  auto scopeAndThrow = [&]() -> folly::coro::Task<void> {
+  auto scopeAndThrow = [&]() -> folly::coro::movable_task<void> {
     auto eb = dynamic_cast<folly::EventBase*>(
         co_await folly::coro::co_current_executor);
     CHECK(eb);
@@ -964,7 +969,7 @@ TEST_F(TaskTest, CoYieldCoErrorSameExecutor) {
     };
     co_yield folly::coro::co_error(ExpectedException());
   };
-  auto scopeAndThrowWrapper = [&]() -> folly::coro::Task<void> {
+  auto scopeAndThrowWrapper = [&]() -> folly::coro::movable_task<void> {
     co_await co_withExecutor(ebThread.getEventBaseKeepAlive(), scopeAndThrow());
   };
 

@@ -30,13 +30,13 @@
 
 namespace folly::coro {
 
-static_assert(lenient_safe_alias_of_v<Task<int>> == safe_alias::unsafe);
+static_assert(lenient_safe_alias_of_v<movable_task<int>> == safe_alias::unsafe);
 static_assert(lenient_safe_alias_of_v<now_task<int>> == safe_alias::unsafe);
 
 static_assert(std::is_void_v<await_result_t<now_task_with_executor<void>>>);
 static_assert(std::is_same_v<int, await_result_t<now_task_with_executor<int>>>);
 
-Task<int> demoTask(int x) {
+movable_task<int> demoTask(int x) {
   co_return 1300 + x;
 }
 now_task<int> demoNowTask(int x) {
@@ -47,9 +47,9 @@ template <typename T, typename Res = int>
 inline constexpr bool test_semi_await_result_v =
     std::is_same_v<detected_t<semi_await_result_t, T>, Res>;
 
-static_assert(test_semi_await_result_v<Task<int>>);
-static_assert(!test_semi_await_result_v<Task<int>&>);
-static_assert(test_semi_await_result_v<Task<int>&&>);
+static_assert(test_semi_await_result_v<movable_task<int>>);
+static_assert(!test_semi_await_result_v<movable_task<int>&>);
+static_assert(test_semi_await_result_v<movable_task<int>&&>);
 static_assert(test_semi_await_result_v<now_task<int>>);
 static_assert(!test_semi_await_result_v<now_task<int>&>);
 static_assert(!test_semi_await_result_v<now_task<int>&&>);
@@ -83,14 +83,14 @@ using await_transform_result_t =
 template <typename T>
 inline constexpr bool test_transform_moved_v = std::is_same_v<
     detected_t<await_transform_result_t, T>,
-    typename Task<int>::PrivateAwaiterTypeForTests>;
+    typename movable_task<int>::PrivateAwaiterTypeForTests>;
 
 CO_TEST(NowTaskTest, simple) {
   EXPECT_EQ(1337, co_await demoNowTask(37));
 
-  static_assert(test_transform_moved_v<Task<int>>);
+  static_assert(test_transform_moved_v<movable_task<int>>);
   // Won't compile: static_assert(!test_transform_moved_v<Task<int>&>);
-  static_assert(test_transform_moved_v<Task<int>&&>);
+  static_assert(test_transform_moved_v<movable_task<int>&&>);
   static_assert(test_transform_moved_v<now_task<int>>);
   static_assert(!test_transform_moved_v<now_task<int>&>);
   static_assert(!test_transform_moved_v<now_task<int>&&>);
@@ -112,7 +112,7 @@ inline constexpr bool test_move_into_co_withExecutor_v =
 template <typename T>
 inline constexpr bool test_transform_moved_with_executor_v = std::is_same_v<
     detected_t<await_transform_result_t, T>,
-    StackAwareViaIfAsyncAwaitable<TaskWithExecutor<int>>>;
+    StackAwareViaIfAsyncAwaitable<movable_task_with_executor<int>>>;
 
 // Check that `AsyncGenerator::await_transform` behaves like that of `Task`.
 CO_TEST(NowTaskTest, awaitFromGenerator) {
@@ -133,11 +133,17 @@ CO_TEST(NowTaskTest, withExecutor) {
 
   // Check passing a task/ref into `co_withExecutor()`.
   static_assert(
-      test_move_into_co_withExecutor_v<Task<int>, TaskWithExecutor<int>>);
+      test_move_into_co_withExecutor_v<
+          movable_task<int>,
+          movable_task_with_executor<int>>);
   static_assert(
-      !test_move_into_co_withExecutor_v<Task<int>&, TaskWithExecutor<int>>);
+      !test_move_into_co_withExecutor_v<
+          movable_task<int>&,
+          movable_task_with_executor<int>>);
   static_assert(
-      test_move_into_co_withExecutor_v<Task<int>&&, TaskWithExecutor<int>>);
+      test_move_into_co_withExecutor_v<
+          movable_task<int>&&,
+          movable_task_with_executor<int>>);
   static_assert(
       test_move_into_co_withExecutor_v<
           now_task<int>,
@@ -156,10 +162,12 @@ CO_TEST(NowTaskTest, withExecutor) {
 #endif
 
   // Check awaiting a task-with-executor or ref.
-  static_assert(test_transform_moved_with_executor_v<TaskWithExecutor<int>>);
+  static_assert(
+      test_transform_moved_with_executor_v<movable_task_with_executor<int>>);
   // Won't compile:
   // static_assert(!test_transform_moved_with_executor_v<TaskWithExecutor<int>&>);
-  static_assert(test_transform_moved_with_executor_v<TaskWithExecutor<int>&&>);
+  static_assert(
+      test_transform_moved_with_executor_v<movable_task_with_executor<int>&&>);
   static_assert(
       test_transform_moved_with_executor_v<now_task_with_executor<int>>);
   static_assert(
@@ -183,11 +191,11 @@ inline constexpr bool test_make_co_nothrow_v = std::is_same_v<
 CO_TEST(NowTaskTest, nothrow) {
   EXPECT_EQ(1337, co_await co_nothrow(demoNowTask(37)));
 
-  static_assert(test_make_co_nothrow_v<Task<int>>);
+  static_assert(test_make_co_nothrow_v<movable_task<int>>);
   // False -- there's no substitution failure, but instantiating the awaitable
   // is an error.  This doesn't invalidate the test.
   // static_assert(!test_make_co_nothrow_v<Task<int>&>);
-  static_assert(test_make_co_nothrow_v<Task<int>&&>);
+  static_assert(test_make_co_nothrow_v<movable_task<int>&&>);
   static_assert(test_make_co_nothrow_v<now_task<int>>);
   static_assert(!test_make_co_nothrow_v<now_task<int>&>);
   static_assert(!test_make_co_nothrow_v<now_task<int>&&>);
@@ -231,7 +239,7 @@ using co_await_and_transform_result_t = decltype(operator co_await(
 template <typename T>
 inline constexpr bool test_transform_and_await_moved_v = std::is_same_v<
     detected_t<co_await_and_transform_result_t, T>,
-    detail::TryAwaiter<typename Task<int>::PrivateAwaiterTypeForTests>>;
+    detail::TryAwaiter<typename movable_task<int>::PrivateAwaiterTypeForTests>>;
 
 // `co_awaitTry` isn't a function object, so we can't wrap it & pass prvalues
 template <typename T>
@@ -244,11 +252,11 @@ inline constexpr bool test_make_co_awaitTry_v = std::is_same_v<
 CO_TEST(NowTaskTest, awaitTry) {
   EXPECT_EQ(1337, *(co_await co_awaitTry(demoNowTask(37))));
 
-  static_assert(test_make_co_awaitTry_v<Task<int>>);
+  static_assert(test_make_co_awaitTry_v<movable_task<int>>);
   // False -- there's no substitution failure, but instantiating the awaitable
   // is an error.  This doesn't invalidate the test.
   // static_assert(!test_make_co_awaitTry_v<Task<int>&>);
-  static_assert(test_make_co_awaitTry_v<Task<int>&&>);
+  static_assert(test_make_co_awaitTry_v<movable_task<int>&&>);
   static_assert(test_make_co_awaitTry_v<now_task<int>>);
   static_assert(!test_make_co_awaitTry_v<now_task<int>&>);
   static_assert(!test_make_co_awaitTry_v<now_task<int>&&>);
@@ -280,9 +288,9 @@ inline constexpr bool test_blocking_wait_moved_v =
 TEST(NowTaskTest, blockingWait) {
   EXPECT_EQ(1337, blockingWait(demoNowTask(37)));
 
-  static_assert(test_blocking_wait_moved_v<Task<int>, int>);
-  static_assert(!test_blocking_wait_moved_v<Task<int>&, int>);
-  static_assert(test_blocking_wait_moved_v<Task<int>&&, int>);
+  static_assert(test_blocking_wait_moved_v<movable_task<int>, int>);
+  static_assert(!test_blocking_wait_moved_v<movable_task<int>&, int>);
+  static_assert(test_blocking_wait_moved_v<movable_task<int>&&, int>);
   static_assert(test_blocking_wait_moved_v<now_task<int>, int>);
   static_assert(!test_blocking_wait_moved_v<now_task<int>&, int>);
   static_assert(!test_blocking_wait_moved_v<now_task<int>&&, int>);
@@ -326,7 +334,7 @@ CO_TEST(NowTaskTest, lambdaWithCaptures) {
 CO_TEST(NowTaskTest, to_now_task) {
   static_assert(
       std::is_same_v<now_task<int>, decltype(to_now_task(demoNowTask(5)))>);
-  auto t = []() -> Task<int> { co_return 5; }();
+  auto t = []() -> movable_task<int> { co_return 5; }();
   static_assert(
       std::is_same_v<now_task<int>, decltype(to_now_task(std::move(t)))>);
   EXPECT_EQ(5, co_await to_now_task(std::move(t)));
@@ -341,7 +349,7 @@ FOLLY_GNU_DISABLE_WARNING("-Wdeprecated-declarations")
 CO_TEST(NowTaskTest, asUnsafe) {
   static_assert(
       std::is_same_v<
-          Task<int>,
+          movable_task<int>,
           decltype(std::declval<now_task<int>>().as_unsafe())>);
 
   // Passing by value is safe here
@@ -353,7 +361,7 @@ CO_TEST(NowTaskTest, asUnsafeWithExecutor) {
   auto exec = co_await co_current_executor;
   static_assert(
       std::is_same_v<
-          TaskWithExecutor<int>,
+          movable_task_with_executor<int>,
           decltype(std::declval<now_task_with_executor<int>>().as_unsafe())>);
 
   // Passing by value is safe here

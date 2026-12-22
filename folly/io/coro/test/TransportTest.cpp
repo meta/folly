@@ -41,7 +41,7 @@ class TransportTest : public testing::Test {
     blockingWait(co_invoke(std::move(f)), &evb);
   }
 
-  folly::coro::Task<> requestCancellation() {
+  folly::coro::movable_task<> requestCancellation() {
     cancelSource.requestCancellation();
     co_return;
   }
@@ -52,7 +52,7 @@ class TransportTest : public testing::Test {
 
 class ServerTransportTest : public TransportTest {
  public:
-  folly::coro::Task<Transport> connect() {
+  folly::coro::movable_task<Transport> connect() {
     co_return co_await Transport::newConnectedSocket(
         &evb, srv.getAddress(), 0ms);
   }
@@ -60,7 +60,7 @@ class ServerTransportTest : public TransportTest {
 };
 
 TEST_F(TransportTest, ConnectFailure) {
-  run([&]() -> Task<> {
+  run([&]() -> movable_task<> {
     ScopedBoundPort ph;
 
     auto serverAddr = ph.getAddress();
@@ -71,17 +71,17 @@ TEST_F(TransportTest, ConnectFailure) {
 }
 
 TEST_F(ServerTransportTest, ConnectSuccess) {
-  run([&]() -> Task<> {
+  run([&]() -> movable_task<> {
     auto cs = co_await connect();
     EXPECT_EQ(srv.getAddress(), cs.getPeerAddress());
   });
 }
 
 TEST_F(ServerTransportTest, ConnectCancelled) {
-  run([&]() -> Task<> {
+  run([&]() -> movable_task<> {
     co_await folly::coro::collectAll(
         // token would be cancelled while waiting on connect
-        [&]() -> Task<> {
+        [&]() -> movable_task<> {
           EXPECT_THROW(
               co_await co_withCancellation(cancelSource.getToken(), connect()),
               OperationCancelled);
@@ -97,7 +97,7 @@ TEST_F(ServerTransportTest, ConnectCancelled) {
 }
 
 TEST_F(TransportTest, ConnectWithOptsAndBindAddr) {
-  run([&]() -> Task<> {
+  run([&]() -> movable_task<> {
     TestServer srv1;
     TestServer srv2;
     SocketOptionMap opts{
@@ -113,7 +113,7 @@ TEST_F(TransportTest, ConnectWithOptsAndBindAddr) {
 }
 
 TEST_F(ServerTransportTest, SimpleRead) {
-  run([&]() -> Task<> {
+  run([&]() -> movable_task<> {
     constexpr auto kBufSize = 65536;
     auto cs = co_await connect();
     // produces blocking socket
@@ -125,7 +125,7 @@ TEST_F(ServerTransportTest, SimpleRead) {
 
     // read using coroutines
     std::array<uint8_t, kBufSize> rcvBuf;
-    auto reader = [&rcvBuf, &cs]() -> Task<Unit> {
+    auto reader = [&rcvBuf, &cs]() -> movable_task<Unit> {
       int totalBytes{0};
       while (totalBytes < kBufSize) {
         auto bytesRead = co_await cs.read(
@@ -144,7 +144,7 @@ TEST_F(ServerTransportTest, SimpleRead) {
 }
 
 TEST_F(ServerTransportTest, SimpleIOBufRead) {
-  run([&]() -> Task<> {
+  run([&]() -> movable_task<> {
     // Exactly fills a buffer mid-loop and triggers deferredReadEOF handling
     constexpr auto kBufSize = 55 * 1184;
 
@@ -174,9 +174,9 @@ TEST_F(ServerTransportTest, SimpleIOBufRead) {
 }
 
 TEST_F(ServerTransportTest, ReadCancelled) {
-  run([&]() -> Task<> {
+  run([&]() -> movable_task<> {
     auto cs = co_await connect();
-    auto reader = [&cs]() -> Task<Unit> {
+    auto reader = [&cs]() -> movable_task<Unit> {
       std::array<uint8_t, 1024> rcvBuf;
       EXPECT_THROW(
           co_await cs.read(
@@ -195,7 +195,7 @@ TEST_F(ServerTransportTest, ReadCancelled) {
 }
 
 TEST_F(ServerTransportTest, ReadTimeout) {
-  run([&]() -> Task<> {
+  run([&]() -> movable_task<> {
     auto cs = co_await connect();
     std::array<uint8_t, 1024> rcvBuf;
     EXPECT_THROW(
@@ -207,7 +207,7 @@ TEST_F(ServerTransportTest, ReadTimeout) {
 }
 
 TEST_F(ServerTransportTest, ReadError) {
-  run([&]() -> Task<> {
+  run([&]() -> movable_task<> {
     auto cs = co_await connect();
     // produces blocking socket
     auto ss = srv.accept(-1);
@@ -223,7 +223,7 @@ TEST_F(ServerTransportTest, ReadError) {
 }
 
 TEST_F(ServerTransportTest, SimpleWrite) {
-  run([&]() -> Task<> {
+  run([&]() -> movable_task<> {
     auto cs = co_await connect();
     // produces blocking socket
     auto ss = srv.accept(-1);
@@ -243,7 +243,7 @@ TEST_F(ServerTransportTest, SimpleWrite) {
 }
 
 TEST_F(ServerTransportTest, SimpleWritev) {
-  run([&]() -> Task<> {
+  run([&]() -> movable_task<> {
     auto cs = co_await connect();
     // produces blocking socket
     auto ss = srv.accept(-1);
@@ -273,7 +273,7 @@ TEST_F(ServerTransportTest, SimpleWritev) {
 // Verify that write(IOBufQueue&) moves the data out of the queue and
 // delivers it correctly. This exercises the writeChain path.
 TEST_F(ServerTransportTest, WriteIOBufQueueMovesData) {
-  run([&]() -> Task<> {
+  run([&]() -> movable_task<> {
     auto cs = co_await connect();
     auto ss = srv.accept(-1);
 
@@ -296,7 +296,7 @@ TEST_F(ServerTransportTest, WriteIOBufQueueMovesData) {
 
 // Verify that write(IOBufQueue&) works with a multi-element IOBuf chain.
 TEST_F(ServerTransportTest, WriteIOBufQueueChain) {
-  run([&]() -> Task<> {
+  run([&]() -> movable_task<> {
     auto cs = co_await connect();
     auto ss = srv.accept(-1);
 
@@ -322,7 +322,7 @@ TEST_F(ServerTransportTest, WriteIOBufQueueChain) {
 }
 
 TEST_F(ServerTransportTest, WriteCancelled) {
-  run([&]() -> Task<> {
+  run([&]() -> movable_task<> {
     auto cs = co_await connect();
     // reduce the send buffer size so the write wouldn't complete immediately
     auto asyncSocket = dynamic_cast<folly::AsyncSocket*>(cs.getTransport());
@@ -335,7 +335,7 @@ TEST_F(ServerTransportTest, WriteCancelled) {
     std::memset(sndBuf.data(), 'a', sndBuf.size());
 
     // write use co-routine
-    auto writter = [&]() -> Task<> {
+    auto writter = [&]() -> movable_task<> {
       EXPECT_THROW(
           co_await co_withCancellation(
               cancelSource.getToken(),
@@ -350,7 +350,7 @@ TEST_F(ServerTransportTest, WriteCancelled) {
 }
 
 TEST_F(TransportTest, SimpleAccept) {
-  run([&]() -> Task<> {
+  run([&]() -> movable_task<> {
     ServerSocket css(AsyncServerSocket::newSocket(&evb), std::nullopt, 16);
     auto serverAddr = css.getAsyncServerSocket()->getAddress();
 
@@ -360,18 +360,21 @@ TEST_F(TransportTest, SimpleAccept) {
 }
 
 TEST_F(TransportTest, AcceptCancelled) {
-  run([&]() -> Task<> {
-    co_await folly::coro::collectAll(requestCancellation(), [&]() -> Task<> {
-      ServerSocket css(AsyncServerSocket::newSocket(&evb), std::nullopt, 16);
-      EXPECT_THROW(
-          co_await co_withCancellation(cancelSource.getToken(), css.accept()),
-          OperationCancelled);
-    }());
+  run([&]() -> movable_task<> {
+    co_await folly::coro::collectAll(
+        requestCancellation(), [&]() -> movable_task<> {
+          ServerSocket css(
+              AsyncServerSocket::newSocket(&evb), std::nullopt, 16);
+          EXPECT_THROW(
+              co_await co_withCancellation(
+                  cancelSource.getToken(), css.accept()),
+              OperationCancelled);
+        }());
   });
 }
 
 TEST_F(TransportTest, ReusePortCanBeDisabled) {
-  run([&]() -> Task<> {
+  run([&]() -> movable_task<> {
     ServerSocket css(
         AsyncServerSocket::newSocket(&evb),
         SocketAddress("::1", 0),
@@ -394,7 +397,7 @@ TEST_F(TransportTest, RequestCancellationInAnotherThread) {
     cancelSource.requestCancellation();
   });
 
-  run([&]() -> Task<> {
+  run([&]() -> movable_task<> {
     ServerSocket css(ass, std::nullopt, 16);
     EXPECT_THROW(
         co_await co_withCancellation(cancelSource.getToken(), css.accept()),
@@ -405,14 +408,14 @@ TEST_F(TransportTest, RequestCancellationInAnotherThread) {
 }
 
 TEST_F(TransportTest, AsyncClientAndServer) {
-  run([&]() -> Task<> {
+  run([&]() -> movable_task<> {
     constexpr int kSize = 128;
     ServerSocket css(AsyncServerSocket::newSocket(&evb), std::nullopt, 16);
     auto serverAddr = css.getAsyncServerSocket()->getAddress();
     auto cs = co_await Transport::newConnectedSocket(&evb, serverAddr, 0ms);
 
     co_await folly::coro::collectAll(
-        [&css]() -> Task<> {
+        [&css]() -> movable_task<> {
           auto sock = co_await css.accept();
           std::array<uint8_t, kSize> buf;
           memset(buf.data(), 'a', kSize);
@@ -420,7 +423,7 @@ TEST_F(TransportTest, AsyncClientAndServer) {
           css.close();
         }(),
 
-        [&cs]() -> Task<> {
+        [&cs]() -> movable_task<> {
           std::array<uint8_t, kSize> buf;
           // For fun, shutdown the write half -- we don't need it
           cs.shutdownWrite();
@@ -434,7 +437,7 @@ TEST_F(TransportTest, AsyncClientAndServer) {
 
 class MockTransportTest : public TransportTest {
  public:
-  folly::coro::Task<Transport> connect() {
+  folly::coro::movable_task<Transport> connect() {
     mockTransport = new testing::NiceMock<test::MockAsyncTransport>();
     folly::AsyncTransport::UniquePtr transport(mockTransport);
     co_return Transport(&evb, std::move(transport));
@@ -443,7 +446,7 @@ class MockTransportTest : public TransportTest {
 };
 
 TEST_F(MockTransportTest, readSuccessCanceled) {
-  run([&]() -> Task<> {
+  run([&]() -> movable_task<> {
     auto cs = co_await connect();
     constexpr auto kBufSize = 65536;
     std::array<uint8_t, kBufSize> rcvBuf;

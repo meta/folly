@@ -38,7 +38,7 @@ using namespace std::chrono_literals;
 class MergeTest : public testing::Test {};
 
 TEST_F(MergeTest, SimpleMerge) {
-  blockingWait([]() -> Task<void> {
+  blockingWait([]() -> movable_task<void> {
     auto generator = merge(
         co_await co_current_executor,
         []() -> AsyncGenerator<AsyncGenerator<int>> {
@@ -66,7 +66,7 @@ TEST_F(MergeTest, SimpleMerge) {
 }
 
 TEST_F(MergeTest, TruncateStream) {
-  blockingWait([]() -> Task<void> {
+  blockingWait([]() -> movable_task<void> {
     int started = 0;
     int completed = 0;
     {
@@ -107,7 +107,7 @@ TEST_F(MergeTest, TruncateStream) {
 }
 
 TEST_F(MergeTest, TruncateStreamMultiThreaded) {
-  blockingWait([]() -> Task<void> {
+  blockingWait([]() -> movable_task<void> {
     std::atomic<int> started = 0;
     std::atomic<int> completed = 0;
     folly::coro::Baton allStarted;
@@ -149,7 +149,7 @@ TEST_F(MergeTest, TruncateStreamMultiThreaded) {
 }
 
 TEST_F(MergeTest, SequencesOfRValueReferences) {
-  blockingWait([]() -> Task<void> {
+  blockingWait([]() -> movable_task<void> {
     auto makeStreamOfStreams =
         []() -> AsyncGenerator<AsyncGenerator<std::vector<int>&&>> {
       auto makeStreamOfVectors = []() -> AsyncGenerator<std::vector<int>&&> {
@@ -174,7 +174,7 @@ TEST_F(MergeTest, SequencesOfRValueReferences) {
 }
 
 TEST_F(MergeTest, SequencesOfLValueReferences) {
-  blockingWait([]() -> Task<void> {
+  blockingWait([]() -> movable_task<void> {
     auto makeStreamOfStreams =
         []() -> AsyncGenerator<AsyncGenerator<std::vector<int>&>> {
       auto makeStreamOfVectors = []() -> AsyncGenerator<std::vector<int>&> {
@@ -223,14 +223,14 @@ folly::coro::AsyncGenerator<Ref, Value> neverStream() {
 }
 
 TEST_F(MergeTest, CancellationTokenPropagatesToOuterFromConsumer) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     folly::CancellationSource cancelSource;
     bool suspended = false;
     bool done = false;
     co_await folly::coro::collectAll(
         folly::coro::co_withCancellation(
             cancelSource.getToken(),
-            [&]() -> folly::coro::Task<void> {
+            [&]() -> folly::coro::movable_task<void> {
               auto stream = merge(
                   co_await co_current_executor,
                   neverStream<AsyncGenerator<int>>());
@@ -239,7 +239,7 @@ TEST_F(MergeTest, CancellationTokenPropagatesToOuterFromConsumer) {
               CHECK(!result.has_value());
               done = true;
             }()),
-        [&]() -> folly::coro::Task<void> {
+        [&]() -> folly::coro::movable_task<void> {
           co_await folly::coro::co_reschedule_on_current_executor;
           co_await folly::coro::co_reschedule_on_current_executor;
           co_await folly::coro::co_reschedule_on_current_executor;
@@ -252,7 +252,7 @@ TEST_F(MergeTest, CancellationTokenPropagatesToOuterFromConsumer) {
 }
 
 TEST_F(MergeTest, CancellationTokenPropagatesToInnerFromConsumer) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     folly::CancellationSource cancelSource;
     bool suspended = false;
     bool done = false;
@@ -264,7 +264,7 @@ TEST_F(MergeTest, CancellationTokenPropagatesToInnerFromConsumer) {
     co_await folly::coro::collectAll(
         folly::coro::co_withCancellation(
             cancelSource.getToken(),
-            [&]() -> folly::coro::Task<void> {
+            [&]() -> folly::coro::movable_task<void> {
               auto stream =
                   merge(co_await co_current_executor, makeStreamOfStreams());
               suspended = true;
@@ -272,7 +272,7 @@ TEST_F(MergeTest, CancellationTokenPropagatesToInnerFromConsumer) {
               CHECK(!result.has_value());
               done = true;
             }()),
-        [&]() -> folly::coro::Task<void> {
+        [&]() -> folly::coro::movable_task<void> {
           co_await folly::coro::co_reschedule_on_current_executor;
           co_await folly::coro::co_reschedule_on_current_executor;
           co_await folly::coro::co_reschedule_on_current_executor;
@@ -324,7 +324,8 @@ TEST_F(MergeTest, SourcesAreDestroyedBeforeEof) {
   // Stream interrupted by cancellation.
   auto future =
       co_withExecutor(
-          &exec, folly::coro::co_invoke([&]() -> folly::coro::Task<void> {
+          &exec,
+          folly::coro::co_invoke([&]() -> folly::coro::movable_task<void> {
             auto gen = folly::coro::merge(
                 &exec, listGenerator(/* shouldThrow */ false));
             folly::CancellationSource cancelSource;
@@ -358,7 +359,8 @@ TEST_F(MergeTest, SourcesAreDestroyedBeforeEof) {
   // Stream interrupted by exception.
   future =
       co_withExecutor(
-          &exec, folly::coro::co_invoke([&]() -> folly::coro::Task<void> {
+          &exec,
+          folly::coro::co_invoke([&]() -> folly::coro::movable_task<void> {
             auto gen = folly::coro::merge(
                 &exec, listGenerator(/* shouldThrow */ true));
             auto r = co_await gen.next();
@@ -399,7 +401,7 @@ TEST_F(MergeTest, DontLeakRequestContext) {
       return folly::RequestContext::get()->getContextData("test");
     }
   };
-  blockingWait([]() -> Task<void> {
+  blockingWait([]() -> movable_task<void> {
     folly::RequestContextScopeGuard requestScope;
 
     TestData::set();
@@ -437,7 +439,7 @@ TEST_F(MergeTest, DontLeakRequestContext) {
 }
 
 TEST_F(MergeTest, SimpleMergeWithRValueGeneratorType) {
-  blockingWait([]() -> Task<void> {
+  blockingWait([]() -> movable_task<void> {
     auto generator = merge(
         co_await co_current_executor,
         []() -> AsyncGenerator<AsyncGenerator<int>&&> {

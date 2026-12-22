@@ -39,9 +39,9 @@ struct SomeError : std::exception {
 } // namespace
 
 TEST(RetryN, Success) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     int runCount = 0;
-    co_await folly::coro::retryN(3, [&]() -> folly::coro::Task<void> {
+    co_await folly::coro::retryN(3, [&]() -> folly::coro::movable_task<void> {
       ++runCount;
       co_return;
     });
@@ -50,10 +50,10 @@ TEST(RetryN, Success) {
 }
 
 TEST(RetryN, Failure) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     int runCount = 0;
     folly::Try<void> result = co_await folly::coro::co_awaitTry(
-        folly::coro::retryN(3, [&]() -> folly::coro::Task<void> {
+        folly::coro::retryN(3, [&]() -> folly::coro::movable_task<void> {
           ++runCount;
           co_yield folly::coro::co_error(SomeError{runCount});
         }));
@@ -64,10 +64,10 @@ TEST(RetryN, Failure) {
 }
 
 TEST(RetryN, EventualSuccess) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     int runCount = 0;
     folly::Try<void> result = co_await folly::coro::co_awaitTry(
-        folly::coro::retryN(3, [&]() -> folly::coro::Task<void> {
+        folly::coro::retryN(3, [&]() -> folly::coro::movable_task<void> {
           ++runCount;
           if (runCount <= 2) {
             co_yield folly::coro::co_error(SomeError{runCount});
@@ -79,12 +79,12 @@ TEST(RetryN, EventualSuccess) {
 }
 
 TEST(RetryN, NeverRetry) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     int runCount = 0;
     folly::Try<void> result = co_await folly::coro::co_awaitTry(
         folly::coro::retryN(
             3,
-            [&]() -> folly::coro::Task<void> {
+            [&]() -> folly::coro::movable_task<void> {
               ++runCount;
               if (runCount <= 2) {
                 co_yield folly::coro::co_error(SomeError{runCount});
@@ -96,12 +96,12 @@ TEST(RetryN, NeverRetry) {
 }
 
 TEST(RetryWithJitter, Success) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     int runCount = 0;
     auto start = std::chrono::steady_clock::now();
     folly::Try<void> result = co_await folly::coro::co_awaitTry(
         folly::coro::retryWithExponentialBackoff(
-            10, 10ms, 500ms, 0.25, [&]() -> folly::coro::Task<void> {
+            10, 10ms, 500ms, 0.25, [&]() -> folly::coro::movable_task<void> {
               ++runCount;
               co_return;
             }));
@@ -113,12 +113,12 @@ TEST(RetryWithJitter, Success) {
 }
 
 TEST(RetryWithJitter, Failure) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     int runCount = 0;
     auto prev = std::chrono::steady_clock::now();
     folly::Try<void> result = co_await folly::coro::co_awaitTry(
         folly::coro::retryWithExponentialBackoff(
-            5, 10ms, 100ms, 0.25, [&]() -> folly::coro::Task<void> {
+            5, 10ms, 100ms, 0.25, [&]() -> folly::coro::movable_task<void> {
               ++runCount;
               auto now = std::chrono::steady_clock::now();
               auto elapsedMs =
@@ -136,12 +136,12 @@ TEST(RetryWithJitter, Failure) {
 }
 
 TEST(RetryWithJitter, EventualSuccess) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     int runCount = 0;
     auto start = std::chrono::steady_clock::now();
     folly::Try<void> result = co_await folly::coro::co_awaitTry(
         folly::coro::retryWithExponentialBackoff(
-            10, 10ms, 500ms, 0.25, [&]() -> folly::coro::Task<void> {
+            10, 10ms, 500ms, 0.25, [&]() -> folly::coro::movable_task<void> {
               ++runCount;
               auto now = std::chrono::steady_clock::now();
               if (runCount == 1) {
@@ -164,11 +164,11 @@ TEST(RetryWithJitter, EventualSuccess) {
 }
 
 TEST(RetryWithDecider, AlwaysRetry) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     int runCount = 0;
     folly::Try<void> result = co_await folly::coro::co_awaitTry(
         folly::coro::retryWithExponentialBackoff(
-            5, 0ms, 1ms, 0.0, [&]() -> folly::coro::Task<void> {
+            5, 0ms, 1ms, 0.0, [&]() -> folly::coro::movable_task<void> {
               ++runCount;
               co_yield folly::coro::co_error(SomeError(1));
             }));
@@ -178,7 +178,7 @@ TEST(RetryWithDecider, AlwaysRetry) {
 }
 
 TEST(RetryWithDecider, NeverRetry) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     int runCount = 0;
     folly::Try<void> result = co_await folly::coro::co_awaitTry(
         folly::coro::retryWithExponentialBackoff(
@@ -186,7 +186,7 @@ TEST(RetryWithDecider, NeverRetry) {
             0ms,
             1ms,
             0.0,
-            [&]() -> folly::coro::Task<void> {
+            [&]() -> folly::coro::movable_task<void> {
               ++runCount;
               co_yield folly::coro::co_error(SomeError(1));
             },
@@ -197,7 +197,7 @@ TEST(RetryWithDecider, NeverRetry) {
 }
 
 TEST(RetryWithDecider, SometimesRetry) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     int runCount = 0;
     folly::Try<void> result = co_await folly::coro::co_awaitTry(
         folly::coro::retryWithExponentialBackoff(
@@ -205,7 +205,7 @@ TEST(RetryWithDecider, SometimesRetry) {
             0ms,
             1ms,
             0.0,
-            [&]() -> folly::coro::Task<void> {
+            [&]() -> folly::coro::movable_task<void> {
               ++runCount;
               co_yield folly::coro::co_error(SomeError(runCount));
             },

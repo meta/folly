@@ -73,7 +73,7 @@ bool nameIsAwaitingFn(const std::string& name) {
 // coroutine's own frame, whose instruction pointer was set by
 // Task<T>::Awaiter::await_suspend to the return address of the awaiting
 // coroutine's resume funclet -- i.e. the co_await site inside awaitingFn().
-Task<void*> calleeTask() {
+movable_task<void*> calleeTask() {
   auto* top = folly::getCurrentAsyncStackRoot().getTopFrame();
   CHECK(top != nullptr);
   co_return top->getReturnAddress();
@@ -82,7 +82,7 @@ Task<void*> calleeTask() {
 // The awaiting coroutine. The co_await below is the source location the
 // captured IP must resolve to. Marked NOINLINE so its resume funclet is a
 // distinct, symbolizable function regardless of build mode.
-FOLLY_NOINLINE Task<void*> awaitingFn() {
+FOLLY_NOINLINE movable_task<void*> awaitingFn() {
   co_return co_await calleeTask();
 }
 

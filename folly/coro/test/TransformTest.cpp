@@ -68,7 +68,7 @@ TEST_F(TransformTest, SimpleStream) {
     return failing();
   };
 
-  auto test = [&](int index) -> Task<void> {
+  auto test = [&](int index) -> movable_task<void> {
     auto generator = transform(selectStream(index), [](int i) {
       return i * 1.0f;
     });
@@ -117,14 +117,14 @@ folly::coro::AsyncGenerator<Ref, Value> neverStream() {
 }
 
 TEST_F(TransformTest, CancellationTokenPropagatesFromConsumer) {
-  folly::coro::blockingWait([]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([]() -> folly::coro::movable_task<void> {
     folly::CancellationSource cancelSource;
     bool suspended = false;
     bool done = false;
     co_await folly::coro::collectAll(
         folly::coro::co_withCancellation(
             cancelSource.getToken(),
-            [&]() -> folly::coro::Task<void> {
+            [&]() -> folly::coro::movable_task<void> {
               auto stream = transform(neverStream<float>(), [](float) {
                 return 42;
               });
@@ -133,7 +133,7 @@ TEST_F(TransformTest, CancellationTokenPropagatesFromConsumer) {
               CHECK(!result.has_value());
               done = true;
             }()),
-        [&]() -> folly::coro::Task<void> {
+        [&]() -> folly::coro::movable_task<void> {
           co_await folly::coro::co_reschedule_on_current_executor;
           co_await folly::coro::co_reschedule_on_current_executor;
           co_await folly::coro::co_reschedule_on_current_executor;
@@ -156,7 +156,7 @@ AsyncGenerator<float&> floatRefs(int n) {
 template <typename T>
 auto useStream(AsyncGenerator<T> ag) {
   std::vector<typename decltype(ag)::value_type> vals;
-  blockingWait([&](auto ag) -> Task<void> {
+  blockingWait([&](auto ag) -> movable_task<void> {
     while (auto item = co_await ag.next()) {
       vals.emplace_back(std::move(item).value());
     }

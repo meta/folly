@@ -50,13 +50,13 @@ TEST_F(BatonTest, AwaitBaton) {
   bool reachedBeforeAwait = false;
   bool reachedAfterAwait = false;
 
-  auto makeTask = [&]() -> coro::Task<void> {
+  auto makeTask = [&]() -> coro::movable_task<void> {
     reachedBeforeAwait = true;
     co_await baton;
     reachedAfterAwait = true;
   };
 
-  coro::Task<void> t = makeTask();
+  coro::movable_task<void> t = makeTask();
 
   CHECK(!reachedBeforeAwait);
   CHECK(!reachedAfterAwait);
@@ -82,21 +82,21 @@ TEST_F(BatonTest, MultiAwaitBaton) {
   bool reachedAfterAwait1 = false;
   bool reachedAfterAwait2 = false;
 
-  auto makeTask1 = [&]() -> coro::Task<void> {
+  auto makeTask1 = [&]() -> coro::movable_task<void> {
     reachedBeforeAwait1 = true;
     co_await baton;
     reachedAfterAwait1 = true;
   };
 
-  auto makeTask2 = [&]() -> coro::Task<void> {
+  auto makeTask2 = [&]() -> coro::movable_task<void> {
     reachedBeforeAwait2 = true;
     // Equivalent to `co_await baton`, we just want it to compile.
     co_await co_awaitTry(baton.operator co_await());
     reachedAfterAwait2 = true;
   };
 
-  coro::Task<void> t1 = makeTask1();
-  coro::Task<void> t2 = makeTask2();
+  coro::movable_task<void> t1 = makeTask1();
+  coro::movable_task<void> t2 = makeTask2();
 
   ManualExecutor executor;
   auto f1 = co_withExecutor(&executor, std::move(t1)).start();

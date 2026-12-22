@@ -42,7 +42,7 @@ TEST_F(ChannelProcessorFixture, SimpleChannel_ReceiveValues) {
   processor_.addChannel(
       "one",
       std::move(receiver),
-      [&](Try<int> value) -> folly::coro::Task<void> {
+      [&](Try<int> value) -> folly::coro::movable_task<void> {
         callback_.onInputValue("one", *value);
         co_return;
       });
@@ -64,7 +64,7 @@ TEST_F(ChannelProcessorFixture, SimpleChannel_ThrowOnClosedException) {
   processor_.addChannel(
       "one",
       std::move(receiver),
-      [&](Try<int> value) -> folly::coro::Task<void> {
+      [&](Try<int> value) -> folly::coro::movable_task<void> {
         if (*value == -1) {
           throw folly::channels::OnClosedException();
         }
@@ -92,7 +92,7 @@ TEST_F(
   processor_.addChannel(
       "one",
       std::move(receiver),
-      [&](Try<int> value) -> folly::coro::Task<void> {
+      [&](Try<int> value) -> folly::coro::movable_task<void> {
         if (*value == -1) {
           throw folly::OperationCancelled();
         }
@@ -119,7 +119,7 @@ TEST_F(ChannelProcessorFixture, SimpleChannel_ThrowOtherException_Death) {
   processor_.addChannel(
       "one",
       std::move(receiver),
-      [&](Try<int> value) -> folly::coro::Task<void> {
+      [&](Try<int> value) -> folly::coro::movable_task<void> {
         if (*value == -1) {
           throw std::runtime_error("Unhandled exception");
         }
@@ -154,7 +154,8 @@ TEST_F(ChannelProcessorFixture, SimpleChannel_RemoveChannel) {
   processor_.addChannel(
       "one",
       std::move(receiver),
-      [&, &future_2 = future](Try<int> value) -> folly::coro::Task<void> {
+      [&,
+       &future_2 = future](Try<int> value) -> folly::coro::movable_task<void> {
         if (waitForFuture) {
           try {
             co_await std::move(future_2);
@@ -208,11 +209,11 @@ TEST_F(
       "one",
       ReceiverInfo{0},
       [&](ReceiverInfo receiverInfo,
-          State& state) -> folly::coro::Task<Receiver<int>> {
+          State& state) -> folly::coro::movable_task<Receiver<int>> {
         state.receiverIndex = receiverInfo.index;
         co_return std::move(receivers[receiverInfo.index]);
       },
-      [&](Try<int> value, State& state) -> folly::coro::Task<void> {
+      [&](Try<int> value, State& state) -> folly::coro::movable_task<void> {
         if (*value == -1) {
           state.receiverIndex++;
           throw ReinitializeException(ReceiverInfo{state.receiverIndex});
@@ -250,9 +251,11 @@ TEST_F(
   processor_.addResumableChannelWithState(
       "one",
       InitializeArg{},
-      [guard = std::move(guard)](auto, auto&)
-          -> folly::coro::Task<Receiver<int>> { throw OnClosedException(); },
-      [&](auto, auto&) -> folly::coro::Task<void> { co_return; },
+      [guard = std::move(guard)](
+          auto, auto&) -> folly::coro::movable_task<Receiver<int>> {
+        throw OnClosedException();
+      },
+      [&](auto, auto&) -> folly::coro::movable_task<void> { co_return; },
       State());
   executor_.drain();
 
@@ -271,9 +274,11 @@ TEST_F(
   processor_.addResumableChannelWithState(
       "one",
       InitializeArg{},
-      [guard = std::move(guard)](auto, auto&)
-          -> folly::coro::Task<Receiver<int>> { throw OperationCancelled(); },
-      [&](auto, auto&) -> folly::coro::Task<void> { co_return; },
+      [guard = std::move(guard)](
+          auto, auto&) -> folly::coro::movable_task<Receiver<int>> {
+        throw OperationCancelled();
+      },
+      [&](auto, auto&) -> folly::coro::movable_task<void> { co_return; },
       State());
   executor_.drain();
 
@@ -293,11 +298,11 @@ TEST_F(
       "one",
       InitializeArg{},
       [&, &receiver_2 = receiver](
-          auto, auto&) -> folly::coro::Task<Receiver<int>> {
+          auto, auto&) -> folly::coro::movable_task<Receiver<int>> {
         numInitializeCalls++;
         co_return std::move(receiver_2);
       },
-      [&](auto, auto&) -> folly::coro::Task<void> {
+      [&](auto, auto&) -> folly::coro::movable_task<void> {
         numTransformCalls++;
         throw OnClosedException();
       },
@@ -328,11 +333,11 @@ TEST_F(
       "one",
       InitializeArg{},
       [&, &receiver_2 = receiver](
-          auto, auto&) -> folly::coro::Task<Receiver<int>> {
+          auto, auto&) -> folly::coro::movable_task<Receiver<int>> {
         numInitializeCalls++;
         co_return std::move(receiver_2);
       },
-      [&](auto, auto&) -> folly::coro::Task<void> {
+      [&](auto, auto&) -> folly::coro::movable_task<void> {
         numTransformCalls++;
         throw OperationCancelled();
       },

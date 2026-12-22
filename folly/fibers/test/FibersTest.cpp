@@ -2132,7 +2132,7 @@ CO_TEST(FiberManager, StressTestSemaphoreCoTryWaitFor) {
     }
   });
 
-  auto waitForSignal = [&](size_t i) -> folly::coro::Task<void> {
+  auto waitForSignal = [&](size_t i) -> folly::coro::movable_task<void> {
     std::chrono::milliseconds timeout{0};
     auto increaseTimeout = [&]() {
       if (timeout.count() == 0) {
@@ -2900,7 +2900,7 @@ TEST(TimedMutex, CoLockContended) {
   threads.reserve(kNumThreads);
   for (int i = 0; i < kNumThreads; i++) {
     threads.emplace_back([&] {
-      folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+      folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
         for (int j = 0; j < kIncPerThread; j++) {
           co_await mutex.co_lock();
           counter.fetch_add(1, std::memory_order_relaxed);
@@ -2917,7 +2917,7 @@ TEST(TimedMutex, CoLockContended) {
 }
 
 namespace {
-folly::coro::Task<void> coLockSingleThreadTask(
+folly::coro::movable_task<void> coLockSingleThreadTask(
     TimedMutex& mutex, std::atomic<int>& counter, int iters) {
   for (int j = 0; j < iters; j++) {
     co_await mutex.co_lock();
@@ -2975,7 +2975,7 @@ TEST(TimedMutex, CoLockAndThreadLockContended) {
 
   for (int i = 0; i < kNumCoroThreads; i++) {
     threads.emplace_back([&] {
-      folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+      folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
         for (int j = 0; j < kIncPerThread; j++) {
           co_await mutex.co_lock();
           counter.fetch_add(1, std::memory_order_relaxed);
@@ -3018,7 +3018,7 @@ TEST(TimedMutex, CoLockAndFiberLockContended) {
   coroThreads.reserve(kNumCoroThreads);
   for (int i = 0; i < kNumCoroThreads; i++) {
     coroThreads.emplace_back([&] {
-      folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+      folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
         for (int j = 0; j < kIncPerTask; j++) {
           co_await mutex.co_lock();
           counter.fetch_add(1, std::memory_order_relaxed);
@@ -3051,7 +3051,7 @@ TEST(TimedMutex, FiberHoldsLockCoroCoAwaits) {
   });
 
   fm.addTask([&] {
-    folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+    folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
       co_await mutex.co_lock();
       EXPECT_EQ(2, step);
       step = 3;
@@ -3070,7 +3070,7 @@ TEST(TimedMutex, FiberSyncLockFromCoroOnFiberTakesThreadPath) {
   bool isOnFiberInCoro = false;
 
   fm.addTask([&] {
-    folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+    folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
       isOnFiberInCoro = onFiber();
       co_return;
     }());
@@ -3102,7 +3102,7 @@ TEST(TimedMutex, FiberAndCoroAlternateLock) {
   });
 
   fm.addTask([&] {
-    folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+    folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
       for (int i = 0; i < kIters; i++) {
         co_await mutex.co_lock();
         counter++;
@@ -3126,7 +3126,7 @@ TEST(TimedMutex, MultipleFibersWithCoroCoAwait) {
 
   for (int i = 0; i < kNumFibers; i++) {
     fm.addTask([&] {
-      folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+      folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
         for (int j = 0; j < kIters; j++) {
           co_await mutex.co_lock();
           counter++;
@@ -3161,7 +3161,7 @@ CO_TEST(TimedMutex, CoLockPreCancelled) {
   EXPECT_THROW(
       co_await folly::coro::co_withCancellation(
           cancelSource.getToken(),
-          [&]() -> folly::coro::Task<void> {
+          [&]() -> folly::coro::movable_task<void> {
             co_await mutex.co_lock();
             mutex.unlock();
           }()),
@@ -3185,7 +3185,7 @@ CO_TEST(TimedMutex, CoLockCancelledWhileWaiting) {
   EXPECT_THROW(
       co_await folly::coro::co_withCancellation(
           cancelSource.getToken(),
-          [&]() -> folly::coro::Task<void> {
+          [&]() -> folly::coro::movable_task<void> {
             co_await mutex.co_lock();
             mutex.unlock();
           }()),
@@ -3215,7 +3215,8 @@ TEST(TimedMutex, CoLockCancelRaceWithUnlock) {
       try {
         folly::coro::blockingWait(
             folly::coro::co_withCancellation(
-                cancelSource.getToken(), [&]() -> folly::coro::Task<void> {
+                cancelSource.getToken(),
+                [&]() -> folly::coro::movable_task<void> {
                   waiting.store(true, std::memory_order_release);
                   co_await mutex.co_lock();
                   mutex.unlock();
@@ -3255,7 +3256,7 @@ CO_TEST(TimedMutex, CoLockNotCancelledIfLockAcquired) {
   folly::CancellationSource cancelSource;
 
   co_await folly::coro::co_withCancellation(
-      cancelSource.getToken(), [&]() -> folly::coro::Task<void> {
+      cancelSource.getToken(), [&]() -> folly::coro::movable_task<void> {
         co_await mutex.co_lock();
         cancelSource.requestCancellation();
         mutex.unlock();

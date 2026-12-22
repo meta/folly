@@ -106,12 +106,12 @@ TEST_F(
       "one",
       ReceiverInfo{0},
       [&](ReceiverInfo receiverInfo,
-          State& state) -> folly::coro::Task<Receiver<int>> {
+          State& state) -> folly::coro::movable_task<Receiver<int>> {
         numInitializeCalls++;
         state.receiverIndex = receiverInfo.index;
         co_return std::move(receivers[receiverInfo.index]);
       },
-      [&](Try<int> value, State& state) -> folly::coro::Task<void> {
+      [&](Try<int> value, State& state) -> folly::coro::movable_task<void> {
         if (*value == -1) {
           co_yield folly::coro::co_error(
               ReinitializeException(ReceiverInfo{state.receiverIndex + 1}));
@@ -152,10 +152,10 @@ TEST_F(
       "one",
       InitializeArg{},
       [guard = std::move(guard)](
-          auto, auto&) -> folly::coro::Task<Receiver<int>> {
+          auto, auto&) -> folly::coro::movable_task<Receiver<int>> {
         co_yield folly::coro::co_error(OnClosedException());
       },
-      [&](auto, auto&) -> folly::coro::Task<void> { co_return; },
+      [&](auto, auto&) -> folly::coro::movable_task<void> { co_return; },
       State());
   executor_.drain();
 

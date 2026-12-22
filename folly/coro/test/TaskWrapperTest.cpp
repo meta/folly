@@ -31,7 +31,7 @@ class tiny_now_task_with_executor;
 namespace detail {
 template <typename T>
 struct tiny_now_task_with_executor_cfg : DoesNotWrapAwaitable {
-  using InnerTaskWithExecutorT = TaskWithExecutor<T>;
+  using InnerTaskWithExecutorT = movable_task_with_executor<T>;
   using WrapperTaskT = tiny_now_task<T>;
 };
 template <typename T>
@@ -56,7 +56,7 @@ class tiny_now_task_promise final
 template <typename T>
 struct tiny_now_task_cfg : DoesNotWrapAwaitable {
   using ValueT = T;
-  using InnerTaskT = Task<T>;
+  using InnerTaskT = movable_task<T>;
   using TaskWithExecutorT = tiny_now_task_with_executor<T>;
   using PromiseT = tiny_now_task_promise<T>;
 };
@@ -84,7 +84,7 @@ class TinyMovableTaskWithExecutor;
 namespace detail {
 template <typename T>
 struct TinyMovableTaskWithExecutorCfg : DoesNotWrapAwaitable {
-  using InnerTaskWithExecutorT = TaskWithExecutor<T>;
+  using InnerTaskWithExecutorT = movable_task_with_executor<T>;
   using WrapperTaskT = TinyMovableTask<T>;
 };
 template <typename T>
@@ -108,7 +108,7 @@ class TinyMovableTaskPromise final
 template <typename T>
 struct TinyMovableTaskCfg : DoesNotWrapAwaitable {
   using ValueT = T;
-  using InnerTaskT = Task<T>;
+  using InnerTaskT = movable_task<T>;
   using TaskWithExecutorT = TinyMovableTaskWithExecutor<T>;
   using PromiseT = TinyMovableTaskPromise<T>;
 };
@@ -140,7 +140,7 @@ struct TaskWrapperTest : testing::Test {
     co_return;
   }
 
-  Task<void> checkBasics() {
+  movable_task<void> checkBasics() {
     // Non-void ephemeral lambda
     EXPECT_EQ(
         1337, co_await [](int x) -> TaskT<int> { co_return 1300 + x; }(37));
@@ -171,7 +171,9 @@ struct TaskWrapperTest : testing::Test {
     // can await a `Task`
     EXPECT_EQ(
         1337, co_await []() -> TaskT<int> {
-          co_return 1300 + co_await ([]() -> Task<int> { co_return 37; }());
+          co_return 1300 + co_await ([]() -> movable_task<int> {
+            co_return 37;
+          }());
         }());
     // `co_return` works with an implicit constructor
     {
@@ -180,7 +182,7 @@ struct TaskWrapperTest : testing::Test {
     }
   }
 
-  Task<void> checkCancellation() {
+  movable_task<void> checkCancellation() {
     bool ran = false;
     EXPECT_THROW(
         co_await timeout(
@@ -212,7 +214,7 @@ struct TaskWrapperTest : testing::Test {
     EXPECT_TRUE(ran);
   }
 
-  Task<void> checkWithExecutor() {
+  movable_task<void> checkWithExecutor() {
     auto ex = co_await co_current_executor;
     static_assert(
         std::is_same_v<
@@ -223,7 +225,7 @@ struct TaskWrapperTest : testing::Test {
 
   struct MyError : std::exception {};
 
-  Task<void> checkException() {
+  movable_task<void> checkException() {
     EXPECT_THROW(
         co_await []() -> TaskT<void> { co_yield co_error(MyError{}); }(),
         MyError);
@@ -305,7 +307,7 @@ struct RecursiveTaskWrapperConfig : DoesNotWrapAwaitable {
   using InnerTaskT = InnerTask;
   // IMPORTANT: In a real implementation, this should, of course, wrap an
   // `InnerTaskWithExecutor`.
-  using TaskWithExecutorT = TaskWithExecutor<T>;
+  using TaskWithExecutorT = movable_task_with_executor<T>;
   using PromiseT = RecursiveTaskPromiseWrapper<
       T,
       RecursiveWrapTask<RecursiveTaskWrapperConfig>,

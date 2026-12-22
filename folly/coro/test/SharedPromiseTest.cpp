@@ -45,7 +45,7 @@ class CPUThreadPoolWaitInterface {
   }
 
  private:
-  folly::coro::Task<std::string> coGet(
+  folly::coro::movable_task<std::string> coGet(
       folly::coro::Future<std::string> future) {
     co_return co_await std::move(future);
   }
@@ -260,9 +260,10 @@ TYPED_TEST(SharedPromiseTest, CleanlyCancellableWait) {
   auto future = promise.getFuture();
   auto baton = folly::Baton<>{};
 
-  auto task = folly::coro::co_invoke([&]() -> folly::coro::Task<std::string> {
-    co_return co_await std::move(future);
-  });
+  auto task =
+      folly::coro::co_invoke([&]() -> folly::coro::movable_task<std::string> {
+        co_return co_await std::move(future);
+      });
 
   auto cpu = std::make_unique<folly::CPUThreadPoolExecutor>(1);
   auto fallibleExecutor = std::make_unique<FallibleExecutor>(std::move(cpu));

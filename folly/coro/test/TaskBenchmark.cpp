@@ -75,7 +75,7 @@ resumeAndSuspend(size_t& count, folly::AsyncStackFrame* frame = nullptr) {
   }
 }
 
-FOLLY_NOINLINE folly::coro::Task<void> completeSynchronouslyNoInline(
+FOLLY_NOINLINE folly::coro::movable_task<void> completeSynchronouslyNoInline(
     size_t& count) {
   ++count;
   folly::doNotOptimizeAway(count);
@@ -113,7 +113,7 @@ void benchCancellation(size_t iters) {
   suspender.dismiss();
   folly::coro::blockingWait(
       folly::coro::co_withCancellation(
-          parentToken, [&, iters]() -> folly::coro::Task<void> {
+          parentToken, [&, iters]() -> folly::coro::movable_task<void> {
             for (size_t i = 0; i < iters; ++i) {
               if constexpr (Mode == CancellationMode::Inherited) {
                 co_await Factory::run(count);
@@ -130,9 +130,10 @@ void benchCancellation(size_t iters) {
   CHECK_EQ(count, iters);
 }
 
-using InlineTaskCounter = InlineCounterTask<folly::coro::Task<void>>;
-using NoInlineTaskCounter = NoInlineCounterTask<folly::coro::Task<void>>;
-using InlineNowTaskCounter = InlineCounterTask<folly::coro::NowTask<void>>;
+using InlineTaskCounter = InlineCounterTask<folly::coro::movable_task<void>>;
+using NoInlineTaskCounter =
+    NoInlineCounterTask<folly::coro::movable_task<void>>;
+using InlineNowTaskCounter = InlineCounterTask<folly::coro::now_task<void>>;
 
 FOLLY_NOINLINE folly::coro::AsyncGenerator<size_t> counterStream(
     size_t iters, size_t& count) {
@@ -174,57 +175,61 @@ BENCHMARK(CoroutineHandleResumeWithNewAsyncStackRoot, iters) {
 
 BENCHMARK(SingleVoidSynchronousTaskInLoop, iters) {
   size_t count = 0;
-  folly::coro::blockingWait([iters, &count]() -> folly::coro::Task<void> {
-    auto completeSynchronously =
-        [](size_t& counter) -> folly::coro::Task<void> {
-      ++counter;
-      folly::doNotOptimizeAway(counter);
-      co_return;
-    };
-    for (std::size_t i = 0; i < iters; ++i) {
-      co_await completeSynchronously(count);
-    }
-  }());
+  folly::coro::blockingWait(
+      [iters, &count]() -> folly::coro::movable_task<void> {
+        auto completeSynchronously =
+            [](size_t& counter) -> folly::coro::movable_task<void> {
+          ++counter;
+          folly::doNotOptimizeAway(counter);
+          co_return;
+        };
+        for (std::size_t i = 0; i < iters; ++i) {
+          co_await completeSynchronously(count);
+        }
+      }());
   CHECK_EQ(count, iters);
 }
 
 BENCHMARK(SingleVoidSynchronousTaskNoInlineInLoop, iters) {
   size_t count = 0;
-  folly::coro::blockingWait([iters, &count]() -> folly::coro::Task<void> {
-    for (std::size_t i = 0; i < iters; ++i) {
-      co_await completeSynchronouslyNoInline(count);
-    }
-  }());
+  folly::coro::blockingWait(
+      [iters, &count]() -> folly::coro::movable_task<void> {
+        for (std::size_t i = 0; i < iters; ++i) {
+          co_await completeSynchronouslyNoInline(count);
+        }
+      }());
   CHECK_EQ(count, iters);
 }
 
 BENCHMARK(CapturingLambdaInLoop, iters) {
   size_t count = 0;
-  folly::coro::blockingWait([iters, &count]() -> folly::coro::Task<void> {
-    auto lambda = [&count]() -> folly::coro::Task<void> {
-      ++count;
-      folly::doNotOptimizeAway(count);
-      co_return;
-    };
-    for (std::size_t i = 0; i < iters; ++i) {
-      co_await lambda();
-    }
-  }());
+  folly::coro::blockingWait(
+      [iters, &count]() -> folly::coro::movable_task<void> {
+        auto lambda = [&count]() -> folly::coro::movable_task<void> {
+          ++count;
+          folly::doNotOptimizeAway(count);
+          co_return;
+        };
+        for (std::size_t i = 0; i < iters; ++i) {
+          co_await lambda();
+        }
+      }());
   CHECK_EQ(count, iters);
 }
 
 BENCHMARK(CoInvokeCapturingLambdaInLoop, iters) {
   size_t count = 0;
-  folly::coro::blockingWait([iters, &count]() -> folly::coro::Task<void> {
-    auto lambda = [&count]() -> folly::coro::Task<void> {
-      ++count;
-      folly::doNotOptimizeAway(count);
-      co_return;
-    };
-    for (std::size_t i = 0; i < iters; ++i) {
-      co_await folly::coro::co_invoke(lambda);
-    }
-  }());
+  folly::coro::blockingWait(
+      [iters, &count]() -> folly::coro::movable_task<void> {
+        auto lambda = [&count]() -> folly::coro::movable_task<void> {
+          ++count;
+          folly::doNotOptimizeAway(count);
+          co_return;
+        };
+        for (std::size_t i = 0; i < iters; ++i) {
+          co_await folly::coro::co_invoke(lambda);
+        }
+      }());
   CHECK_EQ(count, iters);
 }
 
@@ -273,7 +278,8 @@ BENCHMARK(AsyncGeneratorInheritedCancellation, iters) {
   suspender.dismiss();
   folly::coro::blockingWait(
       folly::coro::co_withCancellation(
-          token, [iters, &count, &consumed]() -> folly::coro::Task<void> {
+          token,
+          [iters, &count, &consumed]() -> folly::coro::movable_task<void> {
             auto generator = counterStream(iters, count);
             while (auto item = co_await generator.next()) {
               folly::doNotOptimizeAway(*item);
@@ -286,8 +292,8 @@ BENCHMARK(AsyncGeneratorInheritedCancellation, iters) {
 }
 
 BENCHMARK(AsyncTaskInLoop, iters) {
-  folly::coro::blockingWait([iters]() -> folly::coro::Task<void> {
-    auto asyncReschedule = []() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([iters]() -> folly::coro::movable_task<void> {
+    auto asyncReschedule = []() -> folly::coro::movable_task<void> {
       co_await folly::coro::co_reschedule_on_current_executor;
     };
     for (std::size_t i = 0; i < iters; ++i) {
@@ -297,7 +303,7 @@ BENCHMARK(AsyncTaskInLoop, iters) {
 }
 
 BENCHMARK(AsyncRescheduleNoTask, iters) {
-  folly::coro::blockingWait([iters]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([iters]() -> folly::coro::movable_task<void> {
     for (std::size_t i = 0; i < iters; ++i) {
       co_await folly::coro::co_reschedule_on_current_executor;
     }
@@ -308,14 +314,14 @@ class Base {
  public:
   virtual ~Base() {}
 
-  virtual folly::coro::Task<int> virtualMethod() = 0;
+  virtual folly::coro::movable_task<int> virtualMethod() = 0;
 };
 
 template <int Tag>
 class Derived : public Base {
  public:
   FOLLY_NOINLINE
-  folly::coro::Task<int> virtualMethod() override { co_return Tag; }
+  folly::coro::movable_task<int> virtualMethod() override { co_return Tag; }
 };
 
 FOLLY_NOINLINE
@@ -331,7 +337,7 @@ static std::unique_ptr<Base> makeBase(size_t iters) {
 }
 
 BENCHMARK(VirtualTaskMethod, iters) {
-  folly::coro::blockingWait([iters]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([iters]() -> folly::coro::movable_task<void> {
     auto base = makeBase(iters);
     size_t count = 0;
     for (std::size_t i = 0; i < iters; ++i) {
@@ -344,7 +350,7 @@ BENCHMARK(VirtualTaskMethod, iters) {
 }
 
 template <size_t N>
-static folly::coro::Task<void> staticNestedCalls() {
+static folly::coro::movable_task<void> staticNestedCalls() {
   if constexpr (N > 0) {
     co_await staticNestedCalls<N - 1>();
   }
@@ -353,7 +359,7 @@ static folly::coro::Task<void> staticNestedCalls() {
 
 template <size_t N>
 static void benchStaticNestedCalls(size_t iters) {
-  folly::coro::blockingWait([iters]() -> folly::coro::Task<void> {
+  folly::coro::blockingWait([iters]() -> folly::coro::movable_task<void> {
     for (size_t i = 0; i < iters; ++i) {
       co_await staticNestedCalls<N>();
     }
@@ -368,7 +374,7 @@ BENCHMARK(StaticNestedCalls10, iters) {
   benchStaticNestedCalls<10>(iters / 10);
 }
 
-static folly::coro::Task<void> nestedCalls(size_t depth) {
+static folly::coro::movable_task<void> nestedCalls(size_t depth) {
   if (depth > 0) {
     co_await nestedCalls(depth - 1);
   }
@@ -376,11 +382,12 @@ static folly::coro::Task<void> nestedCalls(size_t depth) {
 }
 
 static void benchNestedCalls(size_t depth, size_t iters) {
-  folly::coro::blockingWait([depth, iters]() -> folly::coro::Task<void> {
-    for (size_t i = 0; i < iters; ++i) {
-      co_await nestedCalls(depth);
-    }
-  }());
+  folly::coro::blockingWait(
+      [depth, iters]() -> folly::coro::movable_task<void> {
+        for (size_t i = 0; i < iters; ++i) {
+          co_await nestedCalls(depth);
+        }
+      }());
 }
 
 BENCHMARK(NestedCalls3, iters) {
@@ -395,7 +402,8 @@ static void benchNestedCallsWithCancellation(size_t depth, size_t iters) {
   folly::CancellationSource cancelSource;
   folly::coro::blockingWait(
       folly::coro::co_withCancellation(
-          cancelSource.getToken(), [depth, iters]() -> folly::coro::Task<void> {
+          cancelSource.getToken(),
+          [depth, iters]() -> folly::coro::movable_task<void> {
             for (size_t i = 0; i < iters; ++i) {
               co_await nestedCalls(depth);
             }

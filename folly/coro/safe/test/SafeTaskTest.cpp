@@ -213,7 +213,9 @@ CO_TEST(SafeTask, returnsVoid) {
 CO_TEST(SafeTask, awaitsTask) {
   EXPECT_EQ(
       1337, co_await []() -> value_task<int> {
-        co_return 1300 + co_await ([]() -> Task<int> { co_return 37; }());
+        co_return 1300 + co_await ([]() -> movable_task<int> {
+          co_return 37;
+        }());
       }());
 }
 

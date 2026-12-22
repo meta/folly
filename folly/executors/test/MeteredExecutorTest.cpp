@@ -357,14 +357,15 @@ TEST_F(MeteredExecutorTest, ExceptionHandling) {
 
 namespace {
 
-coro::Task<bool> co_isOnCPUExc() {
+coro::movable_task<bool> co_isOnCPUExc() {
   auto executor = co_await coro::co_current_executor;
   auto cpuexec = dynamic_cast<CPUThreadPoolExecutor*>(executor);
   co_return cpuexec != nullptr;
 }
 
 template <typename T>
-coro::Task<bool> co_run(Executor::KeepAlive<> ka, coro::Task<T> f) {
+coro::movable_task<bool> co_run(
+    Executor::KeepAlive<> ka, coro::movable_task<T> f) {
   auto cpuexec = dynamic_cast<CPUThreadPoolExecutor*>(ka.get());
   EXPECT_TRUE(cpuexec != nullptr);
   co_return co_await co_withExecutor(cpuexec, std::move(f));

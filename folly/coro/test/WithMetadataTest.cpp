@@ -74,11 +74,11 @@ constexpr size_t kMaxStackDepth = 100;
 struct AwaitableStackReader {
   static constexpr std::string_view kName = "Awaitable";
 
-  static Task<std::vector<AsyncStackTraceEntry>> readWithMetadata() {
+  static movable_task<std::vector<AsyncStackTraceEntry>> readWithMetadata() {
     co_return co_await co_current_async_stack_trace_with_metadata;
   }
 
-  static Task<std::vector<std::uintptr_t>> readAddresses() {
+  static movable_task<std::vector<std::uintptr_t>> readAddresses() {
     co_return co_await co_current_async_stack_trace;
   }
 };
@@ -98,7 +98,7 @@ size_t writtenEntryCount(ssize_t size) {
 struct SignalSafeStackReader {
   static constexpr std::string_view kName = "SignalSafe";
 
-  static Task<std::vector<AsyncStackTraceEntry>> readWithMetadata() {
+  static movable_task<std::vector<AsyncStackTraceEntry>> readWithMetadata() {
     std::array<std::uintptr_t, kMaxStackDepth> addresses{};
     std::array<AsyncStackMetadata, kMaxStackDepth> metadata{};
     const auto size = writtenEntryCount(
@@ -113,7 +113,7 @@ struct SignalSafeStackReader {
     co_return trace;
   }
 
-  static Task<std::vector<std::uintptr_t>> readAddresses() {
+  static movable_task<std::vector<std::uintptr_t>> readAddresses() {
     std::array<std::uintptr_t, kMaxStackDepth> addresses{};
     const auto size = writtenEntryCount(
         symbolizer::getAsyncStackTraceSafe(addresses.data(), addresses.size()));
@@ -159,7 +159,7 @@ TYPED_TEST_SUITE(WithMetadataReaderTest, MetadataReaderCases, ReaderCaseName);
 // The value of the innermost annotated frame, or `std::nullopt` when the
 // current task is not running under any `co_withMetadata()` at all.
 template <typename Reader>
-Task<AsyncStackMetadata> readInnermostMetadata() {
+movable_task<AsyncStackMetadata> readInnermostMetadata() {
   for (const auto& entry : co_await Reader::readWithMetadata()) {
     if (entry.metadata.has_value()) {
       co_return entry.metadata;
@@ -232,7 +232,7 @@ std::unique_ptr<CPUThreadPoolExecutor> makeSingleThreadExecutor() {
 // single-worker executor, so the callback runs only after the task currently
 // running on `executor` suspends -- which is how a test waits for "the other
 // task is now definitely suspended".
-Task<> waitForExecutorTurn(Executor& executor) {
+movable_task<> waitForExecutorTurn(Executor& executor) {
   coro::Baton callbackRan;
   executor.add([&callbackRan] { callbackRan.post(); });
   co_await callbackRan;
@@ -283,7 +283,8 @@ struct CurrentScope {
   AsyncStackMetadata metadata;
 };
 
-Task<CurrentScope> inspectCurrentScope(const AsyncStackFrame& expectedParent) {
+movable_task<CurrentScope> inspectCurrentScope(
+    const AsyncStackFrame& expectedParent) {
   // `co_withMetadata()` builds `child -> wrapper -> marker -> parent`. The
   // marker labels the child's saved return address, which resumes the wrapper.
   auto& childFrame = co_await coro::detail::co_current_async_stack_frame;
@@ -311,10 +312,13 @@ template <typename SemiAwaitable>
 using WithMetadataResult =
     decltype(co_withMetadata(std::uintptr_t{}, FOLLY_DECLVAL(SemiAwaitable)));
 
-static_assert(std::is_same_v<WithMetadataResult<Task<int>>, Task<int>>);
 static_assert(
-    std::is_same_v<WithMetadataResult<TaskWithExecutor<int>>, Task<int>>);
-static_assert(std::is_same_v<WithMetadataResult<Task<int&>>, Task<int&>>);
+    std::is_same_v<WithMetadataResult<movable_task<int>>, movable_task<int>>);
+static_assert(std::is_same_v<
+              WithMetadataResult<movable_task_with_executor<int>>,
+              movable_task<int>>);
+static_assert(
+    std::is_same_v<WithMetadataResult<movable_task<int&>>, movable_task<int&>>);
 
 CO_TEST(WithMetadata, PreservesTaskWrapperProperties) {
   { // `now_task` remains immediately awaitable.
@@ -349,7 +353,7 @@ CO_TEST(WithMetadata, PreservesTaskWrapperProperties) {
 }
 
 CO_TEST(WithMetadata, MoveOnlyResult) {
-  auto child = []() -> Task<std::unique_ptr<int>> {
+  auto child = []() -> movable_task<std::unique_ptr<int>> {
     co_return std::make_unique<int>(42);
   };
 
@@ -359,14 +363,14 @@ CO_TEST(WithMetadata, MoveOnlyResult) {
 
 CO_TEST(WithMetadata, ReferenceResult) {
   int value = 42;
-  auto child = [&]() -> Task<int&> { co_return value; };
+  auto child = [&]() -> movable_task<int&> { co_return value; };
 
   auto&& result = co_await co_withMetadata(111, child());
   EXPECT_EQ(&result, &value);
 }
 
 CO_TEST(WithMetadata, PropagatesException) {
-  auto child = []() -> Task<> {
+  auto child = []() -> movable_task<> {
     throw std::runtime_error("test failure");
     co_return;
   };
@@ -385,7 +389,7 @@ CO_TEST(WithMetadata, CancellationReachesSuspendedChild) {
   coro::Baton childStarted;
   bool childCancelled = false;
 
-  auto child = [&]() -> Task<> {
+  auto child = [&]() -> movable_task<> {
     childStarted.post();
     const auto slept = co_await co_awaitTry(sleep(10s));
     childCancelled = slept.hasException<OperationCancelled>();
@@ -409,7 +413,7 @@ struct CapturedScope {
 // Runs as the child of a `co_withMetadata()` wrapper and reports what both
 // capture APIs saw, alongside the entry this child expects to find for itself.
 template <typename Case>
-Task<CapturedScope> captureCurrentScope() {
+movable_task<CapturedScope> captureCurrentScope() {
   auto& ownFrame = co_await coro::detail::co_current_async_stack_frame;
   auto addresses = co_await Case::Reader::readAddresses();
   auto trace = co_await Case::Reader::readWithMetadata();
@@ -444,7 +448,7 @@ CO_TYPED_TEST(WithMetadataReaderTest, WrapperIsVisibleAndMarkerIsNot) {
 // outer one.
 CO_TYPED_TEST(WithMetadataReaderTest, DirectlyNestedValuesAreBothReported) {
   ExpectedTrace expected;
-  auto child = [&]() -> Task<std::vector<AsyncStackTraceEntry>> {
+  auto child = [&]() -> movable_task<std::vector<AsyncStackTraceEntry>> {
     auto& ownFrame = co_await coro::detail::co_current_async_stack_frame;
     expected = {
         expectedEntry(ownFrame, 222),
@@ -476,7 +480,7 @@ struct NestedChain {
 
   // leaf -> wrapper [333] -> middle -> wrapper [222] -> outer ->
   // wrapper [kMetadata].
-  static Task<Capture> leaf(ExpectedTrace& expected) {
+  static movable_task<Capture> leaf(ExpectedTrace& expected) {
     auto& ownFrame = co_await coro::detail::co_current_async_stack_frame;
     prependChainLevel(expected, ownFrame, 333);
     Capture capture;
@@ -485,7 +489,8 @@ struct NestedChain {
     co_return capture;
   }
 
-  static Task<Capture> middle(Executors execs, ExpectedTrace& expected) {
+  static movable_task<Capture> middle(
+      Executors execs, ExpectedTrace& expected) {
     auto& ownFrame = co_await coro::detail::co_current_async_stack_frame;
     prependChainLevel(expected, ownFrame, 222);
     auto next = co_withMetadata(333, leaf(expected));
@@ -495,7 +500,7 @@ struct NestedChain {
     co_return co_await co_withExecutor(execs[2], std::move(next));
   }
 
-  static Task<Capture> outer(Executors execs, ExpectedTrace& expected) {
+  static movable_task<Capture> outer(Executors execs, ExpectedTrace& expected) {
     auto& ownFrame = co_await coro::detail::co_current_async_stack_frame;
     prependChainLevel(expected, ownFrame, Case::kMetadata);
     auto next = co_withMetadata(222, middle(execs, expected));
@@ -505,7 +510,7 @@ struct NestedChain {
     co_return co_await co_withExecutor(execs[1], std::move(next));
   }
 
-  static Task<Capture> run(Executors execs, ExpectedTrace& expected) {
+  static movable_task<Capture> run(Executors execs, ExpectedTrace& expected) {
     auto next = co_withMetadata(Case::kMetadata, outer(execs, expected));
     if (execs[0] == nullptr) {
       co_return co_await std::move(next);
@@ -582,7 +587,8 @@ CO_TYPED_TEST(WithMetadataReaderTest, SiblingBranchesStayIsolated) {
 
     // branch -> wrapper [value] -> `collectAll()` -> parent ->
     // wrapper [kMetadata].
-    static Task<> branch(std::uintptr_t value, Branch& self, Branch& other) {
+    static movable_task<> branch(
+        std::uintptr_t value, Branch& self, Branch& other) {
       auto& ownFrame = co_await coro::detail::co_current_async_stack_frame;
       prependChainLevel(self.expected, ownFrame, value);
       self.started.post();
@@ -592,7 +598,7 @@ CO_TYPED_TEST(WithMetadataReaderTest, SiblingBranchesStayIsolated) {
       co_await other.captured;
     }
 
-    static Task<> parent(Branch& second, Branch& third) {
+    static movable_task<> parent(Branch& second, Branch& third) {
       auto& ownFrame = co_await coro::detail::co_current_async_stack_frame;
       prependChainLevel(second.expected, ownFrame, TypeParam::kMetadata);
       prependChainLevel(third.expected, ownFrame, TypeParam::kMetadata);
@@ -621,7 +627,7 @@ CO_TYPED_TEST(WithMetadataReaderTest, SiblingBranchesStayIsolated) {
 CO_TYPED_TEST(WithMetadataReaderTest, LargestValueRoundTrips) {
   constexpr auto kMax =
       std::numeric_limits<AsyncStackMetadata::value_type>::max();
-  auto child = [kMax]() -> Task<> {
+  auto child = [kMax]() -> movable_task<> {
     EXPECT_EQ(
         co_await readInnermostMetadata<typename TypeParam::Reader>(), kMax);
   };
@@ -639,10 +645,10 @@ CO_TYPED_TEST(WithMetadataReaderTest, LargestValueRoundTrips) {
 // returns, which the next `co_await` in `outer` would trip over.
 CO_TYPED_TEST(WithMetadataReaderTest, RestoresOuterAfterInnerReturns) {
   std::array<AsyncStackMetadata, 3> observed;
-  auto inner = [&]() -> Task<> {
+  auto inner = [&]() -> movable_task<> {
     observed[1] = co_await readInnermostMetadata<typename TypeParam::Reader>();
   };
-  auto outer = [&]() -> Task<> {
+  auto outer = [&]() -> movable_task<> {
     observed[0] = co_await readInnermostMetadata<typename TypeParam::Reader>();
     co_await co_withMetadata(222, inner());
     observed[2] = co_await readInnermostMetadata<typename TypeParam::Reader>();
@@ -657,11 +663,11 @@ CO_TYPED_TEST(WithMetadataReaderTest, RestoresOuterAfterInnerReturns) {
 
 CO_TYPED_TEST(WithMetadataReaderTest, RestoresOuterAfterInnerThrows) {
   std::array<AsyncStackMetadata, 3> observed;
-  auto inner = [&]() -> Task<> {
+  auto inner = [&]() -> movable_task<> {
     observed[1] = co_await readInnermostMetadata<typename TypeParam::Reader>();
     throw std::runtime_error("test failure");
   };
-  auto outer = [&]() -> Task<> {
+  auto outer = [&]() -> movable_task<> {
     observed[0] = co_await readInnermostMetadata<typename TypeParam::Reader>();
     CO_ASSERT_THROW(co_await co_withMetadata(222, inner()), std::runtime_error);
     observed[2] = co_await readInnermostMetadata<typename TypeParam::Reader>();
@@ -683,13 +689,13 @@ CO_TYPED_TEST(WithMetadataReaderTest, SuspensionPreservesMetadata) {
   std::array<AsyncStackMetadata, 2> observed;
 
   // child: read -> suspend -> resume -> read
-  auto child = [&]() -> Task<> {
+  auto child = [&]() -> movable_task<> {
     observed[0] = co_await readInnermostMetadata<typename TypeParam::Reader>();
     childStarted.post();
     co_await resumeChild;
     observed[1] = co_await readInnermostMetadata<typename TypeParam::Reader>();
   };
-  auto resumeAfterSuspension = [&]() -> Task<> {
+  auto resumeAfterSuspension = [&]() -> movable_task<> {
     co_await childStarted;
     co_await waitForExecutorTurn(*exec);
     resumeChild.post();
@@ -717,22 +723,22 @@ CO_TYPED_TEST(WithMetadataReaderTest, OverlappingTasksKeepSeparateMetadata) {
 
   // first:  metadata kMetadata -> wait ------------------> read -> finish
   // second:              metadata 222 -> wait for first ---------> read
-  auto firstChild = [&]() -> Task<> {
+  auto firstChild = [&]() -> movable_task<> {
     firstChildStarted.post();
     co_await resumeFirstChild;
     observed[0] = co_await readInnermostMetadata<typename TypeParam::Reader>();
   };
-  auto firstTask = [&]() -> Task<> {
+  auto firstTask = [&]() -> movable_task<> {
     co_await co_withMetadata(TypeParam::kMetadata, firstChild());
     firstMetadataExited.post();
   };
-  auto secondChild = [&]() -> Task<> {
+  auto secondChild = [&]() -> movable_task<> {
     // Queue the first child's resume so this child suspends before it runs.
     exec->add([&resumeFirstChild] { resumeFirstChild.post(); });
     co_await firstMetadataExited;
     observed[1] = co_await readInnermostMetadata<typename TypeParam::Reader>();
   };
-  auto secondTask = [&]() -> Task<> {
+  auto secondTask = [&]() -> movable_task<> {
     co_await firstChildStarted;
     co_await co_withMetadata(222, secondChild());
   };
@@ -753,14 +759,14 @@ CO_TYPED_TEST(
   AsyncScope scope;
   std::vector<AsyncStackMetadata> observed;
 
-  auto child = [&]() -> Task<> {
+  auto child = [&]() -> movable_task<> {
     for (const auto& entry : co_await TypeParam::Reader::readWithMetadata()) {
       if (entry.metadata) {
         observed.emplace_back(entry.metadata);
       }
     }
   };
-  auto launcher = [&]() -> Task<> {
+  auto launcher = [&]() -> movable_task<> {
     scope.add(co_withExecutor(exec.get(), co_withMetadata(222, child())));
     co_await scope.joinAsync();
   };
@@ -791,12 +797,12 @@ CO_TYPED_TEST(WithMetadataReaderTest, DetachedChildDropsLauncherMetadata) {
 
   // launcher: metadata -> start child -> child suspends -> exit
   // child:                      start -> wait --------> read nothing
-  auto child = [&]() -> Task<> {
+  auto child = [&]() -> movable_task<> {
     childStarted.post();
     co_await resumeChild;
     observed = co_await readInnermostMetadata<typename TypeParam::Reader>();
   };
-  auto launcher = [&]() -> Task<> {
+  auto launcher = [&]() -> movable_task<> {
     scope.add(co_withExecutor(exec.get(), child()));
     co_await childStarted;
     // Ensure the child is suspended before the launcher exits.
@@ -853,7 +859,7 @@ FOLLY_NOINLINE TruncatedCapture captureTruncated(size_t limit) {
 CO_TEST(WithMetadataNativeStack, TruncationAroundWrapper) {
   struct TruncationCapture {
     // checkBoundary -> captureThroughParent --[metadata 111]--> wrapper.
-    static auto checkBoundary() -> Task<> {
+    static auto checkBoundary() -> movable_task<> {
       auto& childFrame = co_await coro::detail::co_current_async_stack_frame;
       CO_ASSERT_NE(childFrame.getParentFrame(), nullptr);
       const auto wrapper = expectedEntry(*childFrame.getParentFrame(), 111);
@@ -877,7 +883,7 @@ CO_TEST(WithMetadataNativeStack, TruncationAroundWrapper) {
       EXPECT_EQ(endingAtWrapper.entries.back(), wrapper);
     }
 
-    static auto captureThroughParent() -> Task<> {
+    static auto captureThroughParent() -> movable_task<> {
       co_return co_await checkBoundary();
     }
   };
@@ -903,13 +909,13 @@ CO_TEST(WithMetadataNativeStack, MetadataSurvivesExecutorsAndNativeFrame) {
   struct MixedStackTrace {
     using Capture = std::vector<AsyncStackTraceEntry>;
 
-    static Task<Capture> capture(ExpectedTrace& expected) {
+    static movable_task<Capture> capture(ExpectedTrace& expected) {
       auto& frame = co_await coro::detail::co_current_async_stack_frame;
       prependChainLevel(expected, frame, 444);
       co_return co_await SignalSafeStackReader::readWithMetadata();
     }
 
-    static Task<Capture> innerCoroutine(ExpectedTrace& expected) {
+    static movable_task<Capture> innerCoroutine(ExpectedTrace& expected) {
       auto& frame = co_await coro::detail::co_current_async_stack_frame;
       // Only this frame. The wrapper above it is rooted inside
       // `blockingWait()`, whose return address the test has no way to predict.
@@ -946,14 +952,14 @@ CO_TEST(WithMetadataNativeStack, MetadataSurvivesExecutorsAndNativeFrame) {
       return entries;
     }
 
-    static Task<Capture> outerCoroutine(
+    static movable_task<Capture> outerCoroutine(
         Executor* exec2, ExpectedTrace& expected) {
       auto& frame = co_await coro::detail::co_current_async_stack_frame;
       prependChainLevel(expected, frame, 222);
       co_return nativeBridge(exec2, expected);
     }
 
-    static Task<Capture> entryCoroutine(
+    static movable_task<Capture> entryCoroutine(
         Executor* exec2, ExpectedTrace& expected) {
       auto& frame = co_await coro::detail::co_current_async_stack_frame;
       prependChainLevel(expected, frame, 111);
