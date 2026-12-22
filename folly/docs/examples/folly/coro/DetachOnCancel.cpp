@@ -29,7 +29,7 @@ using namespace std::literals::chrono_literals;
 CO_TEST(CodeExamples, demoDetachOnCancel) {
   co_await folly::coro::co_awaitTry(
       folly::coro::timeout(
-          folly::coro::co_invoke([]() -> folly::coro::Task<> {
+          folly::coro::co_invoke([]() -> folly::coro::movable_task<> {
             auto&& promiseFuture = folly::coro::makePromiseContract<void>();
 
             std::thread longTask(

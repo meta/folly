@@ -7,8 +7,8 @@ should only be used temporarily during migrations, particularly when you need to
 integrate futures-based automated testing with in-development coroutine implementations,
 but should not be used in production code.
 
-**WARNING**: The `folly::coro::Task` is not safe to pass references to.
-`now_task.as_unsafe()` returns a `folly::coro::Task`. You must be careful with
+**WARNING**: The `folly::coro::movable_task` is not safe to pass references to.
+`now_task.as_unsafe()` returns a `folly::coro::movable_task`. You must be careful with
 lifetime management when passing references to `as_unsafe()`.
 
 ### Why `now_task` is safe by default

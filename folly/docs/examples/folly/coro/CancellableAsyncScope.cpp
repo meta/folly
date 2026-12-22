@@ -21,15 +21,15 @@
 
 CO_TEST(CancellableAsyncScope, demo) {
   std::atomic<int> count = 0;
-  auto incrementBy5 = [&]() -> folly::coro::Task<> {
+  auto incrementBy5 = [&]() -> folly::coro::movable_task<> {
     count += 5;
     co_return;
   };
-  auto incrementBy10 = [&]() -> folly::coro::Task<> {
+  auto incrementBy10 = [&]() -> folly::coro::movable_task<> {
     count += 10;
     co_return;
   };
-  auto incrementBy100 = [&]() -> folly::coro::Task<> {
+  auto incrementBy100 = [&]() -> folly::coro::movable_task<> {
     count += 100;
     co_return;
   };

@@ -41,7 +41,7 @@ The library also provides APIs to convert most blocking operations encountered i
 - `promiseWait` to block on generic async callbacks. (See `Promise.h`)
 - `baton_wait` etc to block on `fibers::Baton`. (see `Baton.h`)
 - `futureWait` to wait for a `Future/SemiFuture` to become ready and execute deferred work. (see `Future.h`)
-- `taskWait` to execute block on a `coro::Task`. (see `Task.h`)
+- `taskWait` to execute block on a `coro::movable_task`. (see `Task.h`)
 
 Next, the library provides APIs to fan-out (see `Collect.h`) and to schedule annotated functions onto the FiberManager (see `FiberManager.h`).
 
@@ -64,7 +64,7 @@ auto blockingOperation2 = [&] { futures::sleep(kWaitTime).get(); };
 
 auto blockingOperation3 = [&] {
   coro::blockingWait(coro::co_invoke(
-      [&]() -> coro::Task<void> { co_await coro::sleep(kWaitTime); }));
+      [&]() -> coro::movable_task<void> { co_await coro::sleep(kWaitTime); }));
 };
 
 EventBase evb;
@@ -95,7 +95,7 @@ auto blockingOperation2 = [&]() -> fibers::async::Async<Unit> {
 };
 
 auto blockingOperation3 = [&]() -> fibers::async::Async<Unit> {
-  return fibers::async::taskWait(coro::co_invoke([&]() -> coro::Task<Unit> {
+  return fibers::async::taskWait(coro::co_invoke([&]() -> coro::movable_task<Unit> {
     co_await coro::sleep(kWaitTime);
     co_return{};
   }));

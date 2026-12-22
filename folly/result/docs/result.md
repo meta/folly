@@ -165,7 +165,7 @@ propagate any value *or* unhandled error to the parent of the current coro.
 efficiency best practices. Reading this contract will help you understand the
 design principles.  If you want to know **why** `result` was designed this way,
 check out `design_notes.md`.  For example, they offer comparisons with `folly`
-prior art, like `Expected`, `Try`, and `coro::Task`.
+prior art, like `Expected`, `Try`, and `coro::movable_task`.
 
 In bullets, `result<T>`:
 
@@ -244,9 +244,9 @@ What to know about exceptions & `result`:
 
 ## `result` best practices
 
-### Avoid `Task<result<T>>`
+### Avoid `movable_task<result<T>>`
 
-`coro::Task` coroutines (or safer `NowTask`, `value_task`, etc) should **not**
+`coro::movable_task` coroutines (or safer `now_task`, `value_task`, etc) should **not**
 wrap `result`, because tasks are already capable of non-throwing error
 propagation. Instead, read "how to interoperate with `Task`" below.
 

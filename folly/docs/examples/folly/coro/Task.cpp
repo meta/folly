@@ -23,11 +23,11 @@
 
 using namespace folly::coro;
 
-Task<int> co_generateFortyTwo() {
+movable_task<int> co_generateFortyTwo() {
   co_return 42;
 }
 
-Task<int> co_answerToLife() {
+movable_task<int> co_answerToLife() {
   int answer = co_await co_generateFortyTwo();
   co_return answer;
 }

@@ -12,7 +12,7 @@ beside that entry.
 
 ## Annotate a task
 
-Wrap a `folly::coro::Task<T>` as you await it:
+Wrap a `folly::coro::movable_task<T>` as you await it:
 
 ```cpp
 #include <folly/coro/WithMetadata.h>

@@ -27,7 +27,7 @@ CO_TEST(CodeExamples, retryTest) {
   int t = 0;
 
   co_await folly::coro::retryWithExponentialBackoff(
-      3, 100ms, 500ms, 0.05, [&t]() -> folly::coro::Task<> {
+      3, 100ms, 500ms, 0.05, [&t]() -> folly::coro::movable_task<> {
         if (t++ < 3) {
           co_yield folly::coro::co_error(std::logic_error(""));
         }
@@ -40,7 +40,7 @@ CO_TEST(CodeExamples, retryTest) {
           100ms,
           500ms,
           0.05,
-          [&t]() -> folly::coro::Task<> {
+          [&t]() -> folly::coro::movable_task<> {
             t++;
             co_yield folly::coro::co_error(std::logic_error(""));
           }),
