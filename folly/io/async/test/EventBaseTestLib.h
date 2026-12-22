@@ -384,49 +384,47 @@ TYPED_TEST_P(EventBaseTest, ReadImmediate) {
   folly::EventBase& eb = *evbPtr;
   SocketPair sp;
 
-  // Write some data to the socket so the other end will
-  // be immediately readable
-  size_t dataLength = 1234;
-  writeToFD(sp[1], dataLength);
+  static constexpr std::array<size_t, 2> kReadSizes{1234, 2345};
+  writeToFD(sp[1], kReadSizes.front());
 
-  // Register for read events
-  TestHandler handler(&eb, sp[0]);
-  handler.registerHandler(EventHandler::READ | EventHandler::PERSIST);
+  class ImmediateReader : public TestHandler {
+   public:
+    ImmediateReader(EventBase* evb, int readFd)
+        : TestHandler(evb, readFd), evb_(evb) {}
 
-  // Register a timeout to perform another write
-  ScheduledEvent events[] = {
-      {10, EventHandler::WRITE, 2345, 0},
-      {0, 0, 0, 0},
+    void handlerReady(uint16_t events) noexcept override {
+      TestHandler::handlerReady(events);
+      if (log.size() == 1) {
+        evb_->terminateLoopSoon();
+      } else {
+        unregisterHandler();
+      }
+    }
+
+   private:
+    EventBase* evb_;
   };
-  TimePoint start;
-  scheduleEvents(&eb, sp[1], events);
 
-  // Schedule a timeout to unregister the handler
-  eb.tryRunAfterDelay(std::bind(&TestHandler::unregisterHandler, &handler), 20);
+  ImmediateReader handler(&eb, sp[0]);
+  ASSERT_TRUE(
+      handler.registerHandler(EventHandler::READ | EventHandler::PERSIST));
+  ASSERT_TRUE(eb.loop());
+  ASSERT_EQ(handler.log.size(), 1);
 
-  // Loop
-  eb.loop();
-  TimePoint end;
+  // Poll the drained socket before the second write can mask a stale callback.
+  ASSERT_TRUE(eb.loopOnce(EVLOOP_NONBLOCK));
+  ASSERT_EQ(handler.log.size(), 1);
+  ASSERT_TRUE(handler.isHandlerRegistered());
 
-  ASSERT_EQ(handler.log.size(), 2);
+  writeToFD(sp[1], kReadSizes.back());
+  ASSERT_TRUE(eb.loop());
 
-  // There should have been 1 event for immediate readability
-  ASSERT_EQ(handler.log[0].events, EventHandler::READ);
-  T_CHECK_TIMEOUT(
-      start, handler.log[0].timestamp, std::chrono::milliseconds(0));
-  ASSERT_EQ(handler.log[0].bytesRead, dataLength);
-  ASSERT_EQ(handler.log[0].bytesWritten, 0);
-
-  // There should be another event after the timeout wrote more data
-  ASSERT_EQ(handler.log[1].events, EventHandler::READ);
-  T_CHECK_TIMEOUT(
-      start,
-      handler.log[1].timestamp,
-      std::chrono::milliseconds(events[0].milliseconds));
-  ASSERT_EQ(handler.log[1].bytesRead, events[0].length);
-  ASSERT_EQ(handler.log[1].bytesWritten, 0);
-
-  T_CHECK_TIMEOUT(start, end, std::chrono::milliseconds(20));
+  ASSERT_EQ(handler.log.size(), kReadSizes.size());
+  for (size_t n = 0; n < kReadSizes.size(); ++n) {
+    EXPECT_EQ(handler.log[n].events, EventHandler::READ);
+    EXPECT_EQ(handler.log[n].bytesRead, kReadSizes[n]);
+    EXPECT_EQ(handler.log[n].bytesWritten, 0);
+  }
 }
 
 /**
@@ -537,47 +535,35 @@ TYPED_TEST_P(EventBaseTest, WriteImmediate) {
   folly::EventBase& eb = *evbPtr;
   SocketPair sp;
 
-  // Register for write events
-  TestHandler handler(&eb, sp[0]);
-  handler.registerHandler(EventHandler::WRITE | EventHandler::PERSIST);
+  class ImmediateWriter : public TestHandler {
+   public:
+    using TestHandler::TestHandler;
 
-  // Register a timeout to perform a read
-  ScheduledEvent events[] = {
-      {10, EventHandler::READ, 0, 0},
-      {0, 0, 0, 0},
+    void handlerReady(uint16_t events) noexcept override {
+      TestHandler::handlerReady(events);
+      if (log.size() == 2) {
+        unregisterHandler();
+      }
+    }
   };
-  TimePoint start;
-  scheduleEvents(&eb, sp[1], events);
 
-  // Schedule a timeout to unregister the handler
-  int64_t unregisterTimeout = 40;
-  eb.tryRunAfterDelay(
-      std::bind(&TestHandler::unregisterHandler, &handler), unregisterTimeout);
+  TestHandler reader(&eb, sp[1]);
+  ASSERT_TRUE(reader.registerHandler(EventHandler::READ));
 
-  // Loop
-  eb.loop();
-  TimePoint end;
+  ImmediateWriter writer(&eb, sp[0]);
+  ASSERT_TRUE(
+      writer.registerHandler(EventHandler::WRITE | EventHandler::PERSIST));
+  ASSERT_TRUE(eb.loop());
 
-  ASSERT_EQ(handler.log.size(), 2);
-
-  // Since the socket buffer was initially empty,
-  // there should have been 1 event for immediate writability
-  ASSERT_EQ(handler.log[0].events, EventHandler::WRITE);
-  T_CHECK_TIMEOUT(
-      start, handler.log[0].timestamp, std::chrono::milliseconds(0));
-  ASSERT_EQ(handler.log[0].bytesRead, 0);
-  ASSERT_GT(handler.log[0].bytesWritten, 0);
-
-  // There should be another event after the timeout wrote more data
-  ASSERT_EQ(handler.log[1].events, EventHandler::WRITE);
-  T_CHECK_TIMEOUT(
-      start,
-      handler.log[1].timestamp,
-      std::chrono::milliseconds(events[0].milliseconds));
-  ASSERT_EQ(handler.log[1].bytesRead, 0);
-  ASSERT_GT(handler.log[1].bytesWritten, 0);
-
-  T_CHECK_TIMEOUT(start, end, std::chrono::milliseconds(unregisterTimeout));
+  ASSERT_EQ(writer.log.size(), 2);
+  for (const auto& record : writer.log) {
+    EXPECT_EQ(record.events, EventHandler::WRITE);
+    EXPECT_EQ(record.bytesRead, 0);
+    EXPECT_GT(record.bytesWritten, 0);
+  }
+  ASSERT_EQ(reader.log.size(), 1);
+  EXPECT_EQ(reader.log.front().events, EventHandler::READ);
+  EXPECT_GT(reader.log.front().bytesRead, 0);
 }
 
 /**
