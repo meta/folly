@@ -584,5 +584,27 @@ void safe_assert_terminate<1>(safe_assert_arg const* arg, ...) noexcept {
   va_end(msg);
 }
 
+template <>
+void safe_assert_terminate_site<0>(
+    safe_assert_site const* site, char const* function, ...) noexcept {
+  va_list msg;
+  va_start(msg, function);
+  const safe_assert_arg arg{
+      site->expr, site->file, site->line, function, site->msg_types};
+  safe_assert_terminate_v(&arg, 0, msg);
+  va_end(msg);
+}
+
+template <>
+void safe_assert_terminate_site<1>(
+    safe_assert_site const* site, char const* function, ...) noexcept {
+  va_list msg;
+  va_start(msg, function);
+  const safe_assert_arg arg{
+      site->expr, site->file, site->line, function, site->msg_types};
+  safe_assert_terminate_v(&arg, errno, msg);
+  va_end(msg);
+}
+
 } // namespace detail
 } // namespace folly

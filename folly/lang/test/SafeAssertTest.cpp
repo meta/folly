@@ -16,6 +16,9 @@
 
 #include <folly/lang/SafeAssert.h>
 
+#include <cstdint>
+#include <type_traits>
+
 #include <glog/logging.h>
 
 #include <folly/Benchmark.h>
@@ -41,6 +44,56 @@ extern "C" FOLLY_KEEP void check_folly_safe_pcheck(bool cond) {
 
 void succeed() {
   FOLLY_SAFE_CHECK(1, "world");
+}
+
+namespace {
+
+constexpr uint64_t check_cx(uint64_t value) {
+  FOLLY_SAFE_CHECK_CX(value != 0, value);
+  FOLLY_SAFE_DCHECK_CX(value != 0, value);
+  FOLLY_SAFE_PCHECK_CX(value != 0, value);
+  FOLLY_SAFE_DPCHECK_CX(value != 0, value);
+  if (value == 1) {
+    FOLLY_SAFE_FATAL_CX();
+  }
+  if (value == 2) {
+    FOLLY_SAFE_DFATAL_CX();
+  }
+  return value;
+}
+
+static_assert(check_cx(7) == 7);
+
+template <uint64_t Value>
+concept CheckIsConstantExpression = requires {
+  typename std::integral_constant<uint64_t, check_cx(Value)>;
+};
+
+static_assert(!CheckIsConstantExpression<0>);
+
+[[noreturn]] void fail_with_caller_message() {
+  const auto& function = __func__;
+  const uint64_t metadata = 17;
+  FOLLY_SAFE_CHECK_CX(false, function, " ", metadata, " ", __func__);
+}
+
+} // namespace
+
+TEST(SafeAssert, AssertionFailurePreservesCallerContext) {
+  EXPECT_DEATH(
+      fail_with_caller_message(), "Function: fail_with_caller_message");
+  EXPECT_DEATH(
+      fail_with_caller_message(),
+      "Message: fail_with_caller_message 17 fail_with_caller_message");
+}
+
+TEST(SafeAssert, DirectTerminationUsesStoredFunction) {
+  static constexpr auto msg_type = folly::detail::safe_assert_msg_type::term;
+  constexpr folly::detail::safe_assert_arg metadata{
+      nullptr, __FILE__, __LINE__, "direct_termination", &msg_type};
+  EXPECT_DEATH(
+      folly::detail::safe_assert_terminate<0>(&metadata),
+      "Function: direct_termination");
 }
 
 TEST(SafeAssert, AssertionFailure) {

@@ -174,5 +174,83 @@ struct safe_assert_terminate_w {
   }
 };
 
+struct safe_assert_site {
+  char const* expr;
+  char const* file;
+  unsigned int line;
+  safe_assert_msg_type const* msg_types;
+};
+
+template <bool P>
+[[noreturn, FOLLY_ATTR_GNU_COLD]] FOLLY_NOINLINE void
+safe_assert_terminate_site(
+    safe_assert_site const* site, char const* function, ...) noexcept;
+
+template <bool P>
+struct safe_assert_terminate_site_w {
+  safe_assert_site const& site;
+  char const* function;
+
+  FOLLY_ERASE constexpr safe_assert_terminate_site_w(
+      safe_assert_site const& site_, char const* function_) noexcept
+      : site{site_}, function{function_} {}
+
+  template <typename... A>
+  [[noreturn]] FOLLY_ERASE void operator()(A... a) const noexcept {
+    safe_assert_terminate_site<P>(
+        &site, function, safe_assert_msg_cast_one(a)...);
+  }
+};
+
 } // namespace detail
 } // namespace folly
+
+// Use the _CX forms in constexpr functions. Keep the ordinary
+// expansions for runtime-only functions. When the compiler supports
+// static constexpr locals in constexpr functions (P2647R1), the
+// _CX forms use the ordinary expansions too.
+#if defined(__cpp_constexpr) && __cpp_constexpr >= 202211L
+#define FOLLY_SAFE_CHECK_CX FOLLY_SAFE_CHECK
+#define FOLLY_SAFE_DCHECK_CX FOLLY_SAFE_DCHECK
+#define FOLLY_SAFE_PCHECK_CX FOLLY_SAFE_PCHECK
+#define FOLLY_SAFE_DPCHECK_CX FOLLY_SAFE_DPCHECK
+#define FOLLY_SAFE_FATAL_CX FOLLY_SAFE_FATAL
+#define FOLLY_SAFE_DFATAL_CX FOLLY_SAFE_DFATAL
+#else
+// Keep static diagnostic metadata outside the caller's constexpr body.
+#define FOLLY_DETAIL_SAFE_CHECK_CX_IMPL(d, p, u, expr, ...)                 \
+  do {                                                                      \
+    if ((!(d) || ::folly::kIsDebug || ::folly::kIsSanitize) &&              \
+        !static_cast<bool>(expr)) {                                         \
+      using __folly_detail_safe_assert_message_types =                      \
+          decltype(::folly::detail::safe_assert_msg_types_seq_of(           \
+              __VA_ARGS__));                                                \
+      const auto& __folly_detail_safe_assert_arg =                          \
+          []() -> const ::folly::detail::safe_assert_site& {                \
+        static constexpr ::folly::detail::safe_assert_site                  \
+            __folly_detail_safe_assert_metadata{                            \
+                (u) ? nullptr : #expr,                                      \
+                __FILE__,                                                   \
+                FOLLY_PP_CONSTINIT_LINE_UNSIGNED,                           \
+                ::folly::detail::safe_assert_msg_types<                     \
+                    __folly_detail_safe_assert_message_types>::value.data}; \
+        return __folly_detail_safe_assert_metadata;                         \
+      }();                                                                  \
+      ::folly::detail::safe_assert_terminate_site_w<(p)>{                   \
+          __folly_detail_safe_assert_arg, __func__}(__VA_ARGS__);           \
+    }                                                                       \
+  } while (false)
+
+#define FOLLY_SAFE_CHECK_CX(expr, ...) \
+  FOLLY_DETAIL_SAFE_CHECK_CX_IMPL(0, 0, 0, expr, __VA_ARGS__)
+#define FOLLY_SAFE_DCHECK_CX(expr, ...) \
+  FOLLY_DETAIL_SAFE_CHECK_CX_IMPL(1, 0, 0, expr, __VA_ARGS__)
+#define FOLLY_SAFE_PCHECK_CX(expr, ...) \
+  FOLLY_DETAIL_SAFE_CHECK_CX_IMPL(0, 1, 0, expr, __VA_ARGS__)
+#define FOLLY_SAFE_DPCHECK_CX(expr, ...) \
+  FOLLY_DETAIL_SAFE_CHECK_CX_IMPL(1, 1, 0, expr, __VA_ARGS__)
+#define FOLLY_SAFE_FATAL_CX(...) \
+  FOLLY_DETAIL_SAFE_CHECK_CX_IMPL(0, 0, 1, false, __VA_ARGS__)
+#define FOLLY_SAFE_DFATAL_CX(...) \
+  FOLLY_DETAIL_SAFE_CHECK_CX_IMPL(1, 0, 1, false, __VA_ARGS__)
+#endif
