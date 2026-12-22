@@ -104,6 +104,165 @@ TEST_F(IndestructibleTest, disabled_default_ctor) {
   EXPECT_TRUE((std::is_constructible<Indestructible<Foo>, int>::value));
 }
 
+TEST_F(IndestructibleTest, private_constructors) {
+  class Private {
+    friend class folly::Indestructible<Private>;
+
+   public:
+    int value() const { return value_; }
+
+   private:
+    Private() noexcept : value_(1) {}
+    explicit Private(int v) noexcept : value_(v) {}
+    Private(int x, int y) noexcept : value_(x + y) {}
+    Private(std::initializer_list<int> il, int v) noexcept
+        : value_(*il.begin() + v) {}
+
+    int value_;
+  };
+
+  using I = Indestructible<Private>;
+  static_assert(std::is_nothrow_default_constructible_v<I>);
+  static_assert(!std::is_convertible_v<int, I>);
+
+  static I defaultConstructed;
+  static I oneArg{2};
+  static I twoArgs{3, 4};
+  static I initList{{5}, 6};
+  EXPECT_EQ(1, defaultConstructed->value());
+  EXPECT_EQ(2, oneArg->value());
+  EXPECT_EQ(7, twoArgs->value());
+  EXPECT_EQ(11, initList->value());
+}
+
+TEST_F(IndestructibleTest, initializer_list_forwards_extra_args) {
+  struct MoveOnlyExtra {
+    int sum = 0;
+    MoveOnlyExtra(std::initializer_list<int> il, std::unique_ptr<int> extra) {
+      sum = *extra;
+      for (int v : il) {
+        sum += v;
+      }
+    }
+  };
+
+  Indestructible<MoveOnlyExtra> obj{{1, 2, 3}, std::make_unique<int>(10)};
+  DeferredDtor s{obj};
+  EXPECT_EQ(16, obj->sum);
+}
+
+TEST_F(IndestructibleTest, factory_method_invoked_as_rvalue) {
+  struct RvalueOnlyFactory {
+    int value;
+    explicit RvalueOnlyFactory(int v) : value(v) {}
+    RvalueOnlyFactory(const RvalueOnlyFactory&) = delete;
+    RvalueOnlyFactory& operator=(const RvalueOnlyFactory&) = delete;
+    RvalueOnlyFactory(RvalueOnlyFactory&&) = delete;
+    RvalueOnlyFactory& operator=(RvalueOnlyFactory&&) = delete;
+    [[maybe_unused]] ~RvalueOnlyFactory() = default;
+
+    int operator()() && { return value; }
+  };
+
+  Indestructible<int> obj(folly::factory_constructor, RvalueOnlyFactory{42});
+  EXPECT_EQ(42, *obj);
+}
+
+TEST_F(IndestructibleTest, deleted_and_private_destructor) {
+  struct DeletedDtor {
+    int value;
+    constexpr DeletedDtor() noexcept : value(1) {}
+    constexpr explicit DeletedDtor(int v) noexcept : value(v) {}
+    constexpr DeletedDtor(int x, int y) noexcept : value(x + y) {}
+    constexpr DeletedDtor(std::initializer_list<int> il, int v) noexcept
+        : value(*il.begin() + v) {}
+    DeletedDtor(const DeletedDtor&) = delete;
+    DeletedDtor& operator=(const DeletedDtor&) = delete;
+    DeletedDtor(DeletedDtor&&) = delete;
+    DeletedDtor& operator=(DeletedDtor&&) = delete;
+    ~DeletedDtor() = delete;
+  };
+
+  class PrivateDtor {
+   public:
+    int value;
+    constexpr PrivateDtor() noexcept : value(1) {}
+    constexpr explicit PrivateDtor(int v) noexcept : value(v) {}
+    [[maybe_unused]] constexpr PrivateDtor(int x, int y) noexcept
+        : value(x + y) {}
+    [[maybe_unused]] constexpr PrivateDtor(
+        std::initializer_list<int> il, int v) noexcept
+        : value(*il.begin() + v) {}
+    PrivateDtor(const PrivateDtor&) = delete;
+    PrivateDtor& operator=(const PrivateDtor&) = delete;
+    PrivateDtor(PrivateDtor&&) = delete;
+    PrivateDtor& operator=(PrivateDtor&&) = delete;
+
+   private:
+    [[maybe_unused]] constexpr ~PrivateDtor() = default;
+  };
+
+  // Indestructible uses placement new into raw bytes, so deleted/private dtors
+  // remain constructible and usable.
+  static_assert(std::is_constructible_v<Indestructible<DeletedDtor>>);
+  static_assert(std::is_constructible_v<Indestructible<DeletedDtor>, int>);
+  static_assert(std::is_constructible_v<Indestructible<DeletedDtor>, int, int>);
+  static_assert( //
+      std::is_constructible_v<
+          Indestructible<DeletedDtor>,
+          std::initializer_list<int>,
+          int>);
+  static_assert(std::is_constructible_v<Indestructible<PrivateDtor>>);
+  static_assert(std::is_constructible_v<Indestructible<PrivateDtor>, int>);
+
+  // ConstexprIndestructible initializes a union member directly, which
+  // potentially invokes ~T(), so deleted or inaccessible private dtors must be
+  // rejected by constraints.
+  static_assert(!std::is_constructible_v<ConstexprIndestructible<DeletedDtor>>);
+  static_assert( //
+      !std::is_constructible_v<ConstexprIndestructible<DeletedDtor>, int>);
+  static_assert( //
+      !std::is_constructible_v<ConstexprIndestructible<DeletedDtor>, int, int>);
+  static_assert( //
+      !std::is_constructible_v<
+          ConstexprIndestructible<DeletedDtor>,
+          std::initializer_list<int>,
+          int>);
+  static_assert( //
+      !std::is_constructible_v<
+          ConstexprIndestructible<DeletedDtor>,
+          factory_constructor_t,
+          int (*)()>);
+  static_assert(!std::is_constructible_v<ConstexprIndestructible<PrivateDtor>>);
+  static_assert( //
+      !std::is_constructible_v<ConstexprIndestructible<PrivateDtor>, int>);
+  static_assert( //
+      !std::is_constructible_v<ConstexprIndestructible<PrivateDtor>, int, int>);
+  static_assert( //
+      !std::is_constructible_v<
+          ConstexprIndestructible<PrivateDtor>,
+          std::initializer_list<int>,
+          int>);
+  static_assert( //
+      !std::is_constructible_v<
+          ConstexprIndestructible<PrivateDtor>,
+          factory_constructor_t,
+          int (*)()>);
+
+  Indestructible<DeletedDtor> d0;
+  Indestructible<DeletedDtor> d1{2};
+  Indestructible<DeletedDtor> d2{3, 4};
+  Indestructible<DeletedDtor> d3{{5}, 6};
+  Indestructible<PrivateDtor> p0;
+  Indestructible<PrivateDtor> p1{9};
+  EXPECT_EQ(1, d0->value);
+  EXPECT_EQ(2, d1->value);
+  EXPECT_EQ(7, d2->value);
+  EXPECT_EQ(11, d3->value);
+  EXPECT_EQ(1, p0->value);
+  EXPECT_EQ(9, p1->value);
+}
+
 TEST_F(IndestructibleTest, list_initialization) {
   folly::Indestructible<std::map<int, int>> map{{{1, 2}}};
   DeferredDtor s{map};
@@ -129,8 +288,9 @@ TEST_F(IndestructibleTest, initializer_list_in_place_initialization) {
 namespace {
 class ExplicitlyMoveConstructible {
  public:
-  ExplicitlyMoveConstructible() = default;
-  explicit ExplicitlyMoveConstructible(ExplicitlyMoveConstructible&&) = default;
+  [[maybe_unused]] ExplicitlyMoveConstructible() = default;
+  [[maybe_unused]] explicit ExplicitlyMoveConstructible(
+      ExplicitlyMoveConstructible&&) = default;
 };
 } // namespace
 
@@ -302,11 +462,79 @@ static_assert( //
     std::is_convertible_v<
         int,
         ConstexprIndestructible<ConstexprImplicitFromInt>>);
+static_assert(!std::is_copy_constructible_v<Indestructible<int>>);
+static_assert(!std::is_copy_assignable_v<Indestructible<int>>);
+static_assert(!std::is_move_constructible_v<Indestructible<int>>);
+static_assert(!std::is_move_assignable_v<Indestructible<int>>);
+static_assert( //
+    !std::is_constructible_v<Indestructible<int>, Indestructible<int>&>);
+static_assert( //
+    !std::is_constructible_v<Indestructible<int>, const Indestructible<int>&>);
+static_assert( //
+    std::is_trivially_destructible_v<Indestructible<std::string>>);
+static_assert( //
+    !std::is_constructible_v<Indestructible<int>, factory_constructor_t, int>);
+static_assert( //
+    !std::is_constructible_v<
+        Indestructible<int>,
+        factory_constructor_t,
+        void (*)()>);
+static_assert( //
+    !std::is_constructible_v<
+        Indestructible<int>,
+        factory_constructor_t,
+        void* (*)()>);
+static_assert( //
+    !std::is_constructible_v<
+        Indestructible<ImmobileLiteral>,
+        factory_constructor_t,
+        ImmobileLiteral& (*)()>);
+static_assert( //
+    !std::is_nothrow_constructible_v<
+        Indestructible<std::string>,
+        factory_constructor_t,
+        const char* (*)() noexcept>);
+static_assert( //
+    std::is_nothrow_constructible_v<
+        Indestructible<ImmobileLiteral>,
+        factory_constructor_t,
+        ImmobileLiteral (*)() noexcept>);
+
 static_assert( //
     std::is_trivially_destructible_v<ConstexprIndestructible<const int>>);
 static_assert( //
     !std::is_trivially_destructible_v<
         ConstexprIndestructible<const PolymorphicDerived>>);
+static_assert( //
+    !std::is_constructible_v<
+        ConstexprIndestructible<int>,
+        factory_constructor_t,
+        int>);
+static_assert( //
+    !std::is_constructible_v<
+        ConstexprIndestructible<int>,
+        factory_constructor_t,
+        void (*)()>);
+static_assert( //
+    !std::is_constructible_v<
+        ConstexprIndestructible<int>,
+        factory_constructor_t,
+        void* (*)()>);
+static_assert( //
+    !std::is_constructible_v<
+        ConstexprIndestructible<ImmobileLiteral>,
+        factory_constructor_t,
+        ImmobileLiteral& (*)()>);
+static_assert( //
+    std::is_nothrow_constructible_v<
+        ConstexprIndestructible<ImmobileLiteral>,
+        factory_constructor_t,
+        ImmobileLiteral (*)() noexcept>);
+static_assert( //
+    std::is_nothrow_constructible_v<
+        ConstexprIndestructible<const ImmobileLiteral>,
+        factory_constructor_t,
+        ImmobileLiteral (*)() noexcept>);
 static_assert( //
     !std::is_nothrow_constructible_v<
         ConstexprIndestructible<std::string>,
@@ -461,4 +689,57 @@ TEST_F(IndestructibleTest, constexpr_const_access) {
   const PolymorphicBase& poly = kConstPoly;
   EXPECT_EQ(17, poly.getConst());
   EXPECT_EQ(23, kConstAssigned->value);
+}
+
+TEST_F(IndestructibleTest, constexpr_private_constructors) {
+  class Private {
+    friend class folly::ConstexprIndestructible<Private>;
+    friend class folly::ConstexprIndestructible<const Private>;
+
+   public:
+    constexpr int value() const noexcept { return value_; }
+
+   private:
+    constexpr Private() noexcept : value_(1) {}
+    constexpr explicit Private(int v) noexcept : value_(v) {}
+    constexpr Private(int x, int y) noexcept : value_(x + y) {}
+    constexpr Private(std::initializer_list<int> il, int v) noexcept
+        : value_(*il.begin() + v) {}
+    Private(const Private&) = delete;
+    Private& operator=(const Private&) = delete;
+    Private(Private&&) = delete;
+    Private& operator=(Private&&) = delete;
+    [[maybe_unused]] constexpr ~Private() = default;
+
+    int value_;
+  };
+
+  using Mut = ConstexprIndestructible<Private>;
+  using Ro = ConstexprIndestructible<const Private>;
+  static_assert(std::is_nothrow_default_constructible_v<Mut>);
+  static_assert(std::is_nothrow_default_constructible_v<Ro>);
+  static_assert(!std::is_convertible_v<int, Mut>);
+  static_assert(!std::is_convertible_v<int, Ro>);
+
+  static constexpr Mut defaultConstructed{};
+  static constexpr Mut oneArg{2};
+  static constexpr Mut twoArgs{3, 4};
+  static constexpr Mut initList{{5}, 6};
+  EXPECT_EQ(1, defaultConstructed->value());
+  EXPECT_EQ(2, oneArg->value());
+  EXPECT_EQ(7, twoArgs->value());
+  EXPECT_EQ(11, initList->value());
+
+  static constexpr Ro roDefault{};
+  static constexpr Ro roOneArg{20};
+  static constexpr Ro roTwoArgs{30, 40};
+  static constexpr Ro roInitList{{50}, 60};
+  static_assert(roDefault->value() == 1);
+  static_assert(roOneArg->value() == 20);
+  static_assert(roTwoArgs->value() == 70);
+  static_assert(roInitList->value() == 110);
+  EXPECT_EQ(1, roDefault->value());
+  EXPECT_EQ(20, roOneArg->value());
+  EXPECT_EQ(70, roTwoArgs->value());
+  EXPECT_EQ(110, roInitList->value());
 }

@@ -16,8 +16,10 @@
 
 #pragma once
 
+#include <concepts>
 #include <initializer_list>
 #include <memory>
+#include <new>
 #include <type_traits>
 #include <utility>
 
@@ -95,9 +97,20 @@ constexpr factory_constructor_t factory_constructor{};
 
 template <typename T>
 class Indestructible final {
+  template <typename... Args>
+  static constexpr bool can_construct = requires(void* p) {
+    ::new (p) T(std::declval<Args>()...);
+  };
+
+  template <typename... Args>
+  static constexpr bool is_nothrow_constructible = requires(void* p) {
+    { ::new (p) T(std::declval<Args>()...) } noexcept;
+  };
+
  public:
-  template <typename S = T, typename = decltype(S())>
-  constexpr Indestructible() noexcept(noexcept(T()))
+  constexpr Indestructible() noexcept(
+      noexcept(::new (static_cast<void*>(nullptr)) T()))
+    requires requires(void* p) { ::new (p) T(); }
       : storage_{std::in_place} {}
 
   /**
@@ -115,33 +128,43 @@ class Indestructible final {
    */
   template <typename U = T>
     requires(
-        std::is_constructible_v<T, U &&> &&
-        !std::is_same_v<Indestructible<T>, std::remove_cvref_t<U>>)
+        !std::same_as<Indestructible<T>, std::remove_cvref_t<U>> &&
+        can_construct<U &&>)
   explicit(!std::is_convertible_v<U&&, T>) constexpr Indestructible(
-      U&& u) noexcept(noexcept(T(std::declval<U>())))
+      U&& u) noexcept(is_nothrow_constructible<U&&>)
       : storage_{std::in_place, std::forward<U>(u)} {}
 
-  template <typename... Args, typename = decltype(T(std::declval<Args>()...))>
+  template <typename... Args>
+    requires(sizeof...(Args) >= 2 && can_construct<Args && ...>)
   explicit constexpr Indestructible(Args&&... args) noexcept(
-      noexcept(T(std::declval<Args>()...)))
+      is_nothrow_constructible<Args&&...>)
       : storage_{std::in_place, std::forward<Args>(args)...} {}
-  template <
-      typename U,
-      typename... Args,
-      typename = decltype(T(
-          std::declval<std::initializer_list<U>&>(), std::declval<Args>()...))>
-  explicit constexpr Indestructible(std::initializer_list<U> il, Args... args) noexcept(
-      noexcept(T(
-          std::declval<std::initializer_list<U>&>(), std::declval<Args>()...)))
+
+  template <typename U, typename... Args>
+    requires can_construct<std::initializer_list<U>&, Args&&...>
+  explicit constexpr Indestructible( //
+      std::initializer_list<U> il,
+      Args&&... args) noexcept( //
+      is_nothrow_constructible<std::initializer_list<U>&, Args&&...>)
       : storage_{std::in_place, il, std::forward<Args>(args)...} {}
 
   template <typename Factory>
-  constexpr Indestructible(factory_constructor_t, Factory&& factory) noexcept(
-      noexcept(factory()))
+    requires requires(Factory&& factory, void* p) {
+      ::new (p) T(std::forward<Factory>(factory)());
+    }
+  constexpr Indestructible(
+      factory_constructor_t,
+      Factory&& factory) noexcept( //
+      noexcept( //
+          ::new (static_cast<void*>(nullptr))
+              T(std::forward<Factory>(factory)())))
       : storage_(factory_constructor, std::forward<Factory>(factory)) {}
 
   Indestructible(Indestructible const&) = delete;
   Indestructible& operator=(Indestructible const&) = delete;
+  Indestructible(Indestructible&&) = delete;
+  Indestructible& operator=(Indestructible&&) = delete;
+  constexpr ~Indestructible() = default;
 
   T* get() noexcept [[FOLLY_ATTR_CLANG_LIFETIMEBOUND]] {
     return reinterpret_cast<T*>(&storage_.bytes);
@@ -170,20 +193,22 @@ class Indestructible final {
   struct Storage {
     aligned_storage_for_t<T> bytes;
 
-    template <typename... Args, typename = decltype(T(std::declval<Args>()...))>
+    template <typename... Args>
     explicit constexpr Storage(std::in_place_t, Args&&... args) noexcept(
-        noexcept(T(std::declval<Args>()...))) {
+        is_nothrow_constructible<Args&&...>) {
       ::new (&bytes) T(std::forward<Args>(args)...);
     }
 
     template <typename Factory>
-    constexpr Storage(factory_constructor_t, Factory factory) noexcept(
-        noexcept(factory())) {
-      ::new (&bytes) T(factory());
+    constexpr Storage(factory_constructor_t, Factory&& factory) noexcept( //
+        noexcept( //
+            ::new (static_cast<void*>(nullptr))
+                T(std::forward<Factory>(factory)()))) {
+      ::new (&bytes) T(std::forward<Factory>(factory)());
     }
   };
 
-  Storage storage_{};
+  Storage storage_;
 };
 
 /***
@@ -283,42 +308,59 @@ template <typename T>
 class ConstexprIndestructible final {
   using Value = std::remove_const_t<T>;
 
+  static constexpr bool can_destroy =
+      std::is_destructible_v<Value> || requires(Value* v) { v->~Value(); };
+
+  template <typename... Args>
+  static constexpr bool can_construct = can_destroy && requires(void* p) {
+    ::new (p) Value(std::declval<Args>()...);
+  };
+
+  template <typename... Args>
+  static constexpr bool is_nothrow_constructible = requires(void* p) {
+    { ::new (p) Value(std::declval<Args>()...) } noexcept;
+  };
+
  public:
-  template <typename S = Value, typename = decltype(S())>
-  constexpr ConstexprIndestructible() noexcept(noexcept(Value()))
+  constexpr ConstexprIndestructible() noexcept(
+      noexcept(::new (static_cast<void*>(nullptr)) Value()))
+    requires(can_destroy && requires(void* p) { ::new (p) Value(); })
       : holder_{Storage{std::in_place}} {}
 
   template <typename U = Value>
     requires(
-        std::is_constructible_v<Value, U &&> &&
-        !std::is_same_v<ConstexprIndestructible<T>, std::remove_cvref_t<U>>)
+        !std::same_as<ConstexprIndestructible<T>, std::remove_cvref_t<U>> &&
+        can_construct<U &&>)
   explicit(!std::is_convertible_v<U&&, Value>) constexpr ConstexprIndestructible(
-      U&& u) noexcept(noexcept(Value(std::declval<U>())))
+      U&& u) noexcept(is_nothrow_constructible<U&&>)
       : holder_{Storage{std::in_place, std::forward<U>(u)}} {}
 
   template <typename... Args>
-    requires(
-        sizeof...(Args) >= 2 && std::is_constructible_v<Value, Args && ...>)
+    requires(sizeof...(Args) >= 2 && can_construct<Args && ...>)
   explicit constexpr ConstexprIndestructible(Args&&... args) noexcept(
-      noexcept(Value(std::declval<Args>()...)))
+      is_nothrow_constructible<Args&&...>)
       : holder_{Storage{std::in_place, std::forward<Args>(args)...}} {}
 
-  template <
-      typename U,
-      typename... Args,
-      typename = decltype(Value(
-          std::declval<std::initializer_list<U>&>(), std::declval<Args>()...))>
+  template <typename U, typename... Args>
+    requires can_construct<std::initializer_list<U>&, Args&&...>
   explicit constexpr ConstexprIndestructible( //
       std::initializer_list<U> il,
-      Args&&... args) noexcept(noexcept(Value(
-      std::declval<std::initializer_list<U>&>(), std::declval<Args>()...)))
+      Args&&... args) noexcept( //
+      is_nothrow_constructible<std::initializer_list<U>&, Args&&...>)
       : holder_{Storage{std::in_place, il, std::forward<Args>(args)...}} {}
 
   template <typename Factory>
+    requires(
+        can_destroy &&
+        requires(Factory&& factory, void* p) {
+          ::new (p) Value(std::forward<Factory>(factory)());
+        })
   constexpr ConstexprIndestructible(
       factory_constructor_t,
       Factory&& factory) noexcept( //
-      noexcept(Value(std::forward<Factory>(factory)())))
+      noexcept( //
+          ::new (static_cast<void*>(nullptr))
+              Value(std::forward<Factory>(factory)())))
       : holder_{Storage{factory_constructor, std::forward<Factory>(factory)}} {}
 
   ConstexprIndestructible(ConstexprIndestructible const&) = delete;
@@ -349,12 +391,14 @@ class ConstexprIndestructible final {
 
     template <typename... Args>
     explicit constexpr Storage(std::in_place_t, Args&&... args) noexcept(
-        noexcept(Value(std::declval<Args>()...)))
+        is_nothrow_constructible<Args&&...>)
         : value(std::forward<Args>(args)...) {}
 
     template <typename Factory>
-    constexpr Storage(factory_constructor_t, Factory&& factory) noexcept(
-        noexcept(Value(std::forward<Factory>(factory)())))
+    constexpr Storage(factory_constructor_t, Factory&& factory) noexcept( //
+        noexcept( //
+            ::new (static_cast<void*>(nullptr))
+                Value(std::forward<Factory>(factory)())))
         : value(std::forward<Factory>(factory)()) {}
 
     constexpr ~Storage() noexcept
