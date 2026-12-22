@@ -697,7 +697,8 @@ TEST_F(UninitializedMemoryHacksMicrosoftStl, vectorOrphansOnlyOldEnd) {
 }
 #endif
 
-#if defined(FOLLY_SANITIZE_ADDRESS) && !defined(_DISABLE_STRING_ANNOTATION)
+#if defined(FOLLY_SANITIZE_ADDRESS) && \
+    defined(FOLLY_DETAIL_UNINIT_MS_STL_ANNOTATE_STRING)
 TEST_F(UninitializedMemoryHacksMicrosoftStl, stringAsanRetainedCapacity) {
   std::string s("abc");
   s.reserve(128);
@@ -711,9 +712,28 @@ TEST_F(UninitializedMemoryHacksMicrosoftStl, stringAsanRetainedCapacity) {
   std::fill(s.begin() + 3, s.end(), 'x');
   EXPECT_EQ(s, "abc" + std::string(28, 'x'));
 }
+
+TEST_F(
+    UninitializedMemoryHacksMicrosoftStl, stringAsanSmallBufferMatchesResize) {
+  alignas(8) std::string target("abc");
+  alignas(8) std::string reference("abc");
+
+  folly::resizeWithoutInitialization(target, 7);
+  reference.resize(7, 'x');
+
+  ASSERT_EQ(target.size(), 7u);
+  ASSERT_EQ(folly::asan_address_is_poisoned(target.data() + 7), 0);
+  EXPECT_EQ(
+      folly::asan_address_is_poisoned(target.data() + 8),
+      folly::asan_address_is_poisoned(reference.data() + 8));
+  EXPECT_EQ(target.data()[7], '\0');
+  std::fill(target.begin() + 3, target.end(), 'x');
+  EXPECT_EQ(target, reference);
+}
 #endif
 
-#if defined(FOLLY_SANITIZE_ADDRESS) && !defined(_DISABLE_VECTOR_ANNOTATION)
+#if defined(FOLLY_SANITIZE_ADDRESS) && \
+    defined(FOLLY_DETAIL_UNINIT_MS_STL_ANNOTATE_VECTOR)
 TEST_F(UninitializedMemoryHacksMicrosoftStl, vectorAsanRetainedCapacity) {
   std::vector<int> v{27};
   v.reserve(16);
@@ -725,6 +745,42 @@ TEST_F(UninitializedMemoryHacksMicrosoftStl, vectorAsanRetainedCapacity) {
   EXPECT_EQ(v, (std::vector<int>{27, 0, 0, 0}));
   EXPECT_EQ(folly::asan_address_is_poisoned(v.data() + 3), 0);
   EXPECT_NE(folly::asan_address_is_poisoned(v.data() + 4), 0);
+}
+#endif
+
+#if _MSVC_STL_UPDATE >= 202503L && defined(FOLLY_SANITIZE_ADDRESS) && \
+    defined(FOLLY_DETAIL_UNINIT_MS_STL_ANNOTATE_STRING) &&            \
+    defined(FOLLY_DETAIL_UNINIT_MS_STL_ANNOTATE_VECTOR)
+namespace std {
+template <>
+inline constexpr bool _Disable_ASan_container_annotations_for_allocator<
+    AlignedStatefulAllocator<char8_t>> = true;
+} // namespace std
+
+TEST_F(UninitializedMemoryHacksMicrosoftStl, asanRespectsAllocatorOptOut) {
+  using Alloc = AlignedStatefulAllocator<char8_t>;
+  const Alloc alloc{23};
+  std::basic_string<char8_t, std::char_traits<char8_t>, Alloc> s(
+      u8"abc", alloc);
+  std::vector<char8_t, Alloc> v({u8'a', u8'b', u8'c'}, alloc);
+  constexpr std::size_t size = 30;
+  s.reserve(128);
+  v.reserve(128);
+  // End within an ASan granule so an erroneous annotation poisons the suffix.
+  ASSERT_EQ(folly::asan_address_is_poisoned(s.data() + size + 1), 0);
+  ASSERT_EQ(folly::asan_address_is_poisoned(v.data() + size), 0);
+
+  folly::resizeWithoutInitialization(s, size);
+  folly::resizeWithoutInitialization(v, size);
+  ASSERT_EQ(s.size(), size);
+  ASSERT_EQ(v.size(), size);
+  std::fill(s.begin() + 3, s.end(), u8'x');
+  std::uninitialized_fill_n(v.data() + 3, size - 3, u8'x');
+
+  EXPECT_EQ(folly::asan_address_is_poisoned(s.data() + size + 1), 0);
+  EXPECT_EQ(folly::asan_address_is_poisoned(v.data() + size), 0);
+  EXPECT_EQ(s.data()[size], u8'\0');
+  EXPECT_TRUE(std::equal(s.begin(), s.end(), v.begin(), v.end()));
 }
 #endif
 

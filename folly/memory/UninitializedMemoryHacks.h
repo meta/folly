@@ -17,6 +17,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -56,9 +57,9 @@
 #define FOLLY_DETAIL_UNINIT_USE_LIBCXX_STRING_LAYOUT 1
 #endif
 
-// Microsoft STL 14.39.33519, with its native container and iterator layouts.
-#if defined(_MSVC_STL_VERSION) && _MSVC_STL_VERSION == 143 && \
-    _MSVC_STL_UPDATE == 202310L && !defined(_M_ARM64EC) &&    \
+// Microsoft STL from VS 2019 16.6 onward, on native container layouts.
+#if defined(_MSVC_STL_VERSION) && _MSVC_STL_VERSION >= 142 && \
+    _MSVC_STL_UPDATE >= 202002L && !defined(_M_ARM64EC) &&    \
     !defined(_M_HYBRID) && !defined(_M_CEE) &&                \
     (defined(_M_IX86) || defined(_M_X64) || defined(_M_ARM64))
 #define FOLLY_DETAIL_UNINIT_USE_MS_STL_LAYOUT 1
@@ -482,32 +483,94 @@ auto& uninit_ms_stl_container_value(Container& container) noexcept {
       ->_Myval2;
 }
 
-#if defined(_ANNOTATE_STRING) || defined(_ANNOTATE_VECTOR) || \
-    ((!defined(_DISABLE_STRING_ANNOTATION) ||                 \
-      !defined(_DISABLE_VECTOR_ANNOTATION)) &&                \
-     (defined(__SANITIZE_ADDRESS__) || FOLLY_HAS_FEATURE(address_sanitizer)))
+// VS 2022 added vector annotations in 17.2. The old string headers leave
+// _INSERT_STRING_ANNOTATION set when active; 17.4 and 17.5 disabled them.
+// Starting in 17.9, an explicit _ANNOTATE_* overrides _DISABLE_*.
+#if (                                                            \
+    _MSVC_STL_UPDATE >= 202205L && _MSVC_STL_UPDATE < 202302L && \
+    defined(_INSERT_STRING_ANNOTATION)) ||                       \
+    (_MSVC_STL_UPDATE >= 202302L &&                              \
+     ((!defined(_DISABLE_STRING_ANNOTATION) &&                   \
+       (defined(__SANITIZE_ADDRESS__) ||                         \
+        FOLLY_HAS_FEATURE(address_sanitizer))) ||                \
+      (defined(_ANNOTATE_STRING) &&                              \
+       (_MSVC_STL_UPDATE >= 202310L ||                           \
+        (!defined(__clang__) && !defined(_DISABLE_STRING_ANNOTATION))))))
+#define FOLLY_DETAIL_UNINIT_MS_STL_ANNOTATE_STRING 1
+#endif
+
+#if _MSVC_STL_UPDATE >= 202203L &&               \
+    ((!defined(_DISABLE_VECTOR_ANNOTATION) &&    \
+      (defined(__SANITIZE_ADDRESS__) ||          \
+       FOLLY_HAS_FEATURE(address_sanitizer))) || \
+     (defined(_ANNOTATE_VECTOR) &&               \
+      (_MSVC_STL_UPDATE >= 202310L ||            \
+       (!defined(__clang__) && !defined(_DISABLE_VECTOR_ANNOTATION)))))
+#define FOLLY_DETAIL_UNINIT_MS_STL_ANNOTATE_VECTOR 1
+#endif
+
+#if defined(FOLLY_DETAIL_UNINIT_MS_STL_ANNOTATE_STRING) || \
+    defined(FOLLY_DETAIL_UNINIT_MS_STL_ANNOTATE_VECTOR)
+#if _MSVC_STL_UPDATE < 202302L
+// Before VS 2022 17.6, the STL kept the original end and aligned only
+// the beginning. The string implementation measures the alignment search
+// range in characters, whereas the vector implementation uses bytes.
+template <bool Aligned, typename T>
+void uninit_ms_stl_annotate_growth(
+    const T* first,
+    const T* end,
+    const T* old_last,
+    const T* new_last,
+    std::size_t alignment_extent) noexcept {
+  if constexpr (Aligned) {
+    folly::sanitizer_annotate_contiguous_container(
+        first, end, old_last, new_last);
+  } else {
+    const auto address = reinterpret_cast<std::uintptr_t>(first);
+    const auto aligned = folly::align_ceil(address, std::_Asan_granularity);
+    if (aligned - address < alignment_extent) {
+      const auto* aligned_first = reinterpret_cast<const char*>(aligned);
+      const auto* old_byte = reinterpret_cast<const char*>(old_last);
+      const auto* new_byte = reinterpret_cast<const char*>(new_last);
+      folly::sanitizer_annotate_contiguous_container(
+          aligned_first,
+          end,
+          old_byte < aligned_first ? aligned_first : old_byte,
+          new_byte < aligned_first ? aligned_first : new_byte);
+    }
+  }
+}
+#else
 template <typename Container>
 void uninit_ms_stl_annotate_growth(
     const void* first,
     const void* end,
     const void* old_last,
     const void* new_last) noexcept {
-  if constexpr (
-      std::_Container_allocation_minimum_asan_alignment<Container> >=
-      std::_Asan_granularity) {
-    folly::sanitizer_annotate_contiguous_container(
-        first, std::_Get_asan_aligned_after(end), old_last, new_last);
-  } else {
-    const auto aligned = std::_Get_asan_aligned_first_end(first, end);
-    if (aligned._First != aligned._End) {
+  // VS 2022 17.14 added an allocator-wide opt-out.
+#if _MSVC_STL_UPDATE >= 202503L
+  if constexpr (!std::_Disable_ASan_container_annotations_for_allocator<
+                    typename Container::allocator_type>)
+#endif
+  {
+    if constexpr (
+        std::_Container_allocation_minimum_asan_alignment<Container> >=
+        std::_Asan_granularity) {
       folly::sanitizer_annotate_contiguous_container(
-          aligned._First,
-          aligned._End,
-          aligned._Clamp_to_end(old_last),
-          aligned._Clamp_to_end(new_last));
+          first, std::_Get_asan_aligned_after(end), old_last, new_last);
+    } else {
+      const auto aligned = std::_Get_asan_aligned_first_end(first, end);
+      if (aligned._First != aligned._End) {
+        folly::sanitizer_annotate_contiguous_container(
+            aligned._First,
+            aligned._End,
+            aligned._Clamp_to_end(old_last),
+            aligned._Clamp_to_end(new_last));
+      }
     }
   }
 }
+#endif
 #endif
 
 template <typename Char, typename Traits, typename Alloc>
@@ -535,13 +598,30 @@ inline void resizeWithoutInitializationImpl(
   }
   auto& value = uninit_ms_stl_container_value(s);
   auto* data = s.data();
-#if defined(_ANNOTATE_STRING) ||             \
-    (!defined(_DISABLE_STRING_ANNOTATION) && \
-     (defined(__SANITIZE_ADDRESS__) || FOLLY_HAS_FEATURE(address_sanitizer)))
-  if (_Asan_string_should_annotate && value._Large_mode_engaged()) {
-    uninit_ms_stl_annotate_growth<string_type>(
-        data, data + s.capacity() + 1, data + old_size + 1, data + size + 1);
+#if defined(FOLLY_DETAIL_UNINIT_MS_STL_ANNOTATE_STRING)
+  using value_type = std::remove_reference_t<decltype(value)>;
+  const auto capacity = s.capacity();
+#if _MSVC_STL_UPDATE < 202302L
+  const bool misaligned_small =
+      std::_Size_after_ebco_v<std::_Container_base> % std::_Asan_granularity !=
+          0 &&
+      value._Myres == value_type::_BUF_SIZE - 1 &&
+      reinterpret_cast<std::uintptr_t>(data) % std::_Asan_granularity != 0;
+  if (std::_Asan_string_should_annotate && !misaligned_small) {
+    uninit_ms_stl_annotate_growth<
+        std::_Has_minimum_allocation_alignment_string<string_type>>(
+        data,
+        data + capacity + 1,
+        data + old_size + 1,
+        data + size + 1,
+        capacity + 1);
   }
+#else
+  if (_Asan_string_should_annotate && capacity >= value_type::_BUF_SIZE) {
+    uninit_ms_stl_annotate_growth<string_type>(
+        data, data + capacity + 1, data + old_size + 1, data + size + 1);
+  }
+#endif
 #endif
   value._Mysize = size;
   Traits::assign(data[size], Char{});
@@ -940,9 +1020,18 @@ void unsafeVectorSetLargerSize(std::vector<T, Alloc>& v, std::size_t n) {
   [[maybe_unused]] const auto old_last = data._Mylast;
   const auto new_last =
       data._Myfirst + static_cast<typename vector_type::difference_type>(n);
-#if defined(_ANNOTATE_VECTOR) ||             \
-    (!defined(_DISABLE_VECTOR_ANNOTATION) && \
-     (defined(__SANITIZE_ADDRESS__) || FOLLY_HAS_FEATURE(address_sanitizer)))
+#if defined(FOLLY_DETAIL_UNINIT_MS_STL_ANNOTATE_VECTOR)
+#if _MSVC_STL_UPDATE < 202302L
+  if (std::_Asan_vector_should_annotate) {
+    uninit_ms_stl_annotate_growth<
+        std::_Has_minimum_allocation_alignment<vector_type>>(
+        std::_Unfancy(data._Myfirst),
+        std::_Unfancy(data._Myend),
+        std::_Unfancy(old_last),
+        std::_Unfancy(new_last),
+        static_cast<std::size_t>(data._Myend - data._Myfirst) * sizeof(T));
+  }
+#else
   if (_Asan_vector_should_annotate) {
     uninit_ms_stl_annotate_growth<vector_type>(
         std::_Unfancy(data._Myfirst),
@@ -950,6 +1039,7 @@ void unsafeVectorSetLargerSize(std::vector<T, Alloc>& v, std::size_t n) {
         std::_Unfancy(old_last),
         std::_Unfancy(new_last));
   }
+#endif
 #endif
   data._Mylast = new_last;
 #if _ITERATOR_DEBUG_LEVEL == 2
