@@ -45,12 +45,12 @@ class AsyncGeneratorWrapper {
   AsyncGeneratorWrapper(AsyncGeneratorWrapper&&) = default;
   AsyncGeneratorWrapper& operator=(AsyncGeneratorWrapper&&) = default;
 
-  coro::Task<NextResult<T>> getNext() { return getNext(gen_); }
+  coro::movable_task<NextResult<T>> getNext() { return getNext(gen_); }
 
  private:
   // Callers hand this task to an executor and keep only the task, so it can
   // outlive the wrapper; it owns the generator for as long as it runs.
-  static coro::Task<NextResult<T>> getNext(
+  static coro::movable_task<NextResult<T>> getNext(
       std::shared_ptr<coro::AsyncGenerator<T>> gen) {
     if (!gen) {
       co_return NextResult<T>{};

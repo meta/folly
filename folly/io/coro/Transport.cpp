@@ -28,7 +28,7 @@ using namespace folly::coro;
 namespace folly {
 namespace coro {
 
-Task<Transport> Transport::newConnectedSocket(
+movable_task<Transport> Transport::newConnectedSocket(
     folly::EventBase* evb,
     const folly::SocketAddress& destAddr,
     std::chrono::milliseconds connectTimeout,
@@ -51,7 +51,7 @@ Task<Transport> Transport::newConnectedSocket(
   co_return Transport(evb, std::move(socket));
 }
 
-Task<size_t> Transport::read(
+movable_task<size_t> Transport::read(
     folly::MutableByteRange buf, std::chrono::milliseconds timeout) {
   if (deferredReadEOF_) {
     deferredReadEOF_ = false;
@@ -76,7 +76,7 @@ Task<size_t> Transport::read(
   co_return cb.length;
 }
 
-Task<size_t> Transport::read(
+movable_task<size_t> Transport::read(
     folly::IOBufQueue& readBuf,
     std::size_t minReadSize,
     std::size_t newAllocationSize,
@@ -112,7 +112,7 @@ Task<size_t> Transport::read(
   co_return length;
 }
 
-Task<folly::Unit> Transport::write(
+movable_task<folly::Unit> Transport::write(
     folly::ByteRange buf,
     std::chrono::milliseconds timeout,
     folly::WriteFlags writeFlags,
@@ -138,7 +138,7 @@ Task<folly::Unit> Transport::write(
   co_return unit;
 }
 
-Task<folly::Unit> Transport::write(
+movable_task<folly::Unit> Transport::write(
     folly::IOBufQueue& ioBufQueue,
     std::chrono::milliseconds timeout,
     folly::WriteFlags writeFlags,

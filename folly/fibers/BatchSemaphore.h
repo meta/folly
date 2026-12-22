@@ -77,7 +77,7 @@ class BatchSemaphore : public SemaphoreBase {
    * returned Task then the operation will complete successfully regardless
    * of whether cancellation was requested.
    */
-  coro::Task<void> co_wait(int64_t tokens);
+  coro::movable_task<void> co_wait(int64_t tokens);
 
 #endif
 

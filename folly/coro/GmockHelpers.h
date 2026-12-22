@@ -59,7 +59,7 @@ namespace gmock_helpers {
 //
 //   EXPECT_CALL(mock, foo(_))
 //     .WillRepeatedly(CoInvoke(
-//         [&](int x) -> folly::coro::Task<int> {
+//         [&](int x) -> folly::coro::movable_task<int> {
 //           ++fooCallCount;
 //           co_return x + 1;
 //         }));
@@ -90,7 +90,7 @@ auto CoInvoke(Class* obj_ptr, MethodPtr method_ptr) {
 //
 //   EXPECT_CALL(mock, foo(_))
 //     .WillRepeatedly(CoInvokeWithoutArgs(
-//         [&]() -> folly::coro::Task<int> {
+//         [&]() -> folly::coro::movable_task<int> {
 //           ++fooCallCount;
 //           co_return 42;
 //         }));
@@ -273,7 +273,7 @@ auto CoReturn(T ret) {
 }
 
 inline auto CoReturn() {
-  return ::testing::InvokeWithoutArgs([]() -> Task<> { co_return; });
+  return ::testing::InvokeWithoutArgs([]() -> movable_task<> { co_return; });
 }
 
 template <typename T>
@@ -293,14 +293,14 @@ auto CoReturnByMove(T&& ret) {
 
 template <typename T, typename Ex>
 auto CoThrow(Ex&& e) {
-  return detail::makeCoAction([ex = std::forward<Ex>(e)]() -> Task<T> {
+  return detail::makeCoAction([ex = std::forward<Ex>(e)]() -> movable_task<T> {
     co_yield co_error(ex);
   });
 }
 
 template <typename T>
 auto CoStoppedMayThrow() {
-  return detail::makeCoAction([]() -> Task<T> {
+  return detail::makeCoAction([]() -> movable_task<T> {
     co_yield co_stopped_may_throw;
   });
 }
@@ -309,27 +309,27 @@ auto CoStoppedMayThrow() {
 // CoThrows(exceptionMatcher)
 // CoThrowsMessage(messageMatcher)
 //
-// These matchers accept a folly::coro::Task and verify that when awaited,
-// it throws an exception with the given type and properties.
+// These matchers accept a folly::coro::movable_task and verify that when
+// awaited, it throws an exception with the given type and properties.
 //
 // Examples:
 //
 //   EXPECT_THAT(
-//       []() -> folly::coro::Task<void> {
+//       []() -> folly::coro::movable_task<void> {
 //         throw std::runtime_error("message");
 //         co_return;
 //       }(),
 //       CoThrows<std::runtime_error>());
 //
 //   EXPECT_THAT(
-//       []() -> folly::coro::Task<void> {
+//       []() -> folly::coro::movable_task<void> {
 //         throw std::runtime_error("message");
 //         co_return;
 //       }(),
 //       CoThrowsMessage<std::runtime_error>(HasSubstr("message")));
 //
 //   EXPECT_THAT(
-//       []() -> folly::coro::Task<void> {
+//       []() -> folly::coro::movable_task<void> {
 //         throw std::runtime_error("message");
 //         co_return;
 //       }(),

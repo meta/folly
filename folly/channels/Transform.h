@@ -158,7 +158,7 @@ Receiver<OutputValueType> transform(
  *  Receiver<std::string> outputReceiver = resumableTransform(
  *      getExecutor(),
  *      InitializeArg{"param"},
- *      [](InitializeArg initializeArg) -> folly::coro::Task<
+ *      [](InitializeArg initializeArg) -> folly::coro::movable_task<
  *                  std::pair<std::vector<std::string>, Receiver<int>> {
  *          co_return std::make_pair(
  *              std::vector<std::string>({"Initialized"}),

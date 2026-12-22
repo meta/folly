@@ -47,7 +47,7 @@ using co_current_executor_t = detail::co_current_executor_;
 // executor may change when resuming from a co_yield suspend-point.
 //
 // Example:
-//   folly::coro::Task<void> example() {
+//   folly::coro::movable_task<void> example() {
 //     Executor* e = co_await folly::coro::co_current_executor;
 //     e->add([] { do_something(); });
 //   }
@@ -136,7 +136,7 @@ using co_reschedule_on_current_executor_t =
 // give up their current execution slot to allow other tasks to run.
 //
 // Example:
-//   folly::coro::Task<void> doCpuIntensiveWorkFairly() {
+//   folly::coro::movable_task<void> doCpuIntensiveWorkFairly() {
 //     for (int i = 0; i < 1'000'000; ++i) {
 //       // Periodically reschedule to the executor.
 //       if ((i % 1024) == 1023) {

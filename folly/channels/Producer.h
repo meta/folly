@@ -59,13 +59,13 @@ namespace channels {
  *         .start();
  *     }
  *
- *     folly::coro::Task<void> onClosed() override {
+ *     folly::coro::movable_task<void> onClosed() override {
  *       // The consumer has stopped consuming our values. Stop polling.
  *       cancelSource_.requestCancellation();
  *     }
  *
  *    private:
- *     folly::coro::Task<void> pollForOutputValues() {
+ *     folly::coro::movable_task<void> pollForOutputValues() {
  *       auto cancelToken = co_await folly::coro::co_current_cancellation_token;
  *       while (!cancelToken.isCancellationRequested()) {
  *         auto outputValues = getLatestOutputValues();
@@ -141,7 +141,7 @@ class Producer : public detail::IChannelCallback {
    * Called when the corresponding receiver is cancelled, or the sender is
    * closed.
    */
-  virtual folly::coro::Task<void> onClosed() { co_return; }
+  virtual folly::coro::movable_task<void> onClosed() { co_return; }
 
   /**
    * If you get an error that this function is not implemented, do not

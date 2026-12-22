@@ -341,9 +341,10 @@ class co_scope_exit_fn {
 /// passed as an argument to co_scope_exit.
 ///
 /// Example:
-/// folly::coro::Task<> doSomethingComplicated(std::vector<int> inputs) {
+/// folly::coro::movable_task<> doSomethingComplicated(std::vector<int> inputs)
+/// {
 ///   auto&& [scope] = co_await folly::coro::co_scope_exit(
-///       [](auto scope) -> folly::coro::Task<> {
+///       [](auto scope) -> folly::coro::movable_task<> {
 ///         co_await scope.joinAsync();
 ///       }, std::make_unique<AsyncScope>());
 ///

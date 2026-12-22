@@ -19,10 +19,10 @@
 #include <folly/coro/Task.h>
 #include <folly/lang/MustUseImmediately.h>
 
-/// `TaskWrapper.h` provides base classes for wrapping `folly::coro::Task` with
-/// custom functionality.  These work by composition, which avoids the pitfalls
-/// of inheritance -- your custom wrapper will not be "is-a-Task", and will not
-/// implicitly "object slice" to a `Task`.
+/// `TaskWrapper.h` provides base classes for wrapping
+/// `folly::coro::movable_task` with custom functionality.  These work by
+/// composition, which avoids the pitfalls of inheritance -- your custom wrapper
+/// will not be "is-a-Task", and will not implicitly "object slice" to a `Task`.
 ///
 /// The point of this header is to uniformly forward the large API surface of
 /// `Task`, `TaskWithExecutor`, and `TaskPromise`, leaving just the "new logic"
@@ -104,7 +104,7 @@ using task_wrapper_inner_semiawaitable_t =
 template <typename SemiAwaitable, typename T>
 inline constexpr bool is_task_or_wrapper_v =
     (!std::is_same_v<nonesuch, SemiAwaitable> && // Does not wrap Task
-     (std::is_same_v<SemiAwaitable, Task<T>> || // Wraps Task
+     (std::is_same_v<SemiAwaitable, movable_task<T>> || // Wraps Task
       is_task_or_wrapper_v<
           detected_t<task_wrapper_inner_semiawaitable_t, SemiAwaitable>,
           T>));

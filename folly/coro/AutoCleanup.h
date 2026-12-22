@@ -29,7 +29,7 @@ template <typename T>
 struct ScopeExitArg {
   explicit ScopeExitArg(T&) {}
 
-  folly::coro::Task<> cleanup() && { co_return; }
+  folly::coro::movable_task<> cleanup() && { co_return; }
 
   void update(T&) {}
 };
@@ -147,7 +147,7 @@ template <typename Promise, typename... Args>
 void scheduleAutoCleanup(coroutine_handle<Promise> coro, Args&... args) {
   auto result = attachScopeExit(
       coro,
-      [](auto&&... scopeExitArgs) -> Task<> {
+      [](auto&&... scopeExitArgs) -> movable_task<> {
         co_await collectAll(std::move(scopeExitArgs).cleanup()...);
       },
       detail::ScopeExitArg<Args>(args)...);

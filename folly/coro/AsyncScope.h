@@ -56,7 +56,7 @@ namespace coro {
  */
 //
 // Example:
-//    folly::coro::Task<void> process(Event event) {
+//    folly::coro::movable_task<void> process(Event event) {
 //      try {
 //        co_await do_processing(event.data);
 //      } catch (...) {
@@ -115,9 +115,9 @@ class AsyncScope {
    * within a task that has been started with .add() and thus you know that
    * cleanup() will not yet have completed.
    *
-   * Passing folly::coro::Task
+   * Passing folly::coro::movable_task
    * -------------------------
-   * NOTE: You cannot pass a folly::coro::Task to this method.
+   * NOTE: You cannot pass a folly::coro::movable_task to this method.
    * You must first call co_withExecutor() to specify which executor the task
    * should run on.
    */
@@ -139,7 +139,7 @@ class AsyncScope {
    * Either call this method _or_ cleanup() to join the work.
    * It is invalid to call both of them.
    */
-  Task<void> joinAsync() noexcept;
+  movable_task<void> joinAsync() noexcept;
 
   /**
    * Asynchronously cleanup all started tasks.
@@ -257,7 +257,7 @@ FOLLY_NOINLINE inline void AsyncScope::addWithSourceLoc(
           returnAddress ? returnAddress : FOLLY_ASYNC_STACK_RETURN_ADDRESS());
 }
 
-inline Task<void> AsyncScope::joinAsync() noexcept {
+inline movable_task<void> AsyncScope::joinAsync() noexcept {
   assert(!joinStarted_ && "It is invalid to join a scope multiple times");
   joinStarted_ = true;
   {
@@ -376,8 +376,8 @@ class CancellableAsyncScope {
    * in order to have any effect.
    */
   template <class T>
-  folly::coro::Task<void> co_schedule(
-      folly::coro::Task<T>&& task,
+  folly::coro::movable_task<void> co_schedule(
+      folly::coro::movable_task<T>&& task,
       std::optional<CancellationToken> token = std::nullopt) {
     add(co_withExecutor(co_await co_current_executor, std::move(task)),
         std::move(token));
@@ -409,7 +409,7 @@ class CancellableAsyncScope {
    * Either call this method, _or_ joinAsync() to join the work. It is invalid
    * to call both of them.
    */
-  Task<void> cancelAndJoinAsync() noexcept {
+  movable_task<void> cancelAndJoinAsync() noexcept {
     requestCancellation();
     co_await joinAsync();
   }
@@ -421,7 +421,7 @@ class CancellableAsyncScope {
    * Either call this method _or_ cancelAndJoinAsync() to join the
    * work. It is invalid to call both of them.
    */
-  Task<void> joinAsync() noexcept { co_await scope_.joinAsync(); }
+  movable_task<void> joinAsync() noexcept { co_await scope_.joinAsync(); }
 
  private:
   folly::CancellationSource cancellationSource_;

@@ -76,8 +76,8 @@ bool gtestAddTypedTest(
 /**
  * This is based on the GTEST_TEST_ macro from gtest-internal.h. It seems that
  * gtest doesn't yet support coro tests, so this macro adds a way to define a
- * test case written as a coroutine using folly::coro::Task. It will be called
- * using folly::coro::blockingWait().
+ * test case written as a coroutine using folly::coro::movable_task. It will be
+ * called using folly::coro::blockingWait().
  *
  * Note that you cannot use ASSERT macros in coro tests. See below for
  * CO_ASSERT_*.
@@ -153,7 +153,7 @@ bool gtestAddTypedTest(
       test_name,                            \
       ::testing::Test,                      \
       ::testing::internal::GetTestTypeId(), \
-      folly::coro::Task<void>,              \
+      folly::coro::movable_task<void>,      \
       CO_UNWRAP_BODY)
 
 /**
@@ -165,7 +165,7 @@ bool gtestAddTypedTest(
       test_name,                                      \
       test_fixture,                                   \
       ::testing::internal::GetTypeId<test_fixture>(), \
-      folly::coro::Task<void>,                        \
+      folly::coro::movable_task<void>,                \
       CO_UNWRAP_BODY)
 
 /**
@@ -180,7 +180,7 @@ bool gtestAddTypedTest(
     GTEST_TEST_CLASS_NAME_(test_suite_name, test_name)() {}                    \
     ~GTEST_TEST_CLASS_NAME_(test_suite_name, test_name)() override = default;  \
     void TestBody() override;                                                  \
-    folly::coro::Task<void> co_TestBody();                                     \
+    folly::coro::movable_task<void> co_TestBody();                             \
                                                                                \
    private:                                                                    \
     static int AddToRegistry() {                                               \
@@ -215,7 +215,7 @@ bool gtestAddTypedTest(
   void GTEST_TEST_CLASS_NAME_(test_suite_name, test_name)::TestBody() {        \
     unwrap_body(co_TestBody);                                                  \
   }                                                                            \
-  folly::coro::Task<void> GTEST_TEST_CLASS_NAME_(                              \
+  folly::coro::movable_task<void> GTEST_TEST_CLASS_NAME_(                      \
       test_suite_name, test_name)::co_TestBody()
 
 /**
@@ -234,7 +234,7 @@ bool gtestAddTypedTest(
     typedef CaseName<gtest_TypeParam_> TestFixture;                           \
     typedef gtest_TypeParam_ TypeParam;                                       \
     void TestBody() override;                                                 \
-    folly::coro::Task<void> co_TestBody();                                    \
+    folly::coro::movable_task<void> co_TestBody();                            \
   };                                                                          \
   static const bool gtest_##CaseName##_##TestName##_registered_               \
       [[maybe_unused]] = ::testing::internal::TypeParameterizedTest<          \
@@ -262,7 +262,7 @@ bool gtestAddTypedTest(
     }                                                                         \
   }                                                                           \
   template <typename gtest_TypeParam_>                                        \
-  folly::coro::Task<void> GTEST_TEST_CLASS_NAME_(                             \
+  folly::coro::movable_task<void> GTEST_TEST_CLASS_NAME_(                     \
       CaseName, TestName)<gtest_TypeParam_>::co_TestBody()
 
 /**
@@ -278,7 +278,7 @@ bool gtestAddTypedTest(
     typedef SuiteName<gtest_TypeParam_> TestFixture;                \
     typedef gtest_TypeParam_ TypeParam;                             \
     void TestBody() override;                                       \
-    folly::coro::Task<> co_TestBody();                              \
+    folly::coro::movable_task<> co_TestBody();                      \
   };                                                                \
   static ::folly::detail::GtestRegisteredTest                       \
       gtest_##TestName##_registered_test_ = {                       \
@@ -295,7 +295,7 @@ bool gtestAddTypedTest(
     unwrap_body(co_TestBody);                                       \
   }                                                                 \
   template <typename gtest_TypeParam_>                              \
-  folly::coro::Task<void> GTEST_SUITE_NAMESPACE_(                   \
+  folly::coro::movable_task<void> GTEST_SUITE_NAMESPACE_(           \
       SuiteName)::TestName<gtest_TypeParam_>::co_TestBody()
 
 /**

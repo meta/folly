@@ -94,7 +94,7 @@ class ChannelProcessor {
    *   channelProcessor.addChannel(
    *       "abc",
    *       subscribe("abc"),
-   *       [](Try<int> value) -> folly::coro::Task<void> {
+   *       [](Try<int> value) -> folly::coro::movable_task<void> {
    *         LOG(INFO) << fmt::format("Received value {}", *value);
    *         co_return;
    *       });
@@ -105,15 +105,15 @@ class ChannelProcessor {
   /**
    * Processing a resumable channel involves two callbacks. The initialization
    * callback accepts an initialization argument of a user-defined type, and
-   * must return a folly::coro::Task<Receiver<InputValueType>>. The onUpdate
-   * callback accepts a Try<InputValueType>, and returns a void task. The
-   * onUpdate callback can throw a ReinitializeException<InitializeArg> at any
-   * time, which will trigger the initialize function to be run again. Ending
-   * the task with co_yield folly::coro::co_error(ReinitializeException(...))
-   * has the same effect without throwing. In addition, if either callback
-   * throws an exception of type OperationCancelled or OnClosedException, the
-   * channel will be removed. Any other exception thrown by either callback will
-   * terminate the process.
+   * must return a folly::coro::movable_task<Receiver<InputValueType>>. The
+   * onUpdate callback accepts a Try<InputValueType>, and returns a void task.
+   * The onUpdate callback can throw a ReinitializeException<InitializeArg> at
+   * any time, which will trigger the initialize function to be run again.
+   * Ending the task with co_yield
+   * folly::coro::co_error(ReinitializeException(...)) has the same effect
+   * without throwing. In addition, if either callback throws an exception of
+   * type OperationCancelled or OnClosedException, the channel will be removed.
+   * Any other exception thrown by either callback will terminate the process.
    *
    * If there is an existing channel with the same key, it will be removed
    * before the new channel is added. The old channel's callbacks can check the
@@ -138,10 +138,11 @@ class ChannelProcessor {
    *   channelProcessor.addResumableChannel(
    *       "abc",
    *       InitializeArg({"param"}),
-   *       [](InitializeArg initializeArg) -> folly::coro::Task<Receiver<int>> {
-   *         co_return subscribe(initializeArg);
+   *       [](InitializeArg initializeArg) ->
+   * folly::coro::movable_task<Receiver<int>> { co_return
+   * subscribe(initializeArg);
    *       },
-   *       [](Try<int> value) -> folly::coro::Task<void> {
+   *       [](Try<int> value) -> folly::coro::movable_task<void> {
    *         if (*value == -1) {
    *           throw ReinitializeException(InitializeArg({"param"}));
    *         }
@@ -188,10 +189,10 @@ class ChannelProcessor {
    *       "abc",
    *       InitializeArg({"param"}),
    *       [](InitializeArg initializeArg, State& state)
-   *                        -> folly::coro::Task<Receiver<int>> {
+   *                        -> folly::coro::movable_task<Receiver<int>> {
    *         co_return subscribe(initializeArg);
    *       },
-   *       [](Try<int> value, State& state) -> folly::coro::Task<void> {
+   *       [](Try<int> value, State& state) -> folly::coro::movable_task<void> {
    *         if (*value == -1) {
    *           throw ReinitializeException(InitializeArg({"param"}));
    *         }

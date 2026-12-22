@@ -137,7 +137,7 @@ bool SemaphoreBase::try_wait_common(int64_t tokens) {
 
 #if FOLLY_HAS_COROUTINES
 
-coro::Task<void> SemaphoreBase::co_wait_common(int64_t tokens) {
+coro::movable_task<void> SemaphoreBase::co_wait_common(int64_t tokens) {
   auto oldVal = tokens_.load(std::memory_order_acquire);
   do {
     while (oldVal < tokens) {

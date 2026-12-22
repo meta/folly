@@ -37,7 +37,7 @@ bool BatchSemaphore::try_wait(int64_t tokens) {
 
 #if FOLLY_HAS_COROUTINES
 
-coro::Task<void> BatchSemaphore::co_wait(int64_t tokens) {
+coro::movable_task<void> BatchSemaphore::co_wait(int64_t tokens) {
   return co_wait_common(tokens);
 }
 

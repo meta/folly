@@ -32,8 +32,8 @@ Producer<TValue>::KeepAlive::KeepAlive(Producer<TValue>* ptr) : ptr_(ptr) {}
 template <typename TValue>
 Producer<TValue>::KeepAlive::~KeepAlive() {
   if (ptr_ && --ptr_->refCount_ == 0) {
-    auto deleteTask =
-        folly::coro::co_invoke([ptr = ptr_]() -> folly::coro::Task<void> {
+    auto deleteTask = folly::coro::co_invoke(
+        [ptr = ptr_]() -> folly::coro::movable_task<void> {
           delete ptr;
           co_return;
         });

@@ -108,14 +108,14 @@ class AsyncGeneratorPromise;
  * Executor Affinity
  * -----------------
  * An AsyncGenerator coroutine has similar executor-affinity to that of the
- * folly::coro::Task coroutine type. Every time a consumer requests a new value
- * from the generator using 'co_await ++it' the generator inherits the caller's
- * current executor. The coroutine will ensure that it always resumes on the
- * associated executor when resuming from `co_await' expression until it hits
- * the next 'co_yield' or 'co_return' statement.
- * Note that the executor can potentially change at a 'co_yield' statement if
- * the next element of the sequence is requested from a consumer coroutine that
- * is associated with a different executor.
+ * folly::coro::movable_task coroutine type. Every time a consumer requests a
+ * new value from the generator using 'co_await ++it' the generator inherits the
+ * caller's current executor. The coroutine will ensure that it always resumes
+ * on the associated executor when resuming from `co_await' expression until it
+ * hits the next 'co_yield' or 'co_return' statement. Note that the executor can
+ * potentially change at a 'co_yield' statement if the next element of the
+ * sequence is requested from a consumer coroutine that is associated with a
+ * different executor.
  *
  * Example: Writing an async generator.
  *
@@ -132,7 +132,7 @@ class AsyncGeneratorPromise;
  *
  * Example: Consuming items from an async generator
  *
- *       folly::coro::Task<void> consumer() {
+ *       folly::coro::movable_task<void> consumer() {
  *         auto records = getRecordsAsync();
  *         while (auto item = co_await records.next()) {
  *           auto&& record = *item;
@@ -154,9 +154,9 @@ class AsyncGeneratorPromise;
  *
  * Drain safety
  * ------------
- * One significant difference between AsyncGenerator and folly::coro::Task is
- * that AsyncGenerator may be destroyed between next() calls - i.e. destroyed
- * without being fully drained.
+ * One significant difference between AsyncGenerator and
+ * folly::coro::movable_task is that AsyncGenerator may be destroyed between
+ * next() calls - i.e. destroyed without being fully drained.
  *
  * For example:
  *

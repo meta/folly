@@ -238,7 +238,7 @@ class BoundedAsyncPipe {
   }
 
   template <typename U = T>
-  folly::coro::Task<bool> write(U&& u) {
+  folly::coro::movable_task<bool> write(U&& u) {
     auto parentToken = co_await co_current_cancellation_token;
 
     auto waitResult = co_await co_awaitTry(co_withCancellation(

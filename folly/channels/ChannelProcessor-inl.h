@@ -46,7 +46,7 @@ class ChannelProcessorImpl {
             std::move(mergeChannelReceiver),
             implState_->executors[0],
             [](Try<MergeChannelEvent<KeyType, Unit>>)
-                -> folly::coro::Task<bool> {
+                -> folly::coro::movable_task<bool> {
               // Do nothing
               co_return true;
             })) {}
@@ -121,7 +121,8 @@ class ChannelProcessorImpl {
   template <
       typename Function,
       typename ReturnType = typename invoke_result_t<Function>::StorageType>
-  static folly::coro::Task<ReturnType> catchNonCoroException(Function func) {
+  static folly::coro::movable_task<ReturnType> catchNonCoroException(
+      Function func) {
     auto result = folly::makeTryWith(std::move(func));
     if (result.hasException()) {
       return folly::coro::makeErrorTask<ReturnType>(
@@ -208,7 +209,8 @@ class ChannelProcessorImpl {
       return implState_->rateLimiter;
     }
 
-    folly::coro::Task<std::pair<std::vector<Unit>, Receiver<InputValueType>>>
+    folly::coro::movable_task<
+        std::pair<std::vector<Unit>, Receiver<InputValueType>>>
     initializeTransform(InitializeArg initializeArg) {
       auto result = co_await folly::coro::co_awaitTry(
           initialize(std::move(initializeArg)));
@@ -246,7 +248,7 @@ class ChannelProcessorImpl {
     }
 
    private:
-    folly::coro::Task<Receiver<InputValueType>> initialize(
+    folly::coro::movable_task<Receiver<InputValueType>> initialize(
         InitializeArg initializeArg) {
       if constexpr (std::is_same_v<ChannelState, NoChannelState>) {
         co_return co_await folly::coro::co_nothrow(catchNonCoroException([&] {
@@ -260,7 +262,7 @@ class ChannelProcessorImpl {
       }
     }
 
-    folly::coro::Task<void> onUpdate(Try<InputValueType> value) {
+    folly::coro::movable_task<void> onUpdate(Try<InputValueType> value) {
       if constexpr (std::is_same_v<ChannelState, NoChannelState>) {
         co_await folly::coro::co_nothrow(catchNonCoroException([&] {
           return std::get<OnUpdateFunc>(*this)(std::move(value));

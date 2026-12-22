@@ -46,7 +46,7 @@ class MultiplexChannel;
  *   // This function is called for each call to subscribe on the multiplex
  *   // channel object. It returns a vector of output values that should be sent
  *   // directly to the new output receiver for that subscription.
- *   folly::coro::Task<std::vector<OutputValueType>> onNewSubscription(
+ *   folly::coro::movable_task<std::vector<OutputValueType>> onNewSubscription(
  *       KeyType key,
  *       KeyContextType& keyContext,
  *       SubscriptionArgType subscriptionArg);
@@ -54,7 +54,7 @@ class MultiplexChannel;
  *   // This function is called with each value fromm the given input receiver.
  *   // This function sends any corresponding values to the relevant output
  *   // receivers, using the subscriptions parameter.
- *   folly::coro::Task<void> onInputValue(
+ *   folly::coro::movable_task<void> onInputValue(
  *       Try<InputValueType> inputValue,
  *       MultiplexedSubscriptions<MultiplexerType>& subscriptions);
  *
@@ -82,14 +82,14 @@ class MultiplexChannel;
  *      return nullptr; // No rate limiting
  *    }
  *
- *    folly::coro::Task<std::vector<OutputValueType>> onNewSubscription(
+ *    folly::coro::movable_task<std::vector<OutputValueType>> onNewSubscription(
  *        std::string key,
  *        NoContext&,
  *        NoSubscriptionArg&) {
  *      co_return std::vector<int64_t>(); // No initial values
  *    }
  *
- *    folly::coro::Task<void> onInputValue(
+ *    folly::coro::movable_task<void> onInputValue(
  *        Try<InputValue> inputValue,
  *        MultiplexedSubscriptions<Multiplexer>& subscriptions) {
  *      if (subscriptions.hasSubscription(inputValue->key)) {
@@ -160,7 +160,7 @@ class MultiplexChannel {
   /**
    * Removes keys with no subscribers, and returns their contexts.
    */
-  folly::coro::Task<std::vector<std::pair<KeyType, KeyContextType>>>
+  folly::coro::movable_task<std::vector<std::pair<KeyType, KeyContextType>>>
   clearUnusedSubscriptions();
 
   /**

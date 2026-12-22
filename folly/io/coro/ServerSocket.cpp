@@ -97,7 +97,7 @@ ServerSocket::ServerSocket(
   socket_->listen(listenQueueDepth);
 }
 
-Task<std::unique_ptr<Transport>> ServerSocket::accept() {
+movable_task<std::unique_ptr<Transport>> ServerSocket::accept() {
   VLOG(5) << "accept() called";
   co_await folly::coro::co_safe_point;
 

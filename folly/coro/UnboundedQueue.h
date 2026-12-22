@@ -49,7 +49,7 @@ class UnboundedQueue {
   // an error of type folly::OperationCancelled.
   // WARNING: It is not safe to wrap this with folly::coro::timeout(). Wrap with
   // folly::coro::timeoutNoDiscard(), or use co_try_dequeue_for() instead.
-  folly::coro::Task<T> dequeue() {
+  folly::coro::movable_task<T> dequeue() {
     folly::Try<void> result = co_await folly::coro::co_awaitTry(sem_.co_wait());
     if (result.hasException()) {
       co_yield co_error(std::move(result).exception());
@@ -62,7 +62,7 @@ class UnboundedQueue {
   // either successfully dequeue an item from the queue, or else be cancelled
   // and complete with an error of type folly::OperationCancelled.
   template <typename Duration>
-  folly::coro::Task<T> co_try_dequeue_for(Duration timeout) {
+  folly::coro::movable_task<T> co_try_dequeue_for(Duration timeout) {
     folly::Try<void> result =
         co_await folly::coro::co_awaitTry(sem_.co_try_wait_for(timeout));
     if (result.hasException()) {
@@ -72,7 +72,7 @@ class UnboundedQueue {
     co_return queue_.dequeue();
   }
 
-  folly::coro::Task<void> dequeue(T& out) {
+  folly::coro::movable_task<void> dequeue(T& out) {
     co_await sem_.co_wait();
     queue_.dequeue(out);
   }

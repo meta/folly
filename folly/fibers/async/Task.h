@@ -31,11 +31,11 @@ namespace async {
  * context.
  */
 template <typename T>
-Async<T> taskWait(folly::coro::Task<T>&& task) {
+Async<T> taskWait(folly::coro::movable_task<T>&& task) {
   return folly::coro::blockingWait(std::move(task));
 }
 
-inline Async<void> taskWait(folly::coro::Task<void>&& task) {
+inline Async<void> taskWait(folly::coro::movable_task<void>&& task) {
   folly::coro::blockingWait(std::move(task));
   return {};
 }

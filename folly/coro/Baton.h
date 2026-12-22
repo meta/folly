@@ -45,7 +45,7 @@ namespace coro {
 ///   folly::coro::Baton baton;
 ///   std::string sharedValue;
 ///
-///   folly::coro::Task<void> consumer()
+///   folly::coro::movable_task<void> consumer()
 ///   {
 ///     // Wait until the baton is posted.
 ///     co_await baton;

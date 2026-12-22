@@ -56,13 +56,13 @@ namespace coro {
 ///   folly::coro::Mutex m;
 ///   folly::Executor& executor;
 ///
-///   folly::coro::Task<> asyncScopedLockExample()
+///   folly::coro::movable_task<> asyncScopedLockExample()
 ///   {
 ///     std::unique_lock<folly::coro::Mutex> lock = co_await m.co_scoped_lock();
 ///     ...
 ///   }
 ///
-///   folly::coro::Task<> asyncManualLockAndUnlock()
+///   folly::coro::movable_task<> asyncManualLockAndUnlock()
 ///   {
 ///     co_await m.co_lock(executor);
 ///     ...

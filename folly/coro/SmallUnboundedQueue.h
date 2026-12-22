@@ -59,7 +59,7 @@ class SmallUnboundedQueue : detail::SmallUnboundedQueueBase<!SingleConsumer> {
     queue_.push(T(std::forward<U>(val)));
   }
 
-  folly::coro::Task<T> dequeue() {
+  folly::coro::movable_task<T> dequeue() {
     [[maybe_unused]] auto maybeLock = co_await this->co_scoped_lock();
     if (buffer_.empty()) {
       Consumer c;

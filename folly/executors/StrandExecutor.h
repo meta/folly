@@ -42,21 +42,21 @@ class StrandExecutor;
 // serialised with respect to other work that might be scheduled on other
 // underlying Executors.
 //
-// e.g. Using StrandExecutor with folly::coro::Task to enforce that only
+// e.g. Using StrandExecutor with folly::coro::movable_task to enforce that only
 //      a single thread accesses the object at a time, while still allowing
 //      other other methods to execute while the current one is suspended
 //
 //    class MyObject {
 //    public:
 //
-//      folly::coro::Task<T> someMethod() {
+//      folly::coro::movable_task<T> someMethod() {
 //        auto currentEx = co_await folly::coro::co_current_executor;
 //        auto strandEx = folly::StrandExecutor::create(strand_, currentEx);
 //        co_return co_await co_withExecutor(strandEx, someMethodImpl());
 //      }
 //
 //    private:
-//      folly::coro::Task<T> someMethodImpl() {
+//      folly::coro::movable_task<T> someMethodImpl() {
 //        // Safe to access otherState_ without further synchronisation.
 //        modify(otherState_);
 //

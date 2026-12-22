@@ -214,7 +214,7 @@ inline void TimedMutex::unlock() {
 }
 
 #if FOLLY_HAS_COROUTINES
-inline folly::coro::Task<void> TimedMutex::co_lock() {
+inline folly::coro::movable_task<void> TimedMutex::co_lock() {
   {
     std::lock_guard lg(lock_);
     if (!locked_) {
@@ -281,7 +281,7 @@ inline folly::coro::Task<void> TimedMutex::co_lock() {
   }
 }
 
-inline folly::coro::Task<std::unique_lock<TimedMutex>>
+inline folly::coro::movable_task<std::unique_lock<TimedMutex>>
 TimedMutex::co_scoped_lock() {
   co_await co_lock();
   co_return std::unique_lock<TimedMutex>{*this, std::adopt_lock};

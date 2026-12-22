@@ -84,7 +84,7 @@ class TransformProcessorBase : public IChannelCallback {
    *
    * @param inputReceiver: The input receiver to transform values from.
    */
-  folly::coro::Task<void> startTransformImpl(
+  folly::coro::movable_task<void> startTransformImpl(
       Receiver<InputValueType> receiver) {
     auto [unbufferedInputReceiver, buffer] =
         detail::receiverUnbuffer(std::move(receiver));
@@ -155,7 +155,7 @@ class TransformProcessorBase : public IChannelCallback {
    * (or if the transform function indicated that channel should be closed), we
    * will process cancellation for the input receiver.
    */
-  folly::coro::Task<void> processAllAvailableValues(
+  folly::coro::movable_task<void> processAllAvailableValues(
       std::optional<ReceiverQueue<InputValueType>> buffer = std::nullopt) {
     auto closeResult = buffer.has_value()
         ? co_await processValues(std::move(buffer.value()))
@@ -187,7 +187,7 @@ class TransformProcessorBase : public IChannelCallback {
    * CloseResult is returned containing the exception (if any) that should be
    * used to close the output receiver.
    */
-  folly::coro::Task<std::optional<CloseResult>> processValues(
+  folly::coro::movable_task<std::optional<CloseResult>> processValues(
       ReceiverQueue<InputValueType> values) {
     auto cancelToken = co_await folly::coro::co_current_cancellation_token;
     while (!values.empty()) {
@@ -240,7 +240,7 @@ class TransformProcessorBase : public IChannelCallback {
   /**
    * Process cancellation for the input receiver.
    */
-  virtual folly::coro::Task<void> processReceiverCancelled(
+  virtual folly::coro::movable_task<void> processReceiverCancelled(
       CloseResult closeResult, bool noRetriesAllowed = false) = 0;
 
   /**
@@ -315,7 +315,7 @@ class TransformProcessor
   /**
    * Process cancellation for the input receiver.
    */
-  folly::coro::Task<void> processReceiverCancelled(
+  folly::coro::movable_task<void> processReceiverCancelled(
       CloseResult closeResult, bool /* noRetriesAllowed */) override {
     CHECK_EQ(this->getReceiverState(), ChannelState::CancellationTriggered);
     this->receiver_ = nullptr;
@@ -371,7 +371,7 @@ class ResumableTransformProcessor
    * resumableTransform is created, and again whenever the previous input
    * receiver closed without an exception.
    */
-  folly::coro::Task<void> initializeImpl(InitializeArg initializeArg) {
+  folly::coro::movable_task<void> initializeImpl(InitializeArg initializeArg) {
     auto cancelToken = co_await folly::coro::co_current_cancellation_token;
     auto initializeResult = co_await folly::coro::co_awaitTry(
         this->transformer_.initializeTransform(std::move(initializeArg)));
@@ -405,7 +405,7 @@ class ResumableTransformProcessor
   /**
    * Process cancellation for the input receiver.
    */
-  folly::coro::Task<void> processReceiverCancelled(
+  folly::coro::movable_task<void> processReceiverCancelled(
       CloseResult closeResult, bool noRetriesAllowed) override {
     if (this->receiver_) {
       CHECK_EQ(this->getReceiverState(), ChannelState::CancellationTriggered);

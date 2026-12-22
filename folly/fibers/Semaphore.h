@@ -99,7 +99,7 @@ class Semaphore {
    * returned Task then the operation will complete successfully regardless
    * of whether cancellation was requested.
    */
-  coro::Task<void> co_wait();
+  coro::movable_task<void> co_wait();
 
   /*
    * Wait for capacity in the semaphore with a timeout.
@@ -114,7 +114,7 @@ class Semaphore {
    * return as if no cancellation or timeout happened.
    */
   template <typename Duration>
-  coro::Task<void> co_try_wait_for(Duration timeout) {
+  coro::movable_task<void> co_try_wait_for(Duration timeout) {
     return folly::coro::timeoutNoDiscard(co_wait(), timeout);
   }
 

@@ -114,7 +114,7 @@ class SenderCancellationCallback : public IChannelCallback {
     }
   }
 
-  folly::coro::Task<void> onTaskCompleted() {
+  folly::coro::movable_task<void> onTaskCompleted() {
     if (!channelCallback_) {
       co_return;
     }
@@ -249,7 +249,7 @@ void runOperationWithSenderCancellation(
     TSender& sender,
     bool alreadyStartedWaiting,
     IChannelCallback* channelCallbackToRestore,
-    folly::coro::Task<void> operation,
+    folly::coro::movable_task<void> operation,
     std::unique_ptr<RateLimiter::Token> token) noexcept {
   if (alreadyStartedWaiting && (!sender || !sender->cancelSenderWait())) {
     // The output receiver was cancelled before starting this operation
@@ -263,8 +263,8 @@ void runOperationWithSenderCancellation(
            executor,
            channelCallbackToRestore,
            token = std::move(token),
-           operation =
-               std::move(operation)]() mutable -> folly::coro::Task<void> {
+           operation = std::move(
+               operation)]() mutable -> folly::coro::movable_task<void> {
             auto senderCancellationCallback = SenderCancellationCallback(
                 sender, executor, channelCallbackToRestore);
             auto result = co_await folly::coro::co_awaitTry(

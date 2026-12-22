@@ -125,11 +125,11 @@ class TimedMutex {
   // IMPORTANT: when wrapping with folly::coro::timeout, use
   // timeoutNoDiscard() — timeout() discards the result even when the lock
   // was acquired, leaking the mutex.
-  [[nodiscard]] folly::coro::Task<void> co_lock();
+  [[nodiscard]] folly::coro::movable_task<void> co_lock();
 
   // Lock the mutex asynchronously, returning an RAII guard that releases the
   // lock when it goes out of scope.
-  [[nodiscard]] folly::coro::Task<std::unique_lock<TimedMutex>>
+  [[nodiscard]] folly::coro::movable_task<std::unique_lock<TimedMutex>>
   co_scoped_lock();
 #endif
 

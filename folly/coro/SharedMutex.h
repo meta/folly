@@ -89,17 +89,17 @@ namespace coro {
 ///
 ///    AsyncStringSet() = default;
 ///
-///    folly::coro::Task<bool> insert(std::string value) {
+///    folly::coro::movable_task<bool> insert(std::string value) {
 ///      auto lock = co_await mutex_.co_scoped_lock();
 ///      co_return values_.insert(value).second;
 ///    }
 ///
-///    folly::coro::Task<bool> remove(std::string value) {
+///    folly::coro::movable_task<bool> remove(std::string value) {
 ///      auto lock = co_await mutex_.co_scoped_lock();
 ///      co_return values_.erase(value) > 0;
 ///    }
 ///
-///    folly::coro::Task<bool> contains(std::string value) const {
+///    folly::coro::movable_task<bool> contains(std::string value) const {
 ///      auto lock = co_await mutex_.co_scoped_lock_shared();
 ///      co_return values_.count(value) > 0;
 ///    }
@@ -150,8 +150,8 @@ class SharedMutexFair : private folly::NonCopyableNonMovable {
   /// Returns a SemiAwaitable<void> type that requires the caller to inject
   /// an executor by calling .viaIfAsync(executor) and then co_awaiting the
   /// result to wait for the lock to be acquired. Note that if the caller is
-  /// awaiting the lock operation within a folly::coro::Task then the current
-  /// executor will be injected implicitly without needing to call
+  /// awaiting the lock operation within a folly::coro::movable_task then the
+  /// current executor will be injected implicitly without needing to call
   /// .viaIfAsync().
   ///
   /// If the lock was acquired synchronously then the awaiting coroutine
@@ -182,8 +182,8 @@ class SharedMutexFair : private folly::NonCopyableNonMovable {
   /// Returns a SemiAwaitable<void> type that requires the caller to inject
   /// an executor by calling .viaIfAsync(executor) and then co_awaiting the
   /// result to wait for the lock to be acquired. Note that if the caller is
-  /// awaiting the lock operation within a folly::coro::Task then the current
-  /// executor will be injected implicitly without needing to call
+  /// awaiting the lock operation within a folly::coro::movable_task then the
+  /// current executor will be injected implicitly without needing to call
   /// .viaIfAsync().
   ///
   /// If the lock was acquired synchronously then the awaiting coroutine
@@ -215,8 +215,8 @@ class SharedMutexFair : private folly::NonCopyableNonMovable {
   /// Returns a SemiAwaitable<void> type that requires the caller to inject
   /// an executor by calling .viaIfAsync(executor) and then co_awaiting the
   /// result to wait for the lock to be acquired. Note that if the caller is
-  /// awaiting the lock operation within a folly::coro::Task then the current
-  /// executor will be injected implicitly without needing to call
+  /// awaiting the lock operation within a folly::coro::movable_task then the
+  /// current executor will be injected implicitly without needing to call
   /// .viaIfAsync().
   ///
   /// If the lock was acquired synchronously then the awaiting coroutine
@@ -248,8 +248,8 @@ class SharedMutexFair : private folly::NonCopyableNonMovable {
   /// Returns a SemiAwaitable<void> type that requires the caller to inject
   /// an executor by calling .viaIfAsync(executor) and then co_awaiting the
   /// result to wait for the lock to be acquired. Note that if the caller is
-  /// awaiting the lock operation within a folly::coro::Task then the current
-  /// executor will be injected implicitly without needing to call
+  /// awaiting the lock operation within a folly::coro::movable_task then the
+  /// current executor will be injected implicitly without needing to call
   /// .viaIfAsync().
   ///
   /// If the lock was transitioned synchronously then the awaiting coroutine

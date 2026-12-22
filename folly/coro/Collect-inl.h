@@ -281,7 +281,8 @@ auto makeUnorderedAsyncGeneratorImpl(
     const auto context = RequestContext::saveContext();
 
     for (auto&& semiAwaitable : static_cast<InputRange&&>(awaitablesParam)) {
-      auto task = [](auto semiAwaitableParam, auto state) -> Task<void> {
+      auto task =
+          [](auto semiAwaitableParam, auto state) -> movable_task<void> {
         auto result = co_await co_awaitTry(std::move(semiAwaitableParam));
         if (!result.hasValue() && !IsTry::value) {
           state->cancelSource.requestCancellation();
@@ -332,7 +333,7 @@ auto makeUnorderedAsyncGeneratorImpl(
 template <typename... SemiAwaitables, size_t... Indices>
 auto collectAnyImpl(
     std::index_sequence<Indices...>, SemiAwaitables&&... awaitables)
-    -> folly::coro::Task<std::pair<
+    -> folly::coro::movable_task<std::pair<
         std::size_t,
         folly::Try<collect_any_component_t<SemiAwaitables...>>>> {
   const CancellationToken& parentCancelToken =
@@ -349,7 +350,7 @@ auto collectAnyImpl(
           cancelToken,
           folly::coro::co_invoke(
               [&, aw = static_cast<SemiAwaitables&&>(awaitables)]() mutable
-                  -> folly::coro::Task<void> {
+                  -> folly::coro::movable_task<void> {
                 auto result = co_await folly::coro::co_awaitTry(
                     static_cast<SemiAwaitables&&>(aw));
                 if (!cancelSource.requestCancellation()) {
@@ -365,7 +366,7 @@ auto collectAnyImpl(
 template <typename... SemiAwaitables, size_t... Indices>
 auto collectAnyWithoutExceptionImpl(
     std::index_sequence<Indices...>, SemiAwaitables&&... awaitables)
-    -> folly::coro::Task<std::pair<
+    -> folly::coro::movable_task<std::pair<
         std::size_t,
         folly::Try<detail::collect_any_component_t<SemiAwaitables...>>>> {
   const CancellationToken& parentCancelToken =
@@ -381,7 +382,7 @@ auto collectAnyWithoutExceptionImpl(
   firstValueOrLastException.first = std::numeric_limits<size_t>::max();
   co_await folly::coro::collectAll(
       folly::coro::co_withCancellation(
-          cancelToken, [&]() -> folly::coro::Task<void> {
+          cancelToken, [&]() -> folly::coro::movable_task<void> {
             auto result = co_await folly::coro::co_awaitTry(
                 std::forward<SemiAwaitables>(awaitables));
             if ((result.hasValue() ||
@@ -399,7 +400,7 @@ auto collectAnyWithoutExceptionImpl(
 template <typename... SemiAwaitables, size_t... Indices>
 auto collectAnyNoDiscardImpl(
     std::index_sequence<Indices...>, SemiAwaitables&&... awaitables)
-    -> folly::coro::Task<
+    -> folly::coro::movable_task<
         std::tuple<collect_all_try_component_t<SemiAwaitables>...>> {
   const CancellationSource cancelSource;
   const CancellationToken cancelToken = cancellation_token_merge(
@@ -408,7 +409,8 @@ auto collectAnyNoDiscardImpl(
   std::tuple<collect_all_try_component_t<SemiAwaitables>...> results;
   co_await folly::coro::collectAll(
       folly::coro::co_withCancellation(
-          cancelToken, folly::coro::co_invoke([&]() -> folly::coro::Task<void> {
+          cancelToken,
+          folly::coro::co_invoke([&]() -> folly::coro::movable_task<void> {
             auto result = co_await folly::coro::co_awaitTry(
                 std::forward<SemiAwaitables>(awaitables));
             cancelSource.requestCancellation();
@@ -443,8 +445,8 @@ auto collectAllTry(SemiAwaitables... awaitables)
 template <typename InputRange>
   requires(!std::is_void_v<
            semi_await_result_t<detail::range_reference_t<InputRange>>>)
-auto collectAllRange(InputRange awaitables)
-    -> folly::coro::Task<std::vector<detail::collect_all_range_component_t<
+auto collectAllRange(InputRange awaitables) -> folly::coro::movable_task<
+    std::vector<detail::collect_all_range_component_t<
         detail::range_reference_t<InputRange>>>> {
   const folly::Executor::KeepAlive<> executor = co_await co_current_executor;
   const CancellationSource cancelSource;
@@ -516,7 +518,7 @@ auto collectAllRange(InputRange awaitables)
 template <typename InputRange>
   requires std::is_void_v<
       semi_await_result_t<detail::range_reference_t<InputRange>>>
-auto collectAllRange(InputRange awaitables) -> folly::coro::Task<void> {
+auto collectAllRange(InputRange awaitables) -> folly::coro::movable_task<void> {
   const folly::Executor::KeepAlive<> executor = co_await co_current_executor;
   const CancellationSource cancelSource;
   const CancellationToken cancelToken = cancellation_token_merge(
@@ -566,8 +568,8 @@ auto collectAllRange(InputRange awaitables) -> folly::coro::Task<void> {
 }
 
 template <typename InputRange>
-auto collectAllTryRange(InputRange awaitables)
-    -> folly::coro::Task<std::vector<detail::collect_all_try_range_component_t<
+auto collectAllTryRange(InputRange awaitables) -> folly::coro::movable_task<
+    std::vector<detail::collect_all_try_range_component_t<
         detail::range_reference_t<InputRange>>>> {
   std::vector<detail::collect_all_try_range_component_t<
       detail::range_reference_t<InputRange>>>
@@ -642,7 +644,7 @@ template <typename InputRange>
   requires std::is_void_v<
       semi_await_result_t<detail::range_reference_t<InputRange>>>
 auto collectAllWindowed(InputRange awaitables, std::size_t maxConcurrency)
-    -> folly::coro::Task<void> {
+    -> folly::coro::movable_task<void> {
   assert(maxConcurrency > 0);
 
   const folly::Executor::KeepAlive<> executor = co_await co_current_executor;
@@ -751,8 +753,9 @@ template <typename InputRange>
   requires(!std::is_void_v<
            semi_await_result_t<detail::range_reference_t<InputRange>>>)
 auto collectAllWindowed(InputRange awaitables, std::size_t maxConcurrency)
-    -> folly::coro::Task<std::vector<detail::collect_all_range_component_t<
-        detail::range_reference_t<InputRange>>>> {
+    -> folly::coro::movable_task<
+        std::vector<detail::collect_all_range_component_t<
+            detail::range_reference_t<InputRange>>>> {
   assert(maxConcurrency > 0);
 
   const folly::Executor::KeepAlive<> executor = co_await co_current_executor;
@@ -903,8 +906,9 @@ auto collectAllWindowed(InputRange awaitables, std::size_t maxConcurrency)
 
 template <typename InputRange>
 auto collectAllTryWindowed(InputRange awaitables, std::size_t maxConcurrency)
-    -> folly::coro::Task<std::vector<detail::collect_all_try_range_component_t<
-        detail::range_reference_t<InputRange>>>> {
+    -> folly::coro::movable_task<
+        std::vector<detail::collect_all_try_range_component_t<
+            detail::range_reference_t<InputRange>>>> {
   assert(maxConcurrency > 0);
 
   std::vector<detail::collect_all_try_range_component_t<
@@ -1071,7 +1075,7 @@ auto makeUnorderedTryAsyncGenerator(
 
 template <typename SemiAwaitable, typename... SemiAwaitables>
 auto collectAny(SemiAwaitable&& awaitable, SemiAwaitables&&... awaitables)
-    -> folly::coro::Task<std::pair<
+    -> folly::coro::movable_task<std::pair<
         std::size_t,
         folly::Try<detail::collect_any_component_t<
             SemiAwaitable,
@@ -1084,7 +1088,7 @@ auto collectAny(SemiAwaitable&& awaitable, SemiAwaitables&&... awaitables)
 
 template <typename... SemiAwaitables>
 auto collectAnyWithoutException(SemiAwaitables&&... awaitables)
-    -> folly::coro::Task<std::pair<
+    -> folly::coro::movable_task<std::pair<
         std::size_t,
         folly::Try<detail::collect_any_component_t<SemiAwaitables...>>>> {
   return detail::collectAnyWithoutExceptionImpl(
@@ -1094,7 +1098,7 @@ auto collectAnyWithoutException(SemiAwaitables&&... awaitables)
 
 template <typename... SemiAwaitables>
 auto collectAnyNoDiscard(SemiAwaitables&&... awaitables)
-    -> folly::coro::Task<std::tuple<detail::collect_all_try_component_t<
+    -> folly::coro::movable_task<std::tuple<detail::collect_all_try_component_t<
         std::remove_cvref_t<SemiAwaitables>>...>> {
   return detail::collectAnyNoDiscardImpl(
       std::make_index_sequence<sizeof...(SemiAwaitables)>{},
@@ -1102,10 +1106,11 @@ auto collectAnyNoDiscard(SemiAwaitables&&... awaitables)
 }
 
 template <typename InputRange>
-auto collectAnyRange(InputRange awaitables) -> folly::coro::Task<std::pair<
-    size_t,
-    folly::Try<detail::collect_all_range_component_t<
-        detail::range_reference_t<InputRange>>>>> {
+auto collectAnyRange(InputRange awaitables)
+    -> folly::coro::movable_task<std::pair<
+        size_t,
+        folly::Try<detail::collect_all_range_component_t<
+            detail::range_reference_t<InputRange>>>>> {
   const CancellationToken& parentCancelToken =
       co_await co_current_cancellation_token;
   const CancellationSource cancelSource;
@@ -1122,7 +1127,7 @@ auto collectAnyRange(InputRange awaitables) -> folly::coro::Task<std::pair<
   using awaitable_type =
       std::remove_cvref_t<detail::range_reference_t<InputRange>>;
   auto makeTask = [&](awaitable_type semiAwaitable, size_t index)
-      -> folly::coro::Task<void> {
+      -> folly::coro::movable_task<void> {
     auto result = co_await folly::coro::co_awaitTry(std::move(semiAwaitable));
     if (!cancelSource.requestCancellation()) {
       // This is first entity to request cancellation.
@@ -1141,7 +1146,7 @@ auto collectAnyRange(InputRange awaitables) -> folly::coro::Task<std::pair<
 
 template <typename InputRange>
 auto collectAnyWithoutExceptionRange(InputRange awaitables)
-    -> folly::coro::Task<std::pair<
+    -> folly::coro::movable_task<std::pair<
         size_t,
         folly::Try<detail::collect_all_range_component_t<
             detail::range_reference_t<InputRange>>>>> {
@@ -1163,7 +1168,7 @@ auto collectAnyWithoutExceptionRange(InputRange awaitables)
   using awaitable_type =
       std::remove_cvref_t<detail::range_reference_t<InputRange>>;
   auto makeTask = [&](awaitable_type semiAwaitable, size_t index)
-      -> folly::coro::Task<void> {
+      -> folly::coro::movable_task<void> {
     auto result = co_await folly::coro::co_awaitTry(std::move(semiAwaitable));
     if ((result.hasValue() ||
          nAwaited.fetch_add(1, std::memory_order_relaxed) == nAwaitables) &&
@@ -1183,8 +1188,9 @@ auto collectAnyWithoutExceptionRange(InputRange awaitables)
 
 template <typename InputRange>
 auto collectAnyNoDiscardRange(InputRange awaitables)
-    -> folly::coro::Task<std::vector<detail::collect_all_try_range_component_t<
-        detail::range_reference_t<InputRange>>>> {
+    -> folly::coro::movable_task<
+        std::vector<detail::collect_all_try_range_component_t<
+            detail::range_reference_t<InputRange>>>> {
   const CancellationToken& parentCancelToken =
       co_await co_current_cancellation_token;
   const CancellationSource cancelSource;
@@ -1198,7 +1204,7 @@ auto collectAnyNoDiscardRange(InputRange awaitables)
   using awaitable_type =
       std::remove_cvref_t<detail::range_reference_t<InputRange>>;
   auto makeTask = [&](awaitable_type semiAwaitable, size_t index)
-      -> folly::coro::Task<void> {
+      -> folly::coro::movable_task<void> {
     auto result = co_await folly::coro::co_awaitTry(std::move(semiAwaitable));
     cancelSource.requestCancellation();
     results[index] = std::move(result);

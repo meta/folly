@@ -56,7 +56,7 @@ namespace folly::coro {
 ///   Generic coros where you want the argument & return types to automatically
 ///   choose between a `now_task` and a `safe_task`.
 ///
-/// `safe_task` is a thin wrapper around `folly::coro::Task` that uses
+/// `safe_task` is a thin wrapper around `folly::coro::movable_task` that uses
 /// `safe_alias_of` to enforce some compile-time guarantees:
 ///   - The `safe_task` has `safe_alias_of` memory safety at least as high as
 ///     the coro's arguments.  In particular, no args are taken by reference.
@@ -315,7 +315,7 @@ auto bind_captures_to_closure(auto&&, auto);
 
 template <safe_alias ArgSafety, typename T>
 struct safe_task_with_executor_cfg : DoesNotWrapAwaitable {
-  using InnerTaskWithExecutorT = TaskWithExecutor<T>;
+  using InnerTaskWithExecutorT = movable_task_with_executor<T>;
   using WrapperTaskT = safe_task<ArgSafety, T>;
 };
 
@@ -342,7 +342,7 @@ struct safe_task_with_executor_base_traits<ArgSafety, T> {
 template <safe_alias ArgSafety, typename T>
 struct safe_task_cfg : DoesNotWrapAwaitable {
   using ValueT = T;
-  using InnerTaskT = Task<T>;
+  using InnerTaskT = movable_task<T>;
   using TaskWithExecutorT = safe_task_with_executor<ArgSafety, T>;
   // There is no `promise_type` here because it's added by `coroutine_traits`
   // below.  This is the mechanism that enables `safe_task_promise` to inspect
@@ -393,7 +393,7 @@ class [[nodiscard]] safe_task_with_executor final
       "abounds with footguns like `start()` and `semi()` -- including UB, "
       "leaks, and lost errors. See `folly/coro/safe/docs/AsUnsafe.md` for "
       " safe migration patterns.")]]
-  TaskWithExecutor<T> as_unsafe() && {
+  movable_task_with_executor<T> as_unsafe() && {
     return std::move(*this).unwrapTaskWithExecutor();
   }
 };
@@ -431,7 +431,7 @@ class FOLLY_CORO_TASK_ATTRS safe_task final
       "abounds with footguns like `start()` and `semi()` -- including UB, "
       "leaks, and lost errors. See `folly/coro/safe/docs/AsUnsafe.md` for "
       " safe migration patterns.")]]
-  Task<T> as_unsafe() && {
+  movable_task<T> as_unsafe() && {
     return std::move(*this).unwrapTask();
   }
 };
@@ -447,17 +447,18 @@ template <typename>
 struct safe_task_traits;
 
 template <typename T>
-struct safe_task_traits<Task<T>> {
+struct safe_task_traits<movable_task<T>> {
   static constexpr safe_alias arg_safety = safe_alias::unsafe;
   using return_type = T;
 };
 template <typename T>
-struct safe_task_traits<TaskWithExecutor<T>> : safe_task_traits<Task<T>> {};
+struct safe_task_traits<movable_task_with_executor<T>>
+    : safe_task_traits<movable_task<T>> {};
 template <typename T>
-struct safe_task_traits<now_task<T>> : safe_task_traits<Task<T>> {};
+struct safe_task_traits<now_task<T>> : safe_task_traits<movable_task<T>> {};
 template <typename T>
-struct safe_task_traits<now_task_with_executor<T>> : safe_task_traits<Task<T>> {
-};
+struct safe_task_traits<now_task_with_executor<T>>
+    : safe_task_traits<movable_task<T>> {};
 
 template <safe_alias ArgSafety, typename T>
 struct safe_task_traits<safe_task<ArgSafety, T>> {

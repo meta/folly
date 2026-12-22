@@ -121,7 +121,7 @@ MultiplexChannel<MultiplexerType>::subscribe(
 }
 
 template <typename MultiplexerType>
-folly::coro::Task<std::vector<std::pair<
+folly::coro::movable_task<std::vector<std::pair<
     typename MultiplexChannel<MultiplexerType>::KeyType,
     typename MultiplexChannel<MultiplexerType>::KeyContextType>>>
 MultiplexChannel<MultiplexerType>::clearUnusedSubscriptions() {
@@ -185,7 +185,7 @@ class MultiplexChannelProcessor : public IChannelCallback {
   void start(Receiver<InputValueType> inputReceiver) {
     executeWithMutexWhenReady(
         [this, inputReceiver = std::move(inputReceiver)]() mutable
-            -> folly::coro::Task<void> {
+            -> folly::coro::movable_task<void> {
           co_await processStart(std::move(inputReceiver));
         });
   }
@@ -198,20 +198,21 @@ class MultiplexChannelProcessor : public IChannelCallback {
         [this,
          key = std::move(key),
          subscriptionArg = std::move(subscriptionArg),
-         sender_2 = std::move(sender)]() mutable -> folly::coro::Task<void> {
+         sender_2 =
+             std::move(sender)]() mutable -> folly::coro::movable_task<void> {
           co_await processNewSubscription(
               std::move(key), std::move(subscriptionArg), std::move(sender_2));
         });
     return std::move(receiver);
   }
 
-  folly::coro::Task<std::vector<std::pair<KeyType, KeyContextType>>>
+  folly::coro::movable_task<std::vector<std::pair<KeyType, KeyContextType>>>
   clearUnusedSubscriptions() {
     auto [promise, future] = folly::coro::makePromiseContract<
         std::vector<std::pair<KeyType, KeyContextType>>>();
     executeWithMutexWhenReady(
-        [this,
-         promise_2 = std::move(promise)]() mutable -> folly::coro::Task<void> {
+        [this, promise_2 = std::move(promise)]() mutable
+            -> folly::coro::movable_task<void> {
           co_await processClearUnusedSubscriptions(std::move(promise_2));
         });
     return folly::coro::toTask(std::move(future));
@@ -225,7 +226,7 @@ class MultiplexChannelProcessor : public IChannelCallback {
   void destroyHandle(CloseResult closeResult) {
     executeWithMutexWhenReady(
         [this, closeResult = std::move(closeResult)]() mutable
-            -> folly::coro::Task<void> {
+            -> folly::coro::movable_task<void> {
           co_await processHandleDestroyed(std::move(closeResult));
         });
   }
@@ -235,7 +236,7 @@ class MultiplexChannelProcessor : public IChannelCallback {
    * Called when the input receiver has an update.
    */
   void consume(ChannelBridgeBase*) override {
-    executeWithMutexWhenReady([this]() -> folly::coro::Task<void> {
+    executeWithMutexWhenReady([this]() -> folly::coro::movable_task<void> {
       co_await processAllAvailableValues();
     });
   }
@@ -245,13 +246,14 @@ class MultiplexChannelProcessor : public IChannelCallback {
    * the handle.
    */
   void canceled(ChannelBridgeBase*) override {
-    executeWithMutexWhenReady([this]() -> folly::coro::Task<void> {
+    executeWithMutexWhenReady([this]() -> folly::coro::movable_task<void> {
       auto closeResult = CloseResult(); // Declaring first due to GCC bug
       co_await processReceiverCancelled(std::move(closeResult));
     });
   }
 
-  folly::coro::Task<void> processStart(Receiver<InputValueType> inputReceiver) {
+  folly::coro::movable_task<void> processStart(
+      Receiver<InputValueType> inputReceiver) {
     auto [unbufferedInputReceiver, buffer] =
         detail::receiverUnbuffer(std::move(inputReceiver));
     receiver_ = std::move(unbufferedInputReceiver);
@@ -268,7 +270,7 @@ class MultiplexChannelProcessor : public IChannelCallback {
    * (or if the transform function indicated that channel should be closed), we
    * will process cancellation for the input receiver.
    */
-  folly::coro::Task<void> processAllAvailableValues(
+  folly::coro::movable_task<void> processAllAvailableValues(
       std::optional<ReceiverQueue<InputValueType>> buffer = std::nullopt) {
     CHECK_NE(getReceiverState(), ChannelState::CancellationProcessed);
     auto closeResult = receiver_->isReceiverCancelled()
@@ -299,7 +301,7 @@ class MultiplexChannelProcessor : public IChannelCallback {
    * CloseResult if channel was closed, so the caller can stop attempting to
    * process values from it.
    */
-  folly::coro::Task<std::optional<CloseResult>> processValues(
+  folly::coro::movable_task<std::optional<CloseResult>> processValues(
       ReceiverQueue<InputValueType> values) {
     while (!values.empty()) {
       auto inputResult = std::move(values.front());
@@ -349,14 +351,15 @@ class MultiplexChannelProcessor : public IChannelCallback {
    * Processes the cancellation of the input receiver. We will close all
    * senders with the exception received from the input receiver (if any).
    */
-  folly::coro::Task<void> processReceiverCancelled(CloseResult closeResult) {
+  folly::coro::movable_task<void> processReceiverCancelled(
+      CloseResult closeResult) {
     CHECK_EQ(getReceiverState(), ChannelState::CancellationTriggered);
     receiver_ = nullptr;
     closeAllSubscriptions(std::move(closeResult));
     co_return;
   }
 
-  folly::coro::Task<void> processNewSubscription(
+  folly::coro::movable_task<void> processNewSubscription(
       KeyType key,
       SubscriptionArgType subscriptionArg,
       Sender<OutputValueType> newSender) {
@@ -378,7 +381,7 @@ class MultiplexChannelProcessor : public IChannelCallback {
     sender.subscribe(std::move(newSender));
   }
 
-  folly::coro::Task<void> processClearUnusedSubscriptions(
+  folly::coro::movable_task<void> processClearUnusedSubscriptions(
       folly::coro::Promise<std::vector<std::pair<KeyType, KeyContextType>>>
           promise) {
     auto clearedSubscriptions =
@@ -407,7 +410,8 @@ class MultiplexChannelProcessor : public IChannelCallback {
    * cancel the receiver and trigger cancellation for all senders not already
    * cancelled.
    */
-  folly::coro::Task<void> processHandleDestroyed(CloseResult closeResult) {
+  folly::coro::movable_task<void> processHandleDestroyed(
+      CloseResult closeResult) {
     handleDeleted_ = true;
     if (getReceiverState() == ChannelState::Active) {
       receiver_->receiverCancel();
@@ -430,7 +434,7 @@ class MultiplexChannelProcessor : public IChannelCallback {
   }
 
   void executeWithMutexWhenReady(
-      folly::Function<folly::coro::Task<void>()> func) {
+      folly::Function<folly::coro::movable_task<void>()> func) {
     pendingAsyncCalls_++;
     auto rateLimiter = multiplexer_.getRateLimiter();
     if (rateLimiter != nullptr) {
@@ -442,8 +446,8 @@ class MultiplexChannelProcessor : public IChannelCallback {
                 folly::coro::co_invoke(
                     [this,
                      token = std::move(token),
-                     func =
-                         std::move(func)]() mutable -> folly::coro::Task<void> {
+                     func = std::move(
+                         func)]() mutable -> folly::coro::movable_task<void> {
                       auto lock = co_await mutex_.co_scoped_lock();
                       co_await func();
                       pendingAsyncCalls_--;
@@ -456,8 +460,8 @@ class MultiplexChannelProcessor : public IChannelCallback {
       co_withExecutor(
           multiplexer_.getExecutor(),
           folly::coro::co_invoke(
-              [this,
-               func = std::move(func)]() mutable -> folly::coro::Task<void> {
+              [this, func = std::move(func)]() mutable
+                  -> folly::coro::movable_task<void> {
                 auto lock = co_await mutex_.co_scoped_lock();
                 co_await func();
                 pendingAsyncCalls_--;

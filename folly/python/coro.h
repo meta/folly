@@ -15,8 +15,8 @@
  */
 
 /*
- *  This file serves as a helper for bridging folly::coro::Task and python
- *  asyncio.future.
+ *  This file serves as a helper for bridging folly::coro::movable_task and
+ * python asyncio.future.
  */
 
 #pragma once
@@ -69,7 +69,7 @@ namespace python {
 template <typename T>
 void bridgeCoroTask(
     folly::Executor* executor,
-    folly::coro::Task<T>&& coroFrom,
+    folly::coro::movable_task<T>&& coroFrom,
     folly::Function<void(folly::Try<T>&&, PyObject*)> callback,
     PyObject* userData,
     folly::CancellationToken&& cancellationToken) {
@@ -92,7 +92,7 @@ void bridgeCoroTask(
 template <typename T>
 void bridgeCoroTask(
     folly::Executor* executor,
-    folly::coro::Task<T>&& coroFrom,
+    folly::coro::movable_task<T>&& coroFrom,
     folly::Function<void(folly::Try<T>&&, PyObject*)> callback,
     PyObject* userData) {
   bridgeCoroTask(
@@ -105,7 +105,7 @@ void bridgeCoroTask(
 
 template <typename T>
 void bridgeCoroTask(
-    folly::coro::Task<T>&& coroFrom,
+    folly::coro::movable_task<T>&& coroFrom,
     folly::Function<void(folly::Try<T>&&, PyObject*)> callback,
     PyObject* userData) {
   bridgeCoroTask(

@@ -137,7 +137,7 @@ bool Semaphore::try_wait() {
 
 #if FOLLY_HAS_COROUTINES
 
-coro::Task<void> Semaphore::co_wait() {
+coro::movable_task<void> Semaphore::co_wait() {
   auto oldVal = tokens_.load(std::memory_order_acquire);
   do {
     while (oldVal == 0) {

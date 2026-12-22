@@ -133,8 +133,8 @@ using CollectAllTryTask = pick_task_wrapper<
 // returns a tuple of Try<T> objects instead of a tuple of values.
 //
 // Example: Serially awaiting multiple operations (slower)
-//   folly::coro::Task<Foo> doSomething();
-//   folly::coro::Task<Bar> doSomethingElse();
+//   folly::coro::movable_task<Foo> doSomething();
+//   folly::coro::movable_task<Bar> doSomethingElse();
 //
 //   Foo result1 = co_await doSomething();
 //   Bar result2 = co_await doSomethingElse();
@@ -165,8 +165,8 @@ auto collectAll(SemiAwaitables... awaitables)
 // cancellation of the other subtasks.
 //
 // Example: Handling partial failure with collectAllTry()
-//    folly::coro::Task<Foo> doSomething();
-//    folly::coro::Task<Bar> doSomethingElse();
+//    folly::coro::movable_task<Foo> doSomething();
+//    folly::coro::movable_task<Bar> doSomethingElse();
 //
 //    auto [result1, result2] = co_await folly::coro::collectAllTry(
 //        doSomething(), doSomethingElse());
@@ -218,13 +218,13 @@ auto collectAllTry(SemiAwaitables... awaitables)
 template <typename InputRange>
   requires(!std::is_void_v<
            semi_await_result_t<detail::range_reference_t<InputRange>>>)
-auto collectAllRange(InputRange awaitables)
-    -> folly::coro::Task<std::vector<detail::collect_all_range_component_t<
+auto collectAllRange(InputRange awaitables) -> folly::coro::movable_task<
+    std::vector<detail::collect_all_range_component_t<
         detail::range_reference_t<InputRange>>>>;
 template <typename InputRange>
   requires std::is_void_v<
       semi_await_result_t<detail::range_reference_t<InputRange>>>
-auto collectAllRange(InputRange awaitables) -> folly::coro::Task<void>;
+auto collectAllRange(InputRange awaitables) -> folly::coro::movable_task<void>;
 
 ////////////////////////////////////////////////////////////////////////////
 // collectAllTryRange(RangeOf<SemiAwaitable<T>>&&)
@@ -238,8 +238,8 @@ auto collectAllRange(InputRange awaitables) -> folly::coro::Task<void>;
 // The success/failure of individual results can be inspected by calling
 // .hasValue() or .hasException() on the elements of the returned vector.
 template <typename InputRange>
-auto collectAllTryRange(InputRange awaitables)
-    -> folly::coro::Task<std::vector<detail::collect_all_try_range_component_t<
+auto collectAllTryRange(InputRange awaitables) -> folly::coro::movable_task<
+    std::vector<detail::collect_all_try_range_component_t<
         detail::range_reference_t<InputRange>>>>;
 
 // collectAllRange()/collectAllTryRange() overloads that simplifies the
@@ -385,13 +385,14 @@ template <typename InputRange>
   requires std::is_void_v<
       semi_await_result_t<detail::range_reference_t<InputRange>>>
 auto collectAllWindowed(InputRange awaitables, std::size_t maxConcurrency)
-    -> folly::coro::Task<void>;
+    -> folly::coro::movable_task<void>;
 template <typename InputRange>
   requires(!std::is_void_v<
            semi_await_result_t<detail::range_reference_t<InputRange>>>)
 auto collectAllWindowed(InputRange awaitables, std::size_t maxConcurrency)
-    -> folly::coro::Task<std::vector<detail::collect_all_range_component_t<
-        detail::range_reference_t<InputRange>>>>;
+    -> folly::coro::movable_task<
+        std::vector<detail::collect_all_range_component_t<
+            detail::range_reference_t<InputRange>>>>;
 
 ///////////////////////////////////////////////////////////////////////////////
 // collectAllTryWindowed(RangeOf<SemiAwaitable<T>>&, size_t maxConcurrency)
@@ -408,8 +409,9 @@ auto collectAllWindowed(InputRange awaitables, std::size_t maxConcurrency)
 // a Generator<Task<T>&&> and the generator throws an exception).
 template <typename InputRange>
 auto collectAllTryWindowed(InputRange awaitables, std::size_t maxConcurrency)
-    -> folly::coro::Task<std::vector<detail::collect_all_try_range_component_t<
-        detail::range_reference_t<InputRange>>>>;
+    -> folly::coro::movable_task<
+        std::vector<detail::collect_all_try_range_component_t<
+            detail::range_reference_t<InputRange>>>>;
 
 // collectAllWindowed()/collectAllTryWindowed() overloads that simplify the
 // use of these functions with std::vector<SemiAwaitable>.
@@ -451,15 +453,15 @@ auto collectAllTryWindowed(
 // be discarded, independently of whether it's a value or an exception.
 //
 // Example:
-//   folly::coro::Task<Foo> getDataOneWay();
-//   folly::coro::Task<Foo> getDataAnotherWay();
+//   folly::coro::movable_task<Foo> getDataOneWay();
+//   folly::coro::movable_task<Foo> getDataAnotherWay();
 //
 //   std::pair<std::size_t, Try<Foo>> result = co_await folly::coro::collectAny(
 //       getDataOneWay(), getDataAnotherWay());
 //
 template <typename SemiAwaitable, typename... SemiAwaitables>
 auto collectAny(SemiAwaitable&& awaitable, SemiAwaitables&&... awaitables)
-    -> folly::coro::Task<std::pair<
+    -> folly::coro::movable_task<std::pair<
         std::size_t,
         folly::Try<detail::collect_any_component_t<
             SemiAwaitable,
@@ -483,8 +485,8 @@ auto collectAny(SemiAwaitable&& awaitable, SemiAwaitables&&... awaitables)
 // value or an exception.
 //
 // Example:
-//   folly::coro::Task<Foo> getDataOneWay();
-//   folly::coro::Task<Foo> getDataAnotherWay();
+//   folly::coro::movable_task<Foo> getDataOneWay();
+//   folly::coro::movable_task<Foo> getDataAnotherWay();
 //
 //   std::pair<std::size_t, Try<Foo>> result =
 //       co_await folly::coro::collectAnyWithoutException(
@@ -492,7 +494,7 @@ auto collectAny(SemiAwaitable&& awaitable, SemiAwaitables&&... awaitables)
 //
 template <typename... SemiAwaitables>
 auto collectAnyWithoutException(SemiAwaitables&&... awaitables)
-    -> folly::coro::Task<std::pair<
+    -> folly::coro::movable_task<std::pair<
         std::size_t,
         folly::Try<detail::collect_any_component_t<SemiAwaitables...>>>>;
 
@@ -512,15 +514,15 @@ auto collectAnyWithoutException(SemiAwaitables&&... awaitables)
 // The returned tuple contains the results of all the SemiAwaitables.
 //
 // Example:
-//   folly::coro::Task<Foo> getDataOneWay();
-//   folly::coro::Task<Bar> getDataAnotherWay();
+//   folly::coro::movable_task<Foo> getDataOneWay();
+//   folly::coro::movable_task<Bar> getDataAnotherWay();
 //
 //   std::tuple<folly::Try<Foo>, folly::Try<Bar>> result = co_await
 //      folly::coro::collectAnyNoDiscard(getDataOneWay(), getDataAnotherWay());
 //
 template <typename... SemiAwaitables>
 auto collectAnyNoDiscard(SemiAwaitables&&... awaitables)
-    -> folly::coro::Task<std::tuple<detail::collect_all_try_component_t<
+    -> folly::coro::movable_task<std::tuple<detail::collect_all_try_component_t<
         std::remove_cvref_t<SemiAwaitables>>...>>;
 
 ///////////////////////////////////////////////////////////////////////////
@@ -549,10 +551,11 @@ auto collectAnyNoDiscard(SemiAwaitables&&... awaitables)
 //       ranges::views::move);
 //
 template <typename InputRange>
-auto collectAnyRange(InputRange awaitables) -> folly::coro::Task<std::pair<
-    size_t,
-    folly::Try<detail::collect_all_range_component_t<
-        detail::range_reference_t<InputRange>>>>>;
+auto collectAnyRange(InputRange awaitables)
+    -> folly::coro::movable_task<std::pair<
+        size_t,
+        folly::Try<detail::collect_all_range_component_t<
+            detail::range_reference_t<InputRange>>>>>;
 
 ///////////////////////////////////////////////////////////////////////////
 // collectAnyWithoutExceptionRange(RangeOf<SemiAwaitable<T>>&&)
@@ -580,7 +583,7 @@ auto collectAnyRange(InputRange awaitables) -> folly::coro::Task<std::pair<
 //
 template <typename InputRange>
 auto collectAnyWithoutExceptionRange(InputRange awaitables)
-    -> folly::coro::Task<std::pair<
+    -> folly::coro::movable_task<std::pair<
         size_t,
         folly::Try<detail::collect_all_range_component_t<
             detail::range_reference_t<InputRange>>>>>;
@@ -602,16 +605,17 @@ auto collectAnyWithoutExceptionRange(InputRange awaitables)
 // .hasValue() or .hasException() on the elements of the returned vector.
 //
 // Example:
-//   folly::coro::Task<Foo> getDataOneWay();
-//   folly::coro::Task<Foo> getDataAnotherWay();
+//   folly::coro::movable_task<Foo> getDataOneWay();
+//   folly::coro::movable_task<Foo> getDataAnotherWay();
 //
 //   std::vector<folly::Try<Foo>> result = co_await
 //      folly::coro::collectAnyNoDiscard(getDataOneWay(), getDataAnotherWay());
 //
 template <typename InputRange>
 auto collectAnyNoDiscardRange(InputRange awaitables)
-    -> folly::coro::Task<std::vector<detail::collect_all_try_range_component_t<
-        detail::range_reference_t<InputRange>>>>;
+    -> folly::coro::movable_task<
+        std::vector<detail::collect_all_try_range_component_t<
+            detail::range_reference_t<InputRange>>>>;
 
 // collectAnyRange()/collectAnyWithoutExceptionRange()/collectAnyNoDiscardRange()
 // overloads that simplifies the common-case where an rvalue

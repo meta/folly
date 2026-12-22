@@ -152,7 +152,7 @@ explicit UpgradeLock(Mutex&, A const&...) -> UpgradeLock<Mutex>;
 /// Async version of the folly::transition_lock
 /// TODO: add more transition policies beyond just from upgrade to exclusive
 template <typename Mutex>
-folly::coro::Task<std::unique_lock<Mutex>> co_transition_lock(
+folly::coro::movable_task<std::unique_lock<Mutex>> co_transition_lock(
     UpgradeLock<Mutex>& lock) {
   if (lock.owns_lock()) {
     co_return co_await lock.release()->co_scoped_unlock_upgrade_and_lock();

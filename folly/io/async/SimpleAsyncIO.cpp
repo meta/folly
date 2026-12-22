@@ -232,7 +232,7 @@ void SimpleAsyncIO::pwrite(
 }
 
 #if FOLLY_HAS_COROUTINES
-folly::coro::Task<int> SimpleAsyncIO::co_pwrite(
+folly::coro::movable_task<int> SimpleAsyncIO::co_pwrite(
     int fd, const void* buf, size_t size, off_t start) {
   folly::coro::Baton done;
   int result;
@@ -244,7 +244,7 @@ folly::coro::Task<int> SimpleAsyncIO::co_pwrite(
   co_return result;
 }
 
-folly::coro::Task<int> SimpleAsyncIO::co_pread(
+folly::coro::movable_task<int> SimpleAsyncIO::co_pread(
     int fd, void* buf, size_t size, off_t start) {
   folly::coro::Baton done;
   int result;

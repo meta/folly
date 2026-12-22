@@ -962,7 +962,7 @@ class SemiFuture : private futures::detail::FutureBase<T> {
 #if FOLLY_HAS_COROUTINES
 
   // Customise the co_viaIfAsync() operator so that SemiFuture<T> can be
-  // directly awaited within a folly::coro::Task coroutine.
+  // directly awaited within a folly::coro::movable_task coroutine.
   friend Future<T> co_viaIfAsync(
       folly::Executor::KeepAlive<> executor, SemiFuture<T>&& future) noexcept {
     return std::move(future).viaInlineUnsafe(std::move(executor));
@@ -1835,7 +1835,7 @@ class Future : private futures::detail::FutureBase<T> {
 #if FOLLY_HAS_COROUTINES
 
   // Overload needed to customise behaviour of awaiting a Future<T>
-  // inside a folly::coro::Task coroutine.
+  // inside a folly::coro::movable_task coroutine.
   friend Future<T> co_viaIfAsync(
       folly::Executor::KeepAlive<> executor, Future<T>&& future) noexcept {
     return std::move(future).via(std::move(executor));

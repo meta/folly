@@ -87,7 +87,7 @@ class ChannelCallbackProcessorImpl : public ChannelCallbackProcessor {
    * If a value was received indicating that the input channel has been closed,
    * we will process cancellation for the input receiver.
    */
-  folly::coro::Task<void> processAllAvailableValues(
+  folly::coro::movable_task<void> processAllAvailableValues(
       std::optional<ReceiverQueue<TValue>> buffer = std::nullopt) {
     bool closed = buffer.has_value()
         ? !co_await processValues(std::move(buffer.value()))
@@ -114,7 +114,7 @@ class ChannelCallbackProcessorImpl : public ChannelCallbackProcessor {
    * Processes values from the channel. Returns false if the channel has been
    * closed, so the caller can stop processing values from it.
    */
-  folly::coro::Task<bool> processValues(ReceiverQueue<TValue> values) {
+  folly::coro::movable_task<bool> processValues(ReceiverQueue<TValue> values) {
     auto cancelToken = co_await folly::coro::co_current_cancellation_token;
     while (!values.empty()) {
       if (cancelToken.isCancellationRequested()) {
@@ -142,7 +142,8 @@ class ChannelCallbackProcessorImpl : public ChannelCallbackProcessor {
    *    a folly::OperationCancelled exception. This will be false if the
    *    cancellation was prompted by the closure of the channel.
    */
-  folly::coro::Task<void> processReceiverCancelled(bool fromHandleDestruction) {
+  folly::coro::movable_task<void> processReceiverCancelled(
+      bool fromHandleDestruction) {
     CHECK_EQ(getReceiverState(), ChannelState::CancellationTriggered);
     receiver_ = nullptr;
     if (fromHandleDestruction) {
@@ -180,7 +181,7 @@ class ChannelCallbackProcessorImpl : public ChannelCallbackProcessor {
   /**
    * Calls the user's callback with the given result.
    */
-  folly::coro::Task<bool> callCallback(Try<TValue> result) {
+  folly::coro::movable_task<bool> callCallback(Try<TValue> result) {
     auto retVal = co_await folly::coro::co_awaitTry(onNext_(std::move(result)));
     if (retVal.template hasException<folly::OperationCancelled>()) {
       co_return false;
@@ -198,8 +199,8 @@ class ChannelCallbackProcessorImpl : public ChannelCallbackProcessor {
    * Runs the given coroutine while listening for cancellation triggered by the
    * handle's destruction.
    */
-  folly::coro::Task<void> runCoroutineWithCancellation(
-      folly::coro::Task<void> task) {
+  folly::coro::movable_task<void> runCoroutineWithCancellation(
+      folly::coro::movable_task<void> task) {
     cancelSource_ = folly::CancellationSource();
     if (handleDestroyed_) {
       // The handle was already destroyed before we even started the coroutine.
@@ -231,7 +232,7 @@ class ChannelCallbackProcessorImpl : public ChannelCallbackProcessor {
 
 template <typename TReceiver, typename OnNextFunc, typename TValue>
   requires std::constructible_from<
-      folly::Function<folly::coro::Task<bool>(Try<TValue>)>,
+      folly::Function<folly::coro::movable_task<bool>(Try<TValue>)>,
       OnNextFunc>
 ChannelCallbackHandle consumeChannelWithCallback(
     TReceiver receiver,

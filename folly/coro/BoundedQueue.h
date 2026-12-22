@@ -40,7 +40,7 @@ class BoundedQueue {
   BoundedQueue& operator=(const BoundedQueue&) = delete;
 
   template <typename U = T>
-  folly::coro::Task<void> enqueue(U&& item) {
+  folly::coro::movable_task<void> enqueue(U&& item) {
     co_await folly::coro::co_nothrow(enqueueSemaphore_.co_wait());
     enqueueReady(std::forward<U>(item));
     dequeueSemaphore_.signal();
@@ -64,7 +64,7 @@ class BoundedQueue {
   // an error of type folly::OperationCancelled.
   // WARNING: It is not safe to wrap this with folly::coro::timeout(). Wrap with
   // folly::coro::timeoutNoDiscard(), or use co_try_dequeue_for() instead.
-  folly::coro::Task<T> dequeue() {
+  folly::coro::movable_task<T> dequeue() {
     co_await folly::coro::co_nothrow(dequeueSemaphore_.co_wait());
     T item;
     dequeueReady(item);
@@ -76,7 +76,7 @@ class BoundedQueue {
   // either successfully dequeue an item from the queue, or else be cancelled
   // and complete with an error of type folly::OperationCancelled.
   template <typename Duration>
-  folly::coro::Task<T> co_try_dequeue_for(Duration timeout) {
+  folly::coro::movable_task<T> co_try_dequeue_for(Duration timeout) {
     co_await folly::coro::co_nothrow(
         dequeueSemaphore_.co_try_wait_for(timeout));
     T item;
@@ -85,7 +85,7 @@ class BoundedQueue {
     co_return item;
   }
 
-  folly::coro::Task<void> dequeue(T& item) {
+  folly::coro::movable_task<void> dequeue(T& item) {
     co_await folly::coro::co_nothrow(dequeueSemaphore_.co_wait());
     dequeueReady(item);
     enqueueSemaphore_.signal();

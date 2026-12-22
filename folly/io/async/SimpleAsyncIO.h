@@ -180,7 +180,8 @@ class SimpleAsyncIO : public EventHandler {
    * @returns Same as pread(2) and if requests number reaches maxRequests_,
    * return -EBUSY
    */
-  folly::coro::Task<int> co_pread(int fd, void* buf, size_t size, off_t start);
+  folly::coro::movable_task<int> co_pread(
+      int fd, void* buf, size_t size, off_t start);
   /**
    * Coroutine version of pwrite().
    *
@@ -190,7 +191,7 @@ class SimpleAsyncIO : public EventHandler {
    * @returns Same as pwrite(2) and if requests number reaches maxRequests_,
    * return -EBUSY
    */
-  folly::coro::Task<int> co_pwrite(
+  folly::coro::movable_task<int> co_pwrite(
       int fd, const void* buf, size_t size, off_t start);
 #endif
 

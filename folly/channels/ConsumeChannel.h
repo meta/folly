@@ -58,7 +58,7 @@ template <
     typename OnNextFunc,
     typename TValue = typename TReceiver::ValueType>
   requires std::constructible_from<
-      folly::Function<folly::coro::Task<bool>(Try<TValue>)>,
+      folly::Function<folly::coro::movable_task<bool>(Try<TValue>)>,
       OnNextFunc>
 ChannelCallbackHandle consumeChannelWithCallback(
     TReceiver receiver,
