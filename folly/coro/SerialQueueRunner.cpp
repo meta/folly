@@ -72,7 +72,10 @@ Task<> SerialQueueRunner::run() {
 void SerialQueueRunner::cancel() {
   std::unique_lock lock{mut_};
   if (!done_) {
-    done();
+    done_ = true;
+    if (baton_) {
+      baton_->post();
+    }
   }
 }
 

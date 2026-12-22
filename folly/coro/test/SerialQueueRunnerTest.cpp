@@ -63,4 +63,18 @@ CO_TEST_F(QueueRunnerTest, example) {
   EXPECT_EQ(expected, nums);
 }
 
+// Cancelling `run()` while it waits for work must end it, as `done()` would.
+CO_TEST_F(QueueRunnerTest, cancelWhileIdle) {
+  folly::coro::AsyncScope scope;
+  folly::coro::SerialQueueRunner queue;
+  folly::CancellationSource cancelSource;
+  scope.add(co_withExecutor(
+      co_await folly::coro::co_current_executor,
+      folly::coro::co_withCancellation(cancelSource.getToken(), queue.run())));
+  // Let `run()` start waiting for work
+  co_await folly::coro::co_reschedule_on_current_executor;
+  cancelSource.requestCancellation();
+  co_await scope.joinAsync();
+}
+
 #endif
