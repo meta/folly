@@ -23,6 +23,8 @@
 #include <folly/result/rich_exception_ptr.h>
 #include <folly/result/test/benchmark_common.h>
 
+#include <vector>
+
 #if FOLLY_HAS_RESULT
 
 namespace folly::test {
@@ -92,6 +94,51 @@ BENCHMARK(copyAndCompare_immortalRichExceptionPtr, n) {
 BENCHMARK_DRAW_LINE();
 
 static constexpr auto src_loc = std::source_location::current();
+
+// The `reingest` rows convert `std::exception_ptr` back into
+// `rich_exception_ptr`. Suspending the timer around each few-ns conversion
+// makes folly's overhead compensation over-subtract, so this suspends only
+// once per run: to make `iters` inputs, and to check and destroy the outputs.
+template <typename Ex>
+FOLLY_ALWAYS_INLINE void bench_reingest_exception(size_t iters, auto makeEptr) {
+  folly::BenchmarkSuspender suspender;
+  std::vector<std::exception_ptr> eptrs(iters);
+  for (auto& eptr : eptrs) {
+    eptr = makeEptr();
+  }
+  std::vector<rich_exception_ptr> reps;
+  reps.reserve(iters);
+  suspender.dismissing([&] {
+    for (auto& eptr : eptrs) {
+      folly::compiler_must_not_predict(eptr);
+      reps.emplace_back(
+          rich_exception_ptr::from_exception_ptr_slow(std::move(eptr)));
+    }
+  });
+  for (const auto& rep : reps) {
+    CHECK(rep.template get_outer_exception<Ex>());
+  }
+}
+
+BENCHMARK(reingest_fresh_rich_exception, n) {
+  bench_reingest_exception<MyErr>(n, [] {
+    return std::make_exception_ptr(rich_error<MyErr>{src_loc});
+  });
+}
+
+// Round-trips an `exception_ptr` that a `rich_exception_ptr` exported.
+BENCHMARK(reingest_exported_rich_exception, n) {
+  bench_reingest_exception<MyErr>(n, [] {
+    return rich_exception_ptr{rich_error<MyErr>{src_loc}}
+        .to_exception_ptr_slow();
+  });
+}
+
+BENCHMARK(reingest_non_rich_exception, n) {
+  bench_reingest_exception<std::logic_error>(n, [] {
+    return std::make_exception_ptr(std::logic_error{"error"});
+  });
+}
 
 const auto same_src_line = [](const auto& ex) {
   return ex->source_location().line() == src_loc.line();
