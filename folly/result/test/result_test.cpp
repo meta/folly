@@ -181,6 +181,18 @@ static_assert(
 static_assert(std::is_nothrow_copy_constructible_v<result<>>);
 static_assert(std::is_nothrow_copy_assignable_v<result<>>);
 
+// Wrapping an exception is non-throwing unless moving the exception throws
+struct NothrowMoveError : std::exception {};
+struct ThrowingMoveError : std::exception {
+  ThrowingMoveError() = default;
+  ThrowingMoveError(ThrowingMoveError&&) noexcept(false) {}
+  ThrowingMoveError& operator=(ThrowingMoveError&&) = default;
+};
+static_assert(noexcept(error_or_stopped{NothrowMoveError{}}));
+static_assert(!noexcept(error_or_stopped{ThrowingMoveError{}}));
+static_assert(std::is_nothrow_constructible_v<result<int>, stopped_result_t>);
+static_assert(std::is_nothrow_constructible_v<result<>, stopped_result_t>);
+
 // Simple conversions between compatible result types
 static_assert(std::is_constructible_v<result<int>, result<long>>);
 static_assert(std::is_constructible_v<result<float>, result<int>>);

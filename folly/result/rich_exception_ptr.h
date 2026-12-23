@@ -630,7 +630,7 @@ class rich_exception_ptr_impl : protected B {
 
   /// Construct in a sigil state. See `private_rich_exception_ptr_sigil`.
   template <private_rich_exception_ptr_sigil S>
-  explicit rich_exception_ptr_impl(vtag_t<S>) {
+  explicit rich_exception_ptr_impl(vtag_t<S>) noexcept {
     B::apply_bits_after_setting_data_with(
         [](auto& d) { d.uintptr_ = static_cast<uintptr_t>(S); }, B::SIGIL_eq);
   }
@@ -654,11 +654,13 @@ class rich_exception_ptr_impl : protected B {
   /// For a cheap-to-make and cheap-to-copy "immortal" exception ptr, see
   /// `immortal_rich_error.h`.
   ///
+  /// `noexcept` because `make_exception_ptr_with` is.
+  ///
   /// IMPORTANT NOTE: We do NOT want users to construct `rich_exception_ptr`
   /// from type-erased `std::exception_ptr` or `folly::exception_wrapper`,
   /// because that would break RTTI-avoidance optimizations in `result` code.
   template <std::derived_from<std::exception> Ex>
-  explicit rich_exception_ptr_impl(Ex ex) {
+  explicit rich_exception_ptr_impl(Ex ex) noexcept {
     using bits_t = typename B::bits_t; // MSVC thinks `B::BIT_NAME` is private
     constexpr bits_t bits{[]() -> bits_t {
       if constexpr (std::derived_from<Ex, rich_error_base>) {
@@ -733,7 +735,7 @@ class rich_exception_ptr_impl : protected B {
 
   // PRIVATE, not for end users -- the non-stub type will be in `detail`.
   // Users will instead use `co_yield co_stopped_nothrow` in coros.
-  explicit rich_exception_ptr_impl(StoppedNoThrow) {
+  explicit rich_exception_ptr_impl(StoppedNoThrow) noexcept {
     // Wrapper that constructs the exception_ptr on first use.
     // No destructor needed - mutable_eptr_ref_guard is POD-like storage,
     // so the exception_ptr is leaked to avoid SDOF.

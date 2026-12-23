@@ -190,7 +190,8 @@ class [[nodiscard]] error_or_stopped {
 
  public:
   /// Future: Fine to make implicit if a good use-case arises.
-  explicit error_or_stopped(stopped_result_t) : rep_{OperationCancelled{}} {}
+  explicit error_or_stopped(stopped_result_t) noexcept
+      : rep_{OperationCancelled{}} {}
   error_or_stopped& operator=(stopped_result_t) {
     rep_ = rich_exception_ptr{OperationCancelled{}};
     return *this;
@@ -204,10 +205,15 @@ class [[nodiscard]] error_or_stopped {
   /// Design note: We do NOT want most users to construct `error_or_stopped`
   /// from type-erased `std::exception_ptr` or `folly::exception_wrapper`,
   /// because that would block RTTI-avoidance optimizations for `result` code.
-  explicit error_or_stopped(std::derived_from<std::exception> auto ex)
+  //
+  // Not an abbreviated template: MSVC crashes on `decltype(ex)` in its
+  // `noexcept`.
+  template <std::derived_from<std::exception> Ex>
+  explicit error_or_stopped(Ex ex) noexcept(
+      std::is_nothrow_move_constructible_v<Ex>)
       : rep_(std::move(ex)) {
     static_assert(
-        !std::is_same_v<decltype(ex), OperationCancelled>,
+        !std::is_same_v<Ex, OperationCancelled>,
         // The reasons for this are discussed in `folly/OperationCancelled.h`.
         "Do not use `OperationCancelled` in new user code. Instead, construct "
         "your `result` or `error_or_stopped` via `stopped_result`");
@@ -224,11 +230,11 @@ class [[nodiscard]] error_or_stopped {
   /// will need some more `constexpr` annotation to take advantage of this.
   template <typename T, auto... Args>
   explicit error_or_stopped(
-      const immortal_rich_error_t<rich_exception_ptr, T, Args...>& err)
+      const immortal_rich_error_t<rich_exception_ptr, T, Args...>& err) noexcept
       : rep_{err.ptr()} {}
 
   // PRIVATE, use `stopped_nothrow` (future) instead.
-  explicit error_or_stopped(detail::StoppedNoThrow s) : rep_(s) {}
+  explicit error_or_stopped(detail::StoppedNoThrow s) noexcept : rep_(s) {}
 
   [[nodiscard]] bool has_stopped() const {
     return bool{::folly::get_exception<OperationCancelled>(rep_)};
@@ -747,7 +753,8 @@ result final : public detail::result_crtp<result<T>, T> {
   /// Allow returning `stopped_result` from `result` coroutines & functions.
   ///
   /// This forbids `result<stopped_result_t>` (`static_assert` in CRTP).
-  /*implicit*/ result(stopped_result_t s) : base{folly::error_or_stopped{s}} {}
+  /*implicit*/ result(stopped_result_t s) noexcept
+      : base{folly::error_or_stopped{s}} {}
 
   /// Implicitly movable / explicitly copyable from `error_or_stopped` to
   /// make it easy to return `resT1.error_or_stopped()` in a `result<T2>`
@@ -1028,7 +1035,8 @@ class [[nodiscard]] [[FOLLY_ATTR_CLANG_CORO_AWAIT_ELIDABLE]] result<void> final
   }
 
   /// Allow returning `stopped_result` from `result` coroutines & functions.
-  /*implicit*/ result(stopped_result_t s) : base{folly::error_or_stopped{s}} {}
+  /*implicit*/ result(stopped_result_t s) noexcept
+      : base{folly::error_or_stopped{s}} {}
 
   /// Implicitly movable / explicitly copyable from `error_or_stopped`.
   /*implicit*/ result(class error_or_stopped&& eos) noexcept
