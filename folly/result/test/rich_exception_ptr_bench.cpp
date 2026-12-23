@@ -73,6 +73,19 @@ FOLLY_ALWAYS_INLINE auto bench_copy_and_compare(size_t iters, auto ep) {
   CHECK(all_same);
 }
 
+FOLLY_ALWAYS_INLINE void bench_compare_equal(size_t iters, auto lhs, auto rhs) {
+  folly::BenchmarkSuspender suspender;
+  bool all_same = true;
+  suspender.dismissing([&] {
+    while (iters--) {
+      folly::compiler_must_not_predict(lhs);
+      folly::compiler_must_not_predict(rhs);
+      all_same = all_same && (lhs == rhs);
+    }
+  });
+  CHECK(all_same);
+}
+
 BENCHMARK(copyAndCompare_exceptionWrapper, n) {
   bench_copy_and_compare(
       n,
@@ -89,6 +102,22 @@ BENCHMARK(copyAndCompare_dynamicRichExceptionPtr, n) {
 BENCHMARK(copyAndCompare_immortalRichExceptionPtr, n) {
   static constexpr auto sl = std::source_location::current();
   bench_copy_and_compare(n, immortal_rich_error<MyErr, &sl>.ptr());
+}
+
+BENCHMARK(compare_immortalLhs_ownedRhsRichExceptionPtr, n) {
+  static constexpr auto sl = std::source_location::current();
+  const auto immortal = immortal_rich_error<MyErr, &sl>.ptr();
+  const auto owned = rich_exception_ptr::from_exception_ptr_slow(
+      immortal.to_exception_ptr_slow());
+  bench_compare_equal(n, immortal, owned);
+}
+
+BENCHMARK(compare_ownedLhs_immortalRhsRichExceptionPtr, n) {
+  static constexpr auto sl = std::source_location::current();
+  const auto immortal = immortal_rich_error<MyErr, &sl>.ptr();
+  const auto owned = rich_exception_ptr::from_exception_ptr_slow(
+      immortal.to_exception_ptr_slow());
+  bench_compare_equal(n, owned, immortal);
 }
 
 BENCHMARK_DRAW_LINE();
