@@ -21,6 +21,7 @@
 
 #include <folly/Benchmark.h>
 #include <folly/ExceptionWrapper.h>
+#include <folly/Executor.h>
 #include <folly/OperationCancelled.h>
 #include <folly/Portability.h>
 #include <folly/Try.h>
@@ -29,6 +30,7 @@
 #include <folly/coro/Error.h>
 #include <folly/coro/Invoke.h>
 #include <folly/coro/Nothrow.h>
+#include <folly/coro/ScopeExit.h>
 #include <folly/coro/Task.h>
 #include <folly/coro/ValueOrError.h>
 #include <folly/coro/ViaIfAsync.h>
@@ -92,6 +94,11 @@ FOLLY_NOINLINE Task<int> stoppedInt() {
   co_yield folly::coro::co_error(ew);
 }
 
+FOLLY_NOINLINE Task<int> scopeExitCoErrorInt() {
+  co_await folly::coro::co_scope_exit([]() -> Task<void> { co_return; });
+  co_yield folly::coro::co_error(errEw());
+}
+
 // `co_nothrow` routes the child's error through `getErrorHandle`, completing
 // this task with the error without a rethrow.  Rows using it run 2 coroutine
 // frames per iteration.
@@ -152,6 +159,52 @@ void loopAwait(
       folly::doNotOptimizeAway(co_await awaiter(makeTask()));
     }
   }());
+}
+
+// Runs a function added from inside a running one after that one returns, so
+// a loop of executor hops neither locks nor deepens the stack.  `Task`
+// rejects `QueuedImmediateExecutor`, which works the same way.  Unlike most
+// executors, only for use on 1 thread.
+class TrampolineExecutor final : public folly::Executor {
+ public:
+  void add(folly::Func f) override {
+    CHECK(!next_); // The `co_viaIfAsync` rows schedule 1 step at a time
+    next_ = std::move(f);
+    if (std::exchange(running_, true)) {
+      return;
+    }
+    while (next_) {
+      std::exchange(next_, nullptr)();
+    }
+    running_ = false;
+  }
+
+ private:
+  folly::Func next_;
+  bool running_ = false;
+};
+
+// Like `loopAwait` with `coAwaitTry`, but awaits
+// `co_withExecutor(ex, makeTask())` from a `Task` on the same executor.
+// `co_viaIfAsync(TaskWithExecutor)` wraps the child in a second `Task`, which
+// forwards the outcome via `co_yield co_result(co_await co_awaitTry(...))`,
+// then hops back to `ex`.
+template <typename MakeTask>
+void loopViaIfAsync(size_t iters, Outcome expected, MakeTask makeTask) {
+  TrampolineExecutor ex;
+  auto ka = folly::getKeepAliveToken(ex);
+  folly::coro::blockingWait(co_withExecutor(ka, [&]() -> Task<void> {
+    {
+      folly::BenchmarkSuspender untimed;
+      CHECK(
+          outcomeOf(co_await coAwaitTry(co_withExecutor(ka, makeTask()))) ==
+          expected);
+    }
+    for (size_t i = 0; i < iters; ++i) {
+      folly::doNotOptimizeAway(
+          co_await coAwaitTry(co_withExecutor(ka, makeTask())));
+    }
+  }()));
 }
 
 template <typename MakeTask>
@@ -225,6 +278,11 @@ BENCHMARK(Error_Int_OrUnwind_ValueOrError, n) {
 BENCHMARK(Error_Int_CoNothrow_CoAwaitTry, n) {
   loopAwait(n, Outcome::Error, coAwaitTry, nothrowPropagate);
 }
+// The task's error is copied for its `co_scope_exit` cleanup, which offers it
+// to the awaiting coroutine's error handler before that coroutine resumes.
+BENCHMARK(Error_Int_ScopeExitCoError_CoAwaitTry, n) {
+  loopAwait(n, Outcome::Error, coAwaitTry, scopeExitCoErrorInt);
+}
 
 // Error completion paying 1 C++ throw per iteration, for context: the parent
 // rethrows a `co_error`, or the child throws
@@ -274,6 +332,13 @@ BENCHMARK(CoInvokeLambda_Int, n) {
       folly::doNotOptimizeAway(co_await folly::coro::co_invoke(lambda));
     }
   }());
+}
+
+BENCHMARK(ViaIfAsync_Value_Int, n) {
+  loopViaIfAsync(n, Outcome::Value, valueInt);
+}
+BENCHMARK(ViaIfAsync_Error_Int, n) {
+  loopViaIfAsync(n, Outcome::Error, coError<int>);
 }
 
 BENCHMARK(BlockingWait_Int, n) {

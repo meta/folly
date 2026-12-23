@@ -523,6 +523,7 @@ fb_dirsync_cpp_benchmark(
     deps = [
         "//folly:benchmark",
         "//folly:exception_wrapper",
+        "//folly:executor",
         "//folly:operation_cancelled",
         "//folly:portability",
         "//folly:try",
@@ -530,6 +531,7 @@ fb_dirsync_cpp_benchmark(
         "//folly/coro:error",
         "//folly/coro:invoke",
         "//folly/coro:nothrow",
+        "//folly/coro:scope_exit",
         "//folly/coro:task",
         "//folly/coro:value_or_error",
         "//folly/coro:via_if_async",
