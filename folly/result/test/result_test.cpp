@@ -165,6 +165,12 @@ static_assert(!std::is_nothrow_move_constructible_v<ThrowOnMove>);
 static_assert(std::is_move_assignable_v<ThrowOnMove>);
 static_assert(!std::is_nothrow_move_assignable_v<ThrowOnMove>);
 
+// These cannot throw: `result<>{}`, moving in an error, and `has_value()`
+static_assert(std::is_nothrow_default_constructible_v<result<>>);
+static_assert(std::is_nothrow_constructible_v<result<int>, error_or_stopped&&>);
+static_assert(std::is_nothrow_constructible_v<result<>, error_or_stopped&&>);
+static_assert(noexcept(std::declval<const result<int>&>().has_value()));
+
 // Simple conversions between compatible result types
 static_assert(std::is_constructible_v<result<int>, result<long>>);
 static_assert(std::is_constructible_v<result<float>, result<int>>);

@@ -453,7 +453,7 @@ class result_crtp {
   // bypass assignment, which would try to destroy uninitialized `value_`.
   using has_value_sigil_t =
       vtag_t<private_rich_exception_ptr_sigil::RESULT_HAS_VALUE>;
-  explicit result_crtp(has_value_sigil_t s) : eos_{s} {}
+  explicit result_crtp(has_value_sigil_t s) noexcept : eos_{s} {}
 
   void throw_if_no_value() const {
     if (!eos_.is_result_has_value()) [[unlikely]] {
@@ -461,7 +461,8 @@ class result_crtp {
     }
   }
 
-  explicit result_crtp(class error_or_stopped&& eos) : eos_{std::move(eos)} {}
+  explicit result_crtp(class error_or_stopped&& eos) noexcept
+      : eos_{std::move(eos)} {}
   explicit result_crtp(const class error_or_stopped& eos) : eos_{eos} {}
 
  public:
@@ -507,7 +508,9 @@ class result_crtp {
 
   /***************** Accessors for `T` `void` and non-`void` ******************/
 
-  [[nodiscard]] bool has_value() const { return eos_.is_result_has_value(); }
+  [[nodiscard]] bool has_value() const noexcept {
+    return eos_.is_result_has_value();
+  }
   // Also see `has_stopped()` below!
 
   /// Error-or-stopped access should be used SPARINGLY!
@@ -752,7 +755,8 @@ result final : public detail::result_crtp<result<T>, T> {
   /// function.
   ///
   /// This forbids `result<error_or_stopped>` (`static_assert` in CRTP).
-  /*implicit*/ result(class error_or_stopped&& eos) : base{std::move(eos)} {}
+  /*implicit*/ result(class error_or_stopped&& eos) noexcept
+      : base{std::move(eos)} {}
   explicit result(const class error_or_stopped& eos) : base{eos} {}
 
   /// Copy- & move-conversion from a reference wrapper.
@@ -1004,7 +1008,7 @@ class [[nodiscard]] [[FOLLY_ATTR_CLANG_CORO_AWAIT_ELIDABLE]] result<void> final
   /// Unlike `result<T>` (above), default-constructing `result<void>` is fine.
   /// Here, `std::expected<void>` and `Try<void>` agree on the semantics -- and
   /// this is the most obvious way to get a value-state `result<>`.
-  result() : base{typename base::has_value_sigil_t{}} {}
+  result() noexcept : base{typename base::has_value_sigil_t{}} {}
 
   /// Movable
   result(result&& that) noexcept = default;
@@ -1028,7 +1032,8 @@ class [[nodiscard]] [[FOLLY_ATTR_CLANG_CORO_AWAIT_ELIDABLE]] result<void> final
   /*implicit*/ result(stopped_result_t s) : base{folly::error_or_stopped{s}} {}
 
   /// Implicitly movable / explicitly copyable from `error_or_stopped`.
-  /*implicit*/ result(class error_or_stopped&& eos) : base{std::move(eos)} {}
+  /*implicit*/ result(class error_or_stopped&& eos) noexcept
+      : base{std::move(eos)} {}
   explicit result(const class error_or_stopped& eos) : base{eos} {}
 
   /// Fallible conversion from other result types. Details in `result<T>` ctor.
