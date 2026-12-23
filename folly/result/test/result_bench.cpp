@@ -17,6 +17,7 @@
 // Benchmarks for `result<T>` and `error_or_stopped` hot-path operations.
 
 #include <stdexcept>
+#include <utility>
 
 #include <folly/Benchmark.h>
 #include <folly/ExceptionWrapper.h>
@@ -214,6 +215,27 @@ BENCHMARK(result_to_try_value, iters) {
   });
 }
 
+BENCHMARK(result_to_try_value_rvalue, iters) {
+  BenchmarkSuspender suspender;
+  BenchResult<42> inputs{BenchResult<42>::withValue};
+  suspender.dismissing([&] {
+    while (iters--) {
+      compiler_must_not_elide(result_to_try(std::move(inputs.next())));
+    }
+  });
+}
+
+BENCHMARK(result_to_try_value_void, iters) {
+  result<void> r;
+  BenchmarkSuspender suspender;
+  suspender.dismissing([&] {
+    while (iters--) {
+      compiler_must_not_predict(r);
+      compiler_must_not_elide(result_to_try(r));
+    }
+  });
+}
+
 BENCHMARK(result_to_try_error, iters) {
   result<int> r{error_or_stopped{std::runtime_error{"e"}}};
   BenchmarkSuspender suspender;
@@ -233,6 +255,30 @@ BENCHMARK(try_to_result_value, iters) {
     while (iters--) {
       compiler_must_not_elide(
           try_to_result(Try<int>{inputs.next().value_or_throw()}));
+    }
+  });
+}
+
+BENCHMARK(try_to_result_value_custom_empty, iters) {
+  BenchmarkSuspender suspender;
+  BenchResult<42> inputs{BenchResult<42>::withValue};
+  suspender.dismissing([&] {
+    while (iters--) {
+      Try<int> t{inputs.next().value_or_throw()};
+      compiler_must_not_predict(t);
+      compiler_must_not_elide(try_to_result(
+          std::move(t), empty_try_with{[] { return result<int>{7}; }}));
+    }
+  });
+}
+
+BENCHMARK(try_to_result_value_void, iters) {
+  BenchmarkSuspender suspender;
+  suspender.dismissing([&] {
+    while (iters--) {
+      Try<void> t;
+      compiler_must_not_predict(t);
+      compiler_must_not_elide(try_to_result(std::move(t)));
     }
   });
 }
