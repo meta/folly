@@ -840,6 +840,17 @@ class rich_exception_ptr_impl : protected B {
       // Note that this doesn't allow cross-value comparisons YET, just like
       // `folly::result`, but this can be extended to follow `std::expected`.
       const rich_exception_ptr_impl<D2, B2>& rhs) {
+    if constexpr (std::is_same_v<B, B2>) {
+      // Immortal errors are never epitaph wrappers, so for 2 operands that are
+      // each immortal or empty, `compare_equal` reduces to this address check.
+      // MSVC rejects `B::BIT_NAME` in this friend as protected
+      if (rich_exception_ptr_impl::IS_IMMORTAL_RICH_ERROR_OR_EMPTY_eq ==
+              lhs.get_bits() &&
+          rich_exception_ptr_impl::IS_IMMORTAL_RICH_ERROR_OR_EMPTY_eq ==
+              rhs.get_bits()) {
+        return lhs.get_immortal_storage() == rhs.get_immortal_storage();
+      }
+    }
     return lhs.with_underlying([&rhs](const auto* lp) {
       return rhs.with_underlying([lp](const auto* rp) {
         // MSVC needs full qualification here
