@@ -145,10 +145,22 @@ class rich_error_base {
  protected: // Can only construct via `rich_error<>` / `immortal_rich_error<>`
   constexpr rich_error_base() = default;
 
-  rich_error_base(const rich_error_base&) = default;
-  rich_error_base(rich_error_base&&) = default;
-  rich_error_base& operator=(const rich_error_base&) = default;
-  rich_error_base& operator=(rich_error_base&&) = default;
+  // Copying or moving a `rich_error_base` never transfers `underlying_ptr_`,
+  // since it points into the source epitaph wrapper.  Otherwise, a user error
+  // that copy-constructs its base from a wrapper's base (reached via
+  // `get_outer_exception<rich_error_base>()`) would follow that link, which
+  // dangles once the wrapper is gone.
+  // `epitaph_impl` sets its own link on copy and move.
+  constexpr rich_error_base(const rich_error_base&) noexcept {}
+  constexpr rich_error_base(rich_error_base&&) noexcept {}
+  // Keeps the target's link, which is null outside of `epitaph_impl`, whose
+  // assignments are deleted.
+  constexpr rich_error_base& operator=(const rich_error_base&) noexcept {
+    return *this;
+  }
+  constexpr rich_error_base& operator=(rich_error_base&&) noexcept {
+    return *this;
+  }
 
  public:
   virtual ~rich_error_base() = default;

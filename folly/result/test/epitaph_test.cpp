@@ -140,6 +140,34 @@ TEST(EpitaphTest, accessEpitaphsAndUnderlyingException) {
           err_line1));
 }
 
+// A user error that copies, moves, or assigns from an arbitrary
+// `rich_error_base` must not take an epitaph wrapper's link into that wrapper,
+// or its queries would read the wrapper's memory after the wrapper is freed.
+struct CopiesBase : rich_error_base {
+  explicit CopiesBase(const rich_error_base& b) : rich_error_base(b) {}
+  explicit CopiesBase(rich_error_base&& b) : rich_error_base(std::move(b)) {}
+  void assign(const rich_error_base& b) { rich_error_base::operator=(b); }
+  void assign(rich_error_base&& b) { rich_error_base::operator=(std::move(b)); }
+  const char* partial_message() const noexcept override { return "copied"; }
+  using folly_get_exception_hint_types = rich_error_hints<CopiesBase>;
+};
+TEST(EpitaphTest, copyingWrapperBaseDropsLink) {
+  auto rep = epitaph(error_or_stopped{std::logic_error{"inner"}}, "ctx")
+                 .release_rich_exception_ptr();
+  auto* wrapper = rep.get_outer_exception<rich_error_base>();
+  ASSERT_TRUE(wrapper && wrapper->underlying_error());
+  // Check the errors themselves: moving one into a `rich_exception_ptr` would
+  // drop a link that a broken copy took.
+  rich_error<CopiesBase> copied{*wrapper};
+  rich_error<CopiesBase> moved{std::move(*wrapper)};
+  EXPECT_EQ(nullptr, copied.underlying_error());
+  EXPECT_EQ(nullptr, moved.underlying_error());
+  copied.assign(*wrapper);
+  moved.assign(std::move(*wrapper));
+  EXPECT_EQ(nullptr, copied.underlying_error());
+  EXPECT_EQ(nullptr, moved.underlying_error());
+}
+
 // The underlying error doesn't have to be a `rich_error_base`.
 TEST(EpitaphTest, addEpitaphsToPlainError) {
   auto eos = epitaph(
