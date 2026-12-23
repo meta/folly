@@ -37,6 +37,10 @@ static_assert(
     sizeof(void*) != 8 || sizeof(rich_exception_ptr) != 8 ||
     sizeof(epitaph_impl<epitaph_stack_location<stack_epitaph_opts{}>>) == 192);
 
+struct TinyRichErr : rich_error_base {
+  using folly_get_exception_hint_types = rich_error_hints<TinyRichErr>;
+};
+
 // Regex for a `[stack: #0 <sym>... @ <file>:NN ...]` block.
 // The variadic form checks specific frames #0, #1, ... in order.
 struct frame_re {
@@ -341,6 +345,33 @@ BENCHMARK(coro_depth10_baseline, n) {
 BENCHMARK_RELATIVE(coro_depth10_with_stack, n) {
   for (size_t i = 0; i < n; ++i) {
     auto r = benchCoro<10, true>();
+    folly::compiler_must_not_predict(r);
+  }
+}
+BENCHMARK_DRAW_LINE();
+
+[[noreturn]] FOLLY_NOINLINE void throwTinyRichErrFromHere() {
+  throw rich_error<TinyRichErr>{};
+}
+
+FOLLY_NOINLINE result<int> coroThatThrowsTinyRichErr() {
+  throwTinyRichErrFromHere();
+  co_return 0;
+}
+
+// End-to-end coroutine throw handling, including result destruction.
+// The `std::runtime_error` row shows whether changes also affect non-rich
+// errors.
+BENCHMARK(coro_unhandled_std_error, n) {
+  for (size_t i = 0; i < n; ++i) {
+    auto r = coroThatThrows();
+    folly::compiler_must_not_predict(r);
+  }
+}
+
+BENCHMARK(coro_unhandled_rich_error, n) {
+  for (size_t i = 0; i < n; ++i) {
+    auto r = coroThatThrowsTinyRichErr();
     folly::compiler_must_not_predict(r);
   }
 }
