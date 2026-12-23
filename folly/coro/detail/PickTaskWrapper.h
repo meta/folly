@@ -64,7 +64,7 @@ struct pick_task_wrapper_impl<safe_alias::unsafe, /*await now*/ false> {
   template <typename T>
   using Task = Task<T>;
   template <typename T>
-  using TaskWithExecutor = TaskWithExecutor<T>;
+  using TaskWithExecutor = movable_task_with_executor<T>;
 };
 
 template <>

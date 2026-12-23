@@ -36,11 +36,17 @@ class movable_task;
 template <typename T = void>
 using Task = movable_task<T>;
 
+/// A `movable_task` bound to an executor, as returned by `co_withExecutor`.
+/// It has the same lifetime hazard: it keeps nothing its coroutine refers to
+/// alive, so reference and pointer arguments, `this`, and lambda captures by
+/// reference must outlive it, including after it is started or stored.
 template <typename T = void>
-class TaskWithExecutor;
+class movable_task_with_executor;
 
+/// `TaskWithExecutor` is the deprecated name for `movable_task_with_executor`.
+/// DO NOT USE IN NEW CODE.
 template <typename T = void>
-using movable_task_with_executor = TaskWithExecutor<T>;
+using TaskWithExecutor = movable_task_with_executor<T>;
 
 } // namespace folly::coro
 

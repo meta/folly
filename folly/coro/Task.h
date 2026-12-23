@@ -145,7 +145,7 @@ class TaskPromiseBase : public BasePromise<> {
 
  private:
   template <typename>
-  friend class folly::coro::TaskWithExecutor;
+  friend class folly::coro::movable_task_with_executor;
 
   template <typename>
   friend class folly::coro::movable_task;
@@ -307,22 +307,22 @@ FOLLY_DEFINE_CPO(detail::adl::WithExecutorFunction, co_withExecutor)
 ///
 /// More information on how to use this is available at folly::coro::Task.
 template <typename T>
-class [[nodiscard]] TaskWithExecutor {
+class [[nodiscard]] movable_task_with_executor {
   using handle_t = coroutine_handle<detail::TaskPromise<T>>;
   using StorageType = typename detail::TaskPromise<T>::StorageType;
 
  public:
   /// @private
-  ~TaskWithExecutor() {
+  ~movable_task_with_executor() {
     if (coro_) {
       coro_.destroy();
     }
   }
 
-  TaskWithExecutor(TaskWithExecutor&& t) noexcept
+  movable_task_with_executor(movable_task_with_executor&& t) noexcept
       : coro_(std::exchange(t.coro_, {})) {}
 
-  TaskWithExecutor& operator=(TaskWithExecutor t) noexcept {
+  movable_task_with_executor& operator=(movable_task_with_executor t) noexcept {
     swap(t);
     return *this;
   }
@@ -331,7 +331,9 @@ class [[nodiscard]] TaskWithExecutor {
     return coro_.promise().executor_.get();
   }
 
-  void swap(TaskWithExecutor& t) noexcept { std::swap(coro_, t.coro_); }
+  void swap(movable_task_with_executor& t) noexcept {
+    std::swap(coro_, t.coro_);
+  }
 
   /// Start eager execution of this task.
   ///
@@ -430,7 +432,7 @@ class [[nodiscard]] TaskWithExecutor {
   }
 
   template <typename F>
-  detail::InlineTaskDetached startImpl(TaskWithExecutor task, F cb) {
+  detail::InlineTaskDetached startImpl(movable_task_with_executor task, F cb) {
     try {
       cb(co_await folly::coro::co_awaitTry(std::move(task)));
     } catch (...) {
@@ -439,7 +441,8 @@ class [[nodiscard]] TaskWithExecutor {
   }
 
   template <typename F>
-  detail::InlineTaskDetached startInlineImpl(TaskWithExecutor task, F cb) {
+  detail::InlineTaskDetached startInlineImpl(
+      movable_task_with_executor task, F cb) {
     try {
       cb(co_await InlineTryAwaitable{std::exchange(task.coro_, {})});
     } catch (...) {
@@ -613,11 +616,11 @@ class [[nodiscard]] TaskWithExecutor {
     return {std::move(task), std::move(executor)};
   }
 
-  friend ViaIfAsyncAwaitable<TaskWithExecutor> co_viaIfAsync(
+  friend ViaIfAsyncAwaitable<movable_task_with_executor> co_viaIfAsync(
       Executor::KeepAlive<> executor,
-      TaskWithExecutor&& taskWithExecutor) noexcept {
+      movable_task_with_executor&& taskWithExecutor) noexcept {
     auto [task, taskExecutor] = std::move(taskWithExecutor).unwrap();
-    return ViaIfAsyncAwaitable<TaskWithExecutor>(
+    return ViaIfAsyncAwaitable<movable_task_with_executor>(
         std::move(executor),
         co_withExecutor(
             std::move(taskExecutor), [](movable_task<T> t) -> movable_task<T> {
@@ -625,24 +628,25 @@ class [[nodiscard]] TaskWithExecutor {
             }(std::move(task))));
   }
 
-  friend TaskWithExecutor co_withCancellation(
+  friend movable_task_with_executor co_withCancellation(
       const folly::CancellationToken& cancelToken,
-      TaskWithExecutor&& task) noexcept {
+      movable_task_with_executor&& task) noexcept {
     DCHECK(task.coro_);
     task.coro_.promise().setCancellationToken(cancelToken);
     return std::move(task);
   }
 
-  friend TaskWithExecutor co_withCancellation(
+  friend movable_task_with_executor co_withCancellation(
       folly::CancellationToken&& cancelToken,
-      TaskWithExecutor&& task) noexcept {
+      movable_task_with_executor&& task) noexcept {
     DCHECK(task.coro_);
     task.coro_.promise().setCancellationToken(std::move(cancelToken));
     return std::move(task);
   }
 
-  friend TaskWithExecutor tag_invoke(
-      cpo_t<co_withAsyncStack> /*unused*/, TaskWithExecutor&& task) noexcept {
+  friend movable_task_with_executor tag_invoke(
+      cpo_t<co_withAsyncStack> /*unused*/,
+      movable_task_with_executor&& task) noexcept {
     return std::move(task);
   }
 
@@ -654,7 +658,7 @@ class [[nodiscard]] TaskWithExecutor {
  private:
   friend class movable_task<T>;
 
-  explicit TaskWithExecutor(handle_t coro) noexcept : coro_(coro) {}
+  explicit movable_task_with_executor(handle_t coro) noexcept : coro_(coro) {}
 
   handle_t coro_;
 };
@@ -727,8 +731,8 @@ class FOLLY_CORO_TASK_ATTRS movable_task {
   // friend of `TaskWithExecutor`, and I found no uniform way to add the
   // friendship without making it non-hidden.  Try folding back into
   // `co_withExecutor` in 2027 or so, to see if the old compiler issue is gone.
-  TaskWithExecutor<T> asTaskWithExecutor() && {
-    return TaskWithExecutor<T>{std::exchange(coro_, {})};
+  movable_task_with_executor<T> asTaskWithExecutor() && {
+    return movable_task_with_executor<T>{std::exchange(coro_, {})};
   }
 
  public:
@@ -758,7 +762,7 @@ class FOLLY_CORO_TASK_ATTRS movable_task {
   /// constructed from Executor*
   /// @returns a new TaskWithExecutor object, which represents the existing Task
   /// bound to an executor
-  friend TaskWithExecutor<T> co_withExecutor(
+  friend movable_task_with_executor<T> co_withExecutor(
       Executor::KeepAlive<> executor, movable_task task) noexcept {
     task.setExecutor(std::move(executor));
     DCHECK(task.coro_);
@@ -846,7 +850,7 @@ class FOLLY_CORO_TASK_ATTRS movable_task {
  private:
   friend class detail::TaskPromiseBase;
   friend class detail::TaskPromiseCrtpBase<detail::TaskPromise<T>, T>;
-  friend class TaskWithExecutor<T>;
+  friend class movable_task_with_executor<T>;
 
   class Awaiter {
    public:

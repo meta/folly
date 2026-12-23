@@ -62,10 +62,11 @@ int main() {
 
   {
     std::cout << "1. Making a Task.\n";
-    folly::coro::Task t = foo(baton, 111);
+    folly::coro::movable_task t = foo(baton, 111);
 
     std::cout << "2. Assigning an Executor.\n";
-    folly::coro::TaskWithExecutor te = co_withExecutor(executor, std::move(t));
+    folly::coro::movable_task_with_executor te =
+        co_withExecutor(executor, std::move(t));
 
     std::cout << "3. Starting the Task.\n"
               << "   This is where the Coroutine calls executor.add().\n";
