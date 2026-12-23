@@ -16,6 +16,9 @@
 
 #include <folly/json/bser/Bser.h>
 
+#include <exception>
+#include <string>
+
 #include <folly/String.h>
 #include <folly/portability/GTest.h>
 
@@ -362,6 +365,65 @@ TEST(Bser, EmptyAndMinimalCollectionsRoundTrip) {
     auto encoded = folly::bser::toBser(expected, opts);
     EXPECT_EQ(expected, folly::bser::parseBser(encoded));
   }
+}
+
+// A template with one property name of `keyLen` bytes and `rowCount` rows.
+// Each row is a single 0xff byte, which is not a valid BSER type, so decoding
+// fails on the first row once the template-level size checks pass.
+static std::string makeTemplateWithInvalidRows(
+    size_t keyLen, uint32_t rowCount) {
+  std::string blob = {
+      '\x00',
+      '\x01',
+      '\x03',
+      '\x00', // magic + int8 body len (not used by parseBser)
+      '\x0b', // Template
+      '\x00',
+      '\x03',
+      '\x01', // Array, int8 size = 1
+      '\x02',
+      '\x03',
+      static_cast<char>(keyLen), // String, int8 length
+  };
+  blob.append(keyLen, 'k');
+  blob.push_back('\x05'); // Int32 row count (LE)
+  for (int shift = 0; shift < 32; shift += 8) {
+    blob.push_back(static_cast<char>((rowCount >> shift) & 0xff));
+  }
+  blob.append(rowCount, '\xff');
+  return blob;
+}
+
+static std::string parseBserError(const std::string& blob) {
+  try {
+    folly::bser::parseBser(folly::StringPiece(blob));
+  } catch (const std::exception& e) {
+    return e.what();
+  }
+  return "";
+}
+
+constexpr size_t kExpandedKeyByteLimit = 256ULL * 1024 * 1024;
+
+TEST(Bser, AcceptsLargeTemplateWithShortKeys) {
+  // More than 256 MiB of replicated key bytes, but the key is short relative
+  // to the bytes each row consumes, as in a Watchman listing of millions of
+  // files. The template must not be rejected for key expansion.
+  constexpr size_t keyLen = 32;
+  const auto blob = makeTemplateWithInvalidRows(
+      keyLen, uint32_t(kExpandedKeyByteLimit / keyLen + 1));
+  EXPECT_EQ("invalid bser encoding", parseBserError(blob));
+}
+
+TEST(Bser, RejectsTemplateKeyAmplification) {
+  // A long key replicated over many 1-byte rows amplifies the input past the
+  // 256 MiB limit, so the template is rejected before decoding any row.
+  constexpr size_t keyLen = 64;
+  const auto blob = makeTemplateWithInvalidRows(
+      keyLen, uint32_t(kExpandedKeyByteLimit / keyLen + 1));
+  EXPECT_NE(
+      std::string::npos,
+      parseBserError(blob).find("template key expansion exceeds size limit"));
 }
 
 /* vim:ts=2:sw=2:et:

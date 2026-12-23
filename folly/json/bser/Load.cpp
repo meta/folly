@@ -167,10 +167,17 @@ static dynamic decodeTemplate(Cursor& curs, size_t remaining_depth) {
         !curs.canAdvance(size_t(size) * names.size())) {
       throwDecodeError(curs, "not enough data for template rows");
     }
-    // Each row duplicates every template property name into its own object;
-    // cap total replicated key bytes so a tiny payload with a long key and
-    // many 1-byte Skip cells cannot amplify into multi-GiB allocations.
+    // Each row duplicates every template property name into its own object.
+    // Every cell consumes at least one input byte (checked above), so bound
+    // the replicated key bytes relative to the input: past
+    // kMaxTemplateExpandedKeyBytes, reject only templates whose average key
+    // is longer than kMaxTemplateKeyBytesPerCell. A tiny payload with a long
+    // key and many 1-byte Skip cells is still rejected, while a large reply
+    // with short keys (e.g. a Watchman file listing of more than ~10.7M rows
+    // with "name", "exists" and "content.sha1hex") decodes in proportion to
+    // its own size.
     constexpr size_t kMaxTemplateExpandedKeyBytes = 256ULL * 1024 * 1024;
+    constexpr size_t kMaxTemplateKeyBytesPerCell = 32;
     size_t rowKeyBytes = 0;
     for (const auto& name : names) {
       if (!name.isString()) {
@@ -182,7 +189,7 @@ static dynamic decodeTemplate(Cursor& curs, size_t remaining_depth) {
       }
       rowKeyBytes += keyLen;
     }
-    if (rowKeyBytes > 0 &&
+    if (rowKeyBytes > kMaxTemplateKeyBytesPerCell * names.size() &&
         uint64_t(size) > kMaxTemplateExpandedKeyBytes / rowKeyBytes) {
       throwDecodeError(curs, "template key expansion exceeds size limit");
     }
