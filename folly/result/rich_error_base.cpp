@@ -155,21 +155,21 @@ void rich_error_base::format_with_epitaphs(fmt::appender& out) const {
   state.format_rest_of_chain(out, this);
 }
 
-// Format only the epitaph stack (caller had already formatted underlying).
-// Precondition: `this` is a wrapper, not an underlying error.
-// Outputs: " [via] OuterWrapper [after] InnerWrapper"
+// Format the chain after the first underlying error, which the caller had
+// already formatted.
+// Outputs: " [via] OuterWrapper [after] InnerWrapper" for a wrapper, or
+// " [after] NestedErr" for an underlying error with a nested cause.
 void rich_error_base::format_with_epitaphs_without_first_underlying(
     fmt::appender& out) const {
   FormatterState state{detail::format_to_skip_rich_t{true}};
-  { // Mark the first underlying as already printed (by the caller)
-    auto* rep = underlying_error();
-    FOLLY_SAFE_DCHECK(rep); // See precondition; falls back to `rex == this`
+  if (auto* rep = underlying_error()) { // `this` wraps the printed error
     state.mark_underlying_as_seen(
-        rep, rep ? rep->get_outer_exception<rich_error_base>() : this);
+        rep, rep->get_outer_exception<rich_error_base>());
+    fmt::format_to(out, " [via] ");
+    this->format_to(out);
+  } else { // `this` is the printed error
+    state.mark_underlying_as_seen(nullptr, this);
   }
-  // By the precondition, `this` wraps the already-printed underlying.
-  fmt::format_to(out, " [via] ");
-  this->format_to(out);
   state.format_rest_of_chain(out, this);
 }
 

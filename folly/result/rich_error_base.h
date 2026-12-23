@@ -218,8 +218,7 @@ class rich_error_base {
   // Format this epitaph stack, starting with its underlying error.
   void format_with_epitaphs(fmt::appender& out) const;
 
-  // Format only the epitaph stack, omitting the first underlying error.
-  // Precondition: `this` is a wrapper, not an underlying error.
+  // Like `format_with_epitaphs`, but omits the first underlying error.
   void format_with_epitaphs_without_first_underlying(fmt::appender& out) const;
 
   // Formatting of rich errors follows the `next_error_for_epitaph()`
@@ -507,8 +506,10 @@ struct fmt::formatter<folly::rich_ptr_to_underlying_error<Ex>> {
     }
     if constexpr (kUseExFormatter) {
       it = ex_formatter_.format(*p.raw_ptr_, ctx);
+      // `top_rich_error_` is either the outermost epitaph wrapper, or the
+      // rich error that `Ex` is a base of.  `Ex` already formatted the
+      // underlying error, so only add wrappers and nested causes.
       if (p.top_rich_error_) {
-        // Underlying error already formatted above, just format the wrappers
         p.top_rich_error_->format_with_epitaphs_without_first_underlying(it);
       }
       return it;

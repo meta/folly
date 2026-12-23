@@ -100,6 +100,40 @@ TEST(RichExceptionPtrFormat, immortalRichError) {
   checkFormat(rep, "msg");
 }
 
+// A public base that is neither rich nor `std::exception`, with a formatter
+struct FmtMixin {};
+std::string_view format_as(FmtMixin) {
+  return "mixin";
+}
+
+struct MixinErr : MsgErr, FmtMixin {
+  using folly_get_exception_hint_types = rich_error_hints<MixinErr>;
+};
+
+// Has a nested cause, like `nestable_coded_rich_error`
+struct NestingMixinErr : MsgErr, FmtMixin {
+  rich_exception_ptr cause_{rich_error<MsgErr>{}};
+  const rich_exception_ptr* next_error_for_epitaph() const noexcept override {
+    return &cause_;
+  }
+  using folly_get_exception_hint_types = rich_error_hints<NestingMixinErr>;
+};
+
+// The result of `get_exception<FmtMixin>` points back at the rich error.  Only
+// an epitaph wrapper or a nested cause may add text after the mixin's own
+// format, and a nested cause must not be dropped.
+TEST(RichExceptionPtrFormat, formattableMixin) {
+  checkFormatViaGet<FmtMixin>(
+      error_or_stopped{rich_error<MixinErr>{}}, "mixin");
+  checkFormatViaGet<FmtMixin>(immortal_rich_error<MixinErr>.ptr(), "mixin");
+  auto line = std::source_location::current().line() + 1;
+  auto eos = epitaph(error_or_stopped{rich_error<MixinErr>{}}, "ctx");
+  checkFormatViaGet<FmtMixin>(
+      eos, fmt::format("mixin \\[via\\] ctx @ {}:{}", kTestFile, line));
+  checkFormatViaGet<FmtMixin>(
+      error_or_stopped{rich_error<NestingMixinErr>{}}, "mixin \\[after\\] msg");
+}
+
 // std::exception -- demangle + what
 TEST(RichExceptionPtrFormat, stdException) {
   auto eos = error_or_stopped{std::logic_error{"oops"}};
