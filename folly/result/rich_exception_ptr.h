@@ -1106,6 +1106,15 @@ class rich_exception_ptr_impl : protected B {
   template <typename Ex>
   constexpr rich_ptr_to_underlying_error<const Ex> get_exception(
       get_exception_tag_t) const noexcept {
+    // Immortal storage holds both returned pointers; skip the generic lookups.
+    if constexpr (std::is_same_v<const Ex, const std::exception>) {
+      if (B::IS_IMMORTAL_RICH_ERROR_OR_EMPTY_eq == this->get_bits()) {
+        if (const auto* storage = this->get_immortal_storage()) {
+          return {
+              storage->as_immutable_std_exception(), storage->immortal_ptr_};
+        }
+      }
+    }
     return get_exception_impl<const Ex>(this);
   }
   // IMPORTANT: For immortal errors, this will access a different instance than
@@ -1114,6 +1123,16 @@ class rich_exception_ptr_impl : protected B {
   template <typename Ex>
   constexpr rich_ptr_to_underlying_error<Ex> get_mutable_exception(
       get_exception_tag_t) noexcept {
+    // Immortal storage holds both returned pointers; skip the generic lookups.
+    if constexpr (std::is_same_v<const Ex, const std::exception>) {
+      if (B::IS_IMMORTAL_RICH_ERROR_OR_EMPTY_eq == this->get_bits()) {
+        if (const auto* storage = this->get_immortal_storage()) {
+          return {
+              storage->as_mutable_std_exception(),
+              storage->as_mutable_leaf_rich_error()};
+        }
+      }
+    }
     return get_exception_impl<Ex>(this);
   }
 };
@@ -1200,7 +1219,9 @@ constexpr inline auto rich_exception_ptr_impl<Derived, B>::get_exception_impl(
       // `std::exception`: that isn't `constexpr` until C++26, and would make
       // the `std::exception` base of `rich_error<UserBase>` ambiguous.
       return {nullptr, nullptr};
-    } // else: `std::exception`, or a non-rich mixin base; needs 2 queries:
+    } // else: `std::exception`, or a non-rich mixin base; needs 2 queries.
+    // The callers return `std::exception` directly for a non-empty immortal,
+    // so for it, only empty gets here, and both queries yield null.
     top_rich_error = rep->template get_outer_exception<rich_error_base>();
     // Fall through to query for `CEx` in the final `return`...
   } else if (B::OWNS_EXCEPTION_PTR_and & bits) {
