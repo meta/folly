@@ -66,11 +66,14 @@ TEST(RichExceptionPtrFormat, stopped) {
       rich_exception_ptr{StoppedNoThrow{}}, "folly::detail::StoppedNoThrow");
   checkFormat(rich_exception_ptr{StoppedMayThrow{}}, mayThrowFmt);
 
-  // StoppedNoThrow can be a regular (non-bit-optimized) eptr; works the same
+  // `StoppedNoThrow` can be a regular (non-bit-optimized) eptr; works the same
+  // if its type is known, as in `nonStdException`
   checkFormat(
       rich_exception_ptr::from_exception_ptr_slow(
           std::make_exception_ptr(StoppedNoThrow{})),
-      "folly::detail::StoppedNoThrow");
+      exception_ptr_access()
+          ? "folly::detail::StoppedNoThrow"
+          : "<unknown exception>");
 
   auto checkWrappedStopped = [](auto eos, std::string_view expected_inner) {
     auto line = std::source_location::current().line() + 1;
@@ -107,12 +110,15 @@ TEST(RichExceptionPtrFormat, stdException) {
 
 struct NotAnException {};
 
-// Non-std::exception -- demangle only
+// Non-`std::exception` -- demangle only, if the type is known (needs
+// `exception_ptr_access()`)
 TEST(RichExceptionPtrFormat, nonStdException) {
   checkFormat(
       rich_exception_ptr::from_exception_ptr_slow(
           std::make_exception_ptr(NotAnException{})),
-      "folly::test::NotAnException");
+      exception_ptr_access()
+          ? "folly::test::NotAnException"
+          : "<unknown exception>");
 }
 
 // Epitaph-wrapped rich error

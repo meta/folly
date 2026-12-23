@@ -79,6 +79,12 @@ void rich_exception_ptr::format_to(
 
   // Owned non-rich exception
   auto* type = exception_ptr_get_type(get_eptr_ref_guard().ref());
+  // Without `exception_ptr_access()` (Emscripten, iOS < 12), the type is only
+  // known for `std::exception` subclasses.
+  if (!type) {
+    fmt::format_to(out, "<unknown exception>");
+    return;
+  }
 
   // Regular exception: demangle + what()
   const char* type_name = type->name();
