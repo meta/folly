@@ -122,6 +122,7 @@ fb_dirsync_cpp_library(
     use_raw_headers = True,
     exported_deps = [
         "//folly:portability",
+        "//folly/coro:task_fwd",
         "//folly/lang:safe_alias_fwd",
     ],
 )

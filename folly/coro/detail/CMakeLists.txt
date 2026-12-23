@@ -94,6 +94,7 @@ folly_add_library(
   NAME pick_task_wrapper
   HEADERS PickTaskWrapper.h
   EXPORTED_DEPS
+    folly_coro_task_fwd
     folly_lang_safe_alias_fwd
     folly_portability
 )
