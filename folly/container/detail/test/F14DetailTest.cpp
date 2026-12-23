@@ -85,79 +85,76 @@ TEST_F(F14HashedKeyTest, transparent) {
   EXPECT_FALSE(HKey(Key(0., 8)) == key);
 }
 
-template <typename SizeAndChunkShiftT>
-void testSizeAndChunkShift() {
-  SizeAndChunkShiftT sz;
-  EXPECT_EQ(sz.size(), 0);
-  EXPECT_EQ(sz.chunkShift(), 0);
-  EXPECT_EQ(sz.scale(), 0);
+template <typename MetadataT>
+void testMetadata() {
+  MetadataT md;
+  EXPECT_EQ(md.size(), 0);
+  EXPECT_EQ(md.chunkShift(), 0);
+  EXPECT_EQ(md.scale(), 0);
 
-  sz.setSize(12345678);
-  EXPECT_EQ(sz.size(), 12345678);
-  EXPECT_EQ(sz.chunkShift(), 0);
-  EXPECT_EQ(sz.scale(), 0);
+  md.setSize(12345678);
+  EXPECT_EQ(md.size(), 12345678);
+  EXPECT_EQ(md.chunkShift(), 0);
+  EXPECT_EQ(md.scale(), 0);
 
-  sz.setChunkCountAndScale(1, 40960);
-  EXPECT_EQ(sz.size(), 12345678);
-  EXPECT_EQ(sz.chunkCount(), 1);
-  EXPECT_EQ(sz.chunkShift(), 0);
-  EXPECT_EQ(sz.scale(), 40960);
+  md.setChunkCountAndScale(1, 40960);
+  EXPECT_EQ(md.size(), 12345678);
+  EXPECT_EQ(md.chunkCount(), 1);
+  EXPECT_EQ(md.chunkShift(), 0);
+  EXPECT_EQ(md.scale(), 40960);
 
-  sz.incrementSize();
-  EXPECT_EQ(sz.size(), 12345679);
-  EXPECT_EQ(sz.chunkShift(), 0);
-  EXPECT_EQ(sz.scale(), 40960);
+  md.incrementSize();
+  EXPECT_EQ(md.size(), 12345679);
+  EXPECT_EQ(md.chunkShift(), 0);
+  EXPECT_EQ(md.scale(), 40960);
 
-  sz.decrementSize();
-  EXPECT_EQ(sz.size(), 12345678);
-  EXPECT_EQ(sz.chunkShift(), 0);
-  EXPECT_EQ(sz.scale(), 40960);
+  md.decrementSize();
+  EXPECT_EQ(md.size(), 12345678);
+  EXPECT_EQ(md.chunkShift(), 0);
+  EXPECT_EQ(md.scale(), 40960);
 
-  SizeAndChunkShiftT other;
+  MetadataT other;
   other.setSize(42);
   other.setChunkCountAndScale(8, 123);
-  sz.swap(other);
-  EXPECT_EQ(sz.size(), 42);
-  EXPECT_EQ(sz.chunkCount(), 8);
-  EXPECT_EQ(sz.scale(), 123);
+  md.swap(other);
+  EXPECT_EQ(md.size(), 42);
+  EXPECT_EQ(md.chunkCount(), 8);
+  EXPECT_EQ(md.scale(), 123);
   EXPECT_EQ(other.size(), 12345678);
   EXPECT_EQ(other.chunkCount(), 1);
   EXPECT_EQ(other.scale(), 40960);
-  sz.swap(other);
+  md.swap(other);
 
-  for (int shift = 0; shift <= SizeAndChunkShiftT::kMaxSupportedChunkShift;
-       ++shift) {
+  for (int shift = 0; shift <= MetadataT::kMaxSupportedChunkShift; ++shift) {
     const auto count = (std::size_t{1} << shift);
     const std::size_t scale = (shift * 997) & 0xffff;
-    sz.setChunkCountAndScale(count, scale);
-    EXPECT_EQ(sz.size(), 12345678);
-    EXPECT_EQ(sz.chunkCount(), count);
-    EXPECT_EQ(sz.chunkShift(), shift);
-    EXPECT_EQ(sz.scale(), scale);
+    md.setChunkCountAndScale(count, scale);
+    EXPECT_EQ(md.size(), 12345678);
+    EXPECT_EQ(md.chunkCount(), count);
+    EXPECT_EQ(md.chunkShift(), shift);
+    EXPECT_EQ(md.scale(), scale);
 
-    sz.setSize(SizeAndChunkShiftT::kMaxSize);
-    EXPECT_EQ(sz.size(), SizeAndChunkShiftT::kMaxSize);
-    EXPECT_EQ(sz.chunkShift(), shift);
-    EXPECT_EQ(sz.scale(), scale);
+    md.setSize(MetadataT::kMaxSize);
+    EXPECT_EQ(md.size(), MetadataT::kMaxSize);
+    EXPECT_EQ(md.chunkShift(), shift);
+    EXPECT_EQ(md.scale(), scale);
 
-    sz.setSize(12345678);
-    EXPECT_EQ(sz.size(), 12345678);
-    EXPECT_EQ(sz.chunkShift(), shift);
-    EXPECT_EQ(sz.scale(), scale);
+    md.setSize(12345678);
+    EXPECT_EQ(md.size(), 12345678);
+    EXPECT_EQ(md.chunkShift(), shift);
+    EXPECT_EQ(md.scale(), scale);
   }
 }
 
-TEST(F14SizeAndChunkShift, packed) {
-  static_assert(
-      sizeof(folly::f14::detail::PackedSizeAndChunkShift) == sizeof(uint64_t));
+TEST(F14Metadata, packed) {
+  static_assert(sizeof(folly::f14::detail::PackedMetadata) == sizeof(uint64_t));
   if constexpr (sizeof(uint64_t) == sizeof(std::size_t)) {
-    testSizeAndChunkShift<folly::f14::detail::PackedSizeAndChunkShift>();
+    testMetadata<folly::f14::detail::PackedMetadata>();
   }
 }
 
-TEST(F14SizeAndChunkShift, unpacked) {
+TEST(F14Metadata, unpacked) {
   static_assert(
-      sizeof(folly::f14::detail::UnpackedSizeAndChunkShift) ==
-      2 * sizeof(std::size_t));
-  testSizeAndChunkShift<folly::f14::detail::UnpackedSizeAndChunkShift>();
+      sizeof(folly::f14::detail::UnpackedMetadata) == 2 * sizeof(std::size_t));
+  testMetadata<folly::f14::detail::UnpackedMetadata>();
 }

@@ -1338,7 +1338,7 @@ class F14ItemIter {
 
 ////////////////
 
-struct PackedSizeAndChunkShift {
+struct PackedMetadata {
  private:
   // 64-bit layout (MSB to LSB):
   // +------------------------+-----------------+---------------+
@@ -1356,7 +1356,7 @@ struct PackedSizeAndChunkShift {
   static constexpr uint32_t kChunkCountShiftMask = (1u << kScaleShift) - 1;
   static constexpr uint32_t kScaleMask = (1u << (kSizeShift - kScaleShift)) - 1;
   static constexpr uint64_t kSizeMask = ~((uint64_t{1} << kSizeShift) - 1);
-  uint64_t packedSizeScaleAndChunkShift_{0};
+  uint64_t packed_{0};
 
  public:
   static constexpr uint32_t kScaleBits = kSizeShift - kScaleShift;
@@ -1369,13 +1369,9 @@ struct PackedSizeAndChunkShift {
       (size_t(1) << (std::numeric_limits<std::size_t>::digits - kSizeShift)) -
       1;
 
-  uint64_t size() const noexcept {
-    return packedSizeScaleAndChunkShift_ >> kSizeShift;
-  }
+  uint64_t size() const noexcept { return packed_ >> kSizeShift; }
 
-  uint8_t chunkShift() const noexcept {
-    return packedSizeScaleAndChunkShift_ & kChunkCountShiftMask;
-  }
+  uint8_t chunkShift() const noexcept { return packed_ & kChunkCountShiftMask; }
 
   std::size_t chunkCount() const noexcept {
     const auto chunkCountShift = chunkShift();
@@ -1383,43 +1379,34 @@ struct PackedSizeAndChunkShift {
   }
 
   uint16_t scale() const noexcept {
-    return static_cast<uint16_t>(
-        (packedSizeScaleAndChunkShift_ >> kScaleShift) & kScaleMask);
+    return static_cast<uint16_t>((packed_ >> kScaleShift) & kScaleMask);
   }
 
   void setSize(std::size_t sz) noexcept {
     FOLLY_SAFE_DCHECK(sz <= kMaxSize, sz);
-    packedSizeScaleAndChunkShift_ =
-        (packedSizeScaleAndChunkShift_ & ~kSizeMask) |
-        (static_cast<uint64_t>(sz) << kSizeShift);
+    packed_ =
+        (packed_ & ~kSizeMask) | (static_cast<uint64_t>(sz) << kSizeShift);
   }
 
-  void incrementSize() noexcept {
-    packedSizeScaleAndChunkShift_ += (uint64_t{1} << kSizeShift);
-  }
+  void incrementSize() noexcept { packed_ += (uint64_t{1} << kSizeShift); }
 
-  void decrementSize() noexcept {
-    packedSizeScaleAndChunkShift_ -= (uint64_t{1} << kSizeShift);
-  }
+  void decrementSize() noexcept { packed_ -= (uint64_t{1} << kSizeShift); }
 
   void setChunkCountAndScale(std::size_t newCount, std::size_t newScale) {
     FOLLY_SAFE_DCHECK(
         folly::isPowTwo(newCount), newCount); // note that this forbids 0!
     FOLLY_SAFE_DCHECK(newScale <= kScaleMask, newScale);
     const auto shift = findFirstSet(newCount) - 1; // firstSet is 1-based.
-    packedSizeScaleAndChunkShift_ =
-        (packedSizeScaleAndChunkShift_ & kSizeMask) |
+    packed_ = (packed_ & kSizeMask) |
         (static_cast<uint64_t>(newScale) << kScaleShift) | shift;
     FOLLY_SAFE_DCHECK(chunkCount() == newCount, "");
     FOLLY_SAFE_DCHECK(scale() == newScale, "");
   }
 
-  void swap(PackedSizeAndChunkShift& rhs) noexcept {
-    std::swap(packedSizeScaleAndChunkShift_, rhs.packedSizeScaleAndChunkShift_);
-  }
+  void swap(PackedMetadata& rhs) noexcept { std::swap(packed_, rhs.packed_); }
 };
 
-struct UnpackedSizeAndChunkShift {
+struct UnpackedMetadata {
  private:
   // Simple implementation for 32-bit systems: just use two words.
   std::size_t size_ = 0;
@@ -1466,86 +1453,17 @@ struct UnpackedSizeAndChunkShift {
     FOLLY_SAFE_DCHECK(scale() == newScale, "");
   }
 
-  void swap(UnpackedSizeAndChunkShift& rhs) noexcept {
+  void swap(UnpackedMetadata& rhs) noexcept {
     std::swap(size_, rhs.size_);
     std::swap(chunkShift_, rhs.chunkShift_);
     std::swap(scale_, rhs.scale_);
   }
 };
 
-using SizeAndChunkShift = std::conditional_t<
+using Metadata = std::conditional_t<
     sizeof(uint64_t) == sizeof(std::size_t),
-    PackedSizeAndChunkShift,
-    UnpackedSizeAndChunkShift>;
-
-template <typename ItemIter, bool EnablePackedItemIter>
-struct SizeAndChunkShiftAndPackedBegin {
- private:
-  SizeAndChunkShift sizeAndChunkShift_;
-
-  typename ItemIter::Packed packedBegin_{};
-
- public:
-  uint64_t size() const { return sizeAndChunkShift_.size(); }
-
-  uint8_t chunkShift() const { return sizeAndChunkShift_.chunkShift(); }
-
-  std::size_t chunkCount() const { return sizeAndChunkShift_.chunkCount(); }
-
-  uint16_t scale() const { return sizeAndChunkShift_.scale(); }
-
-  void setSize(uint64_t sz) { sizeAndChunkShift_.setSize(sz); }
-
-  void incrementSize() { sizeAndChunkShift_.incrementSize(); }
-
-  void decrementSize() { sizeAndChunkShift_.decrementSize(); }
-
-  void setChunkCountAndScale(std::size_t count, std::size_t s) {
-    sizeAndChunkShift_.setChunkCountAndScale(count, s);
-  }
-
-  typename ItemIter::Packed& packedBegin() { return packedBegin_; }
-
-  typename ItemIter::Packed const& packedBegin() const { return packedBegin_; }
-
-  void swap(SizeAndChunkShiftAndPackedBegin& rhs) noexcept {
-    sizeAndChunkShift_.swap(rhs.sizeAndChunkShift_);
-    std::swap(packedBegin_, rhs.packedBegin_);
-  }
-};
-
-template <typename ItemIter>
-struct SizeAndChunkShiftAndPackedBegin<ItemIter, false> {
- private:
-  SizeAndChunkShift sizeAndChunkShift_;
-
- public:
-  uint64_t size() const { return sizeAndChunkShift_.size(); }
-
-  uint8_t chunkShift() const { return sizeAndChunkShift_.chunkShift(); }
-
-  std::size_t chunkCount() const { return sizeAndChunkShift_.chunkCount(); }
-
-  uint16_t scale() const { return sizeAndChunkShift_.scale(); }
-
-  void setSize(uint64_t sz) { sizeAndChunkShift_.setSize(sz); }
-
-  void incrementSize() { sizeAndChunkShift_.incrementSize(); }
-
-  void decrementSize() { sizeAndChunkShift_.decrementSize(); }
-
-  void setChunkCountAndScale(std::size_t count, std::size_t s) {
-    sizeAndChunkShift_.setChunkCountAndScale(count, s);
-  }
-
-  [[noreturn]] typename ItemIter::Packed& packedBegin() {
-    assume_unreachable();
-  }
-
-  [[noreturn]] typename ItemIter::Packed const& packedBegin() const {
-    assume_unreachable();
-  }
-};
+    PackedMetadata,
+    UnpackedMetadata>;
 
 template <typename Policy>
 class F14Table : public Policy {
@@ -1585,7 +1503,7 @@ class F14Table : public Policy {
   using BytePtr = typename std::allocator_traits<ByteAlloc>::pointer;
 
   using Chunk = F14Chunk<Item>;
-  static_assert(Chunk::kCapacityScaleBits <= SizeAndChunkShift::kScaleBits);
+  static_assert(Chunk::kCapacityScaleBits <= Metadata::kScaleBits);
   using ChunkPtr =
       typename std::pointer_traits<BytePtr>::template rebind<Chunk>;
   using ChunkHeaderPtr =
@@ -1597,11 +1515,21 @@ class F14Table : public Policy {
   using ItemIter = F14ItemIter<ChunkPtr>;
 
  private:
+  struct MetadataWithPackedBegin : Metadata {
+    typename ItemIter::Packed packedBegin_{};
+
+    void swap(MetadataWithPackedBegin& rhs) noexcept {
+      Metadata::swap(rhs);
+      using std::swap;
+      swap(packedBegin_, rhs.packedBegin_);
+    }
+  };
+
   //////// begin fields
 
   ChunkHeaderPtr chunks_{Chunk::getSomeEmptyInstance()};
-  SizeAndChunkShiftAndPackedBegin<ItemIter, kEnableItemIteration>
-      sizeAndChunkShiftAndPackedBegin_;
+  std::conditional_t<kEnableItemIteration, MetadataWithPackedBegin, Metadata>
+      metadata_;
 
   //////// end fields
 
@@ -1613,13 +1541,9 @@ class F14Table : public Policy {
     return static_cast<Chunk*>(std::to_address(chunks_));
   }
 
-  uint8_t chunkShift() const {
-    return sizeAndChunkShiftAndPackedBegin_.chunkShift();
-  }
+  uint8_t chunkShift() const { return metadata_.chunkShift(); }
 
-  std::size_t chunkCount() const {
-    return sizeAndChunkShiftAndPackedBegin_.chunkCount();
-  }
+  std::size_t chunkCount() const { return metadata_.chunkCount(); }
 
   std::size_t moduloByChunkCount(std::size_t index) const {
 #ifdef __BMI2__
@@ -1644,8 +1568,7 @@ class F14Table : public Policy {
   void swapContents(F14Table& rhs) noexcept {
     using std::swap;
     swap(chunks_, rhs.chunks_);
-    swap(
-        sizeAndChunkShiftAndPackedBegin_, rhs.sizeAndChunkShiftAndPackedBegin_);
+    metadata_.swap(rhs.metadata_);
   }
 
  public:
@@ -1851,22 +1774,23 @@ class F14Table : public Policy {
 
  public:
   ItemIter begin() const noexcept {
-    FOLLY_SAFE_DCHECK(kEnableItemIteration, "");
-    return ItemIter{sizeAndChunkShiftAndPackedBegin_.packedBegin()};
+    if constexpr (kEnableItemIteration) {
+      return ItemIter{metadata_.packedBegin_};
+    } else {
+      assume_unreachable();
+    }
   }
 
   ItemIter end() const noexcept { return ItemIter{}; }
 
   bool empty() const noexcept { return size() == 0; }
 
-  std::size_t size() const noexcept {
-    return to_narrow(sizeAndChunkShiftAndPackedBegin_.size());
-  }
+  std::size_t size() const noexcept { return to_narrow(metadata_.size()); }
 
   std::size_t max_size() const noexcept {
     auto& a = this->alloc();
     return std::min<std::size_t>(
-        {SizeAndChunkShift::kMaxSize,
+        {Metadata::kMaxSize,
          std::numeric_limits<InternalSizeType>::max(),
          AllocTraits::max_size(a)});
   }
@@ -2120,12 +2044,12 @@ class F14Table : public Policy {
     if constexpr (kEnableItemIteration) {
       // packedBegin is the max of all valid ItemIter::pack()
       auto packed = iter.pack();
-      if (sizeAndChunkShiftAndPackedBegin_.packedBegin() < packed) {
-        sizeAndChunkShiftAndPackedBegin_.packedBegin() = packed;
+      if (metadata_.packedBegin_ < packed) {
+        metadata_.packedBegin_ = packed;
       }
     }
 
-    sizeAndChunkShiftAndPackedBegin_.incrementSize();
+    metadata_.incrementSize();
   }
 
   // Ignores hp if pos.chunk()->hostedOverflowCount() == 0
@@ -2157,15 +2081,15 @@ class F14Table : public Policy {
   }
 
   void adjustSizeAndBeginBeforeErase(ItemIter iter) {
-    sizeAndChunkShiftAndPackedBegin_.decrementSize();
+    metadata_.decrementSize();
     if constexpr (kEnableItemIteration) {
-      if (iter.pack() == sizeAndChunkShiftAndPackedBegin_.packedBegin()) {
+      if (iter.pack() == metadata_.packedBegin_) {
         if (size() == 0) {
           iter = ItemIter{};
         } else {
           iter.precheckedAdvance();
         }
-        sizeAndChunkShiftAndPackedBegin_.packedBegin() = iter.pack();
+        metadata_.packedBegin_ = iter.pack();
       }
     }
   }
@@ -2260,12 +2184,12 @@ class F14Table : public Policy {
       // most happy path
       auto n = chunkAllocSize(chunkCount(), scale);
       std::memcpy(chunksToAddress(), src.chunksToAddress(), n);
-      sizeAndChunkShiftAndPackedBegin_.setSize(src.size());
+      metadata_.setSize(src.size());
       if constexpr (kEnableItemIteration) {
         auto srcBegin = src.begin();
         auto srcChunkIdx =
             Chunk::chunkRawIndex(src.chunksToAddress(), &*srcBegin.chunk());
-        sizeAndChunkShiftAndPackedBegin_.packedBegin() =
+        metadata_.packedBegin_ =
             ItemIter{chunkAt(srcChunkIdx), srcBegin.index()}.pack();
       }
       if constexpr (kContinuousCapacity) {
@@ -2301,7 +2225,7 @@ class F14Table : public Policy {
           this->constructValueAtItem(
               0, dst, std::forward<decltype(srcArg)>(srcArg));
           dstChunk->setTag(dstI, srcChunk->tag(srcI));
-          sizeAndChunkShiftAndPackedBegin_.incrementSize();
+          metadata_.incrementSize();
         }
 
         srcChunk = Chunk::prevChunkRaw(srcChunk);
@@ -2313,7 +2237,7 @@ class F14Table : public Policy {
       if constexpr (kEnableItemIteration) {
         std::size_t maxChunkIndex = Chunk::chunkRawIndex(
             src.chunksToAddress(), &*src.lastOccupiedChunk());
-        sizeAndChunkShiftAndPackedBegin_.packedBegin() =
+        metadata_.packedBegin_ =
             ItemIter{
                 chunkAt(maxChunkIndex),
                 chunkAt(maxChunkIndex)->lastOccupied().index()}
@@ -2573,8 +2497,7 @@ class F14Table : public Policy {
 
     chunks_ = initializeChunks(rawAllocation, newChunkCount, newCapacityScale);
 
-    sizeAndChunkShiftAndPackedBegin_.setChunkCountAndScale(
-        newChunkCount, newCapacityScale);
+    metadata_.setChunkCountAndScale(newChunkCount, newCapacityScale);
 
     this->afterRehash(
         std::move(undoState), true, 0, 0, newCapacity, nullptr, 0);
@@ -2627,8 +2550,7 @@ class F14Table : public Policy {
         origSize, origCapacity, newCapacity, newAllocSize, rawAllocation);
     chunks_ = initializeChunks(rawAllocation, newChunkCount, newCapacityScale);
 
-    sizeAndChunkShiftAndPackedBegin_.setChunkCountAndScale(
-        newChunkCount, newCapacityScale);
+    metadata_.setChunkCountAndScale(newChunkCount, newCapacityScale);
 
     bool success = false;
     SCOPE_EXIT {
@@ -2645,8 +2567,7 @@ class F14Table : public Policy {
         finishedRawAllocation = rawAllocation;
         finishedAllocSize = newAllocSize;
         chunks_ = origChunks;
-        sizeAndChunkShiftAndPackedBegin_.setChunkCountAndScale(
-            origChunkCount, origCapacityScale);
+        metadata_.setChunkCountAndScale(origChunkCount, origCapacityScale);
         F14LinkCheck<getF14IntrinsicsMode()>::check();
       }
 
@@ -2678,8 +2599,7 @@ class F14Table : public Policy {
         ++srcI;
       }
       if constexpr (kEnableItemIteration) {
-        sizeAndChunkShiftAndPackedBegin_.packedBegin() =
-            ItemIter{dstChunk, dstI - 1}.pack();
+        metadata_.packedBegin_ = ItemIter{dstChunk, dstI - 1}.pack();
       }
     } else {
       // 1 byte per chunk means < 1 bit per value temporary overhead
@@ -2776,7 +2696,7 @@ class F14Table : public Policy {
         while (fullness[i] == 0) {
           --i;
         }
-        sizeAndChunkShiftAndPackedBegin_.packedBegin() =
+        metadata_.packedBegin_ =
             ItemIter{chunkAt(i), std::size_t{fullness[i]} - 1}.pack();
       }
     }
@@ -2955,7 +2875,7 @@ class F14Table : public Policy {
   template <bool Reset>
   void clearImpl() noexcept {
     FOLLY_SAFE_DCHECK(!!chunks_);
-    auto const origScale = sizeAndChunkShiftAndPackedBegin_.scale();
+    auto const origScale = metadata_.scale();
     if (origScale == 0) {
       FOLLY_SAFE_DCHECK(
           Chunk::isEmptyInstance(chunksToAddress()) && empty() &&
@@ -3004,9 +2924,9 @@ class F14Table : public Policy {
         chunkAt(0)->markEof(origScale);
       }
       if constexpr (kEnableItemIteration) {
-        sizeAndChunkShiftAndPackedBegin_.packedBegin() = ItemIter{}.pack();
+        metadata_.packedBegin_ = ItemIter{}.pack();
       }
-      sizeAndChunkShiftAndPackedBegin_.setSize(0);
+      metadata_.setSize(0);
     }
 
     if (willReset) {
@@ -3015,7 +2935,7 @@ class F14Table : public Policy {
       std::size_t rawSize = chunkAllocSize(chunkCount(), origScale);
 
       chunks_ = Chunk::getSomeEmptyInstance();
-      sizeAndChunkShiftAndPackedBegin_.setChunkCountAndScale(1, 0);
+      metadata_.setChunkCountAndScale(1, 0);
 
       this->afterReset(origSize, origCapacity, rawAllocation, rawSize);
     } else {
@@ -3176,9 +3096,7 @@ class F14Table : public Policy {
         (Chunk::isEmptyInstance(chunksToAddress())) == (bucket_count() == 0),
         "");
     FOLLY_SAFE_DCHECK(
-        sizeAndChunkShiftAndPackedBegin_.scale() ==
-            Chunk::capacityScale(chunksToAddress()),
-        "");
+        metadata_.scale() == Chunk::capacityScale(chunksToAddress()), "");
 
     std::size_t n1 = 0;
     std::size_t n2 = 0;

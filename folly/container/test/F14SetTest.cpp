@@ -26,6 +26,7 @@ FOLLY_GNU_DISABLE_WARNING("-Wdeprecated-declarations")
 // clang-format on
 
 #include <algorithm>
+#include <array>
 #include <list>
 #include <numeric>
 #include <random>
@@ -805,6 +806,21 @@ TEST(F14FastSet, pmrSimple) {
 #if FOLLY_F14_VECTOR_INTRINSICS_AVAILABLE
 
 TEST(F14Set, ContainerSize) {
+  static_assert(
+      sizeof(F14ValueSet<int>) ==
+      sizeof(folly::f14::detail::Metadata) + 2 * sizeof(void*));
+  static_assert(
+      sizeof(F14NodeSet<int>) ==
+      sizeof(folly::f14::detail::Metadata) + 2 * sizeof(void*));
+  static_assert(
+      sizeof(F14VectorSet<int>) ==
+      sizeof(folly::f14::detail::Metadata) + 2 * sizeof(void*));
+  static_assert(
+      sizeof(F14FastSet<int>) ==
+      sizeof(folly::f14::detail::Metadata) + 2 * sizeof(void*));
+  static_assert(
+      sizeof(F14FastSet<std::array<char, 24>>) ==
+      sizeof(folly::f14::detail::Metadata) + 2 * sizeof(void*));
   {
     F14ValueSet<int> set;
     set.insert(10);
@@ -1345,7 +1361,7 @@ TEST(F14ValueSet, maxSize) {
   EXPECT_EQ(
       s.max_size(),
       std::min(
-          folly::f14::detail::SizeAndChunkShift::kMaxSize,
+          folly::f14::detail::Metadata::kMaxSize,
           std::allocator_traits<decltype(s)::allocator_type>::max_size(
               s.get_allocator())));
 }
@@ -1355,7 +1371,7 @@ TEST(F14NodeSet, maxSize) {
   EXPECT_EQ(
       s.max_size(),
       std::min(
-          folly::f14::detail::SizeAndChunkShift::kMaxSize,
+          folly::f14::detail::Metadata::kMaxSize,
           std::allocator_traits<decltype(s)::allocator_type>::max_size(
               s.get_allocator())));
 }
@@ -1365,7 +1381,7 @@ TEST(F14VectorSet, maxSize) {
   EXPECT_EQ(
       s.max_size(),
       std::min(
-          {folly::f14::detail::SizeAndChunkShift::kMaxSize,
+          {folly::f14::detail::Metadata::kMaxSize,
            std::size_t{std::numeric_limits<uint32_t>::max()},
            std::allocator_traits<decltype(s)::allocator_type>::max_size(
                s.get_allocator())}));
