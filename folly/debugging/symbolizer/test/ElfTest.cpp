@@ -388,14 +388,19 @@ TEST_F(ElfTest, ExtendedSectionIndexRejectsBadSymndxEntsize) {
 }
 
 TEST_F(ElfTest, SymbolValueRejectsUndefAndReservedSectionIndices) {
-  // Build an executable ELF with enough sections that SHN_ABS (0xfff1) and
-  // SHN_COMMON (0xfff2) would index real sections if not screened as reserved,
-  // and section 0 (SHT_NULL) holds the extended section count in sh_size.
+  // Build an executable ELF with > 65536 sections so SHN_ABS (0xfff1),
+  // SHN_COMMON (0xfff2), and literal SHN_XINDEX (0xffff) all index real
+  // sections if not screened as reserved, and a true >16-bit extended section
+  // index (0x10004) catches 16-bit truncation of SHT_SYMTAB_SHNDX entries.
+  // Section 0 uses SHT_PROGBITS (malformed per gABI, accepted by openNoThrow)
+  // so SHN_UNDEF guards are tested independently of valueAt's SHT_NULL guard,
+  // while kNullSection isolates valueAt's SHT_NULL guard directly.
   constexpr size_t kSymtab = 1;
-  constexpr size_t kSymndx = 2;
-  constexpr size_t kStrtab = 3;
-  constexpr size_t kNullSection = 4;
-  constexpr size_t kExtendedSection = SHN_COMMON + 1;
+  constexpr size_t kWrongSymndx = 2;
+  constexpr size_t kSymndx = 3;
+  constexpr size_t kStrtab = 4;
+  constexpr size_t kNullSection = 5;
+  constexpr size_t kExtendedSection = 0x10000 + kStrtab;
   constexpr size_t kSectionCount = kExtendedSection + 1;
 
   ElfFile source(kDefaultElf);
@@ -420,8 +425,12 @@ TEST_F(ElfTest, SymbolValueRejectsUndefAndReservedSectionIndices) {
   };
 
   constexpr uint64_t kDataAddr = 0x4000;
+  constexpr uint64_t kExtendedAddr = 0x5000;
   const uint64_t payload = 0xdeadbeefcafebabeULL;
+  const uint64_t extendedPayload = 0x0123456789abcdefULL;
   const size_t dataOffset = appendBytes(&payload, sizeof(payload));
+  const size_t extendedDataOffset =
+      appendBytes(&extendedPayload, sizeof(extendedPayload));
 
   ElfSym syms[7]{};
   // 1: SHN_UNDEF
@@ -455,13 +464,17 @@ TEST_F(ElfTest, SymbolValueRejectsUndefAndReservedSectionIndices) {
   syms[5].st_shndx = kNullSection;
   syms[5].st_value = kDataAddr;
   syms[5].st_size = sizeof(uint64_t);
-  // 6: SHN_XINDEX pointing to a real section at index >= SHN_LORESERVE
+  // 6: SHN_XINDEX pointing to a real section at index > UINT16_MAX
   syms[6].st_name = 33;
   syms[6].st_info = ELF32_ST_INFO(STB_GLOBAL, STT_OBJECT);
   syms[6].st_shndx = SHN_XINDEX;
-  syms[6].st_value = kDataAddr;
+  syms[6].st_value = kExtendedAddr;
   syms[6].st_size = sizeof(uint64_t);
   const size_t symtabOffset = appendBytes(syms, sizeof(syms));
+
+  const uint32_t wrongSymndxEntries[7] = {0, 0, 0, 0, SHN_ABS, 0, SHN_UNDEF};
+  const size_t wrongSymndxOffset =
+      appendBytes(wrongSymndxEntries, sizeof(wrongSymndxEntries));
 
   const uint32_t symndxEntries[7] = {
       0, 0, 0, 0, SHN_UNDEF, 0, static_cast<uint32_t>(kExtendedSection)};
@@ -480,7 +493,9 @@ TEST_F(ElfTest, SymbolValueRejectsUndefAndReservedSectionIndices) {
   phdr.p_align = 0x1000;
 
   std::vector<ElfShdr> shdrs(kSectionCount);
-  shdrs[0].sh_type = SHT_NULL;
+  // SHT_PROGBITS at index 0 ensures valueAt would succeed on index 0 if any
+  // SHN_UNDEF guard were removed.
+  shdrs[0].sh_type = SHT_PROGBITS;
   shdrs[0].sh_size = kSectionCount;
   shdrs[kSymtab].sh_type = SHT_SYMTAB;
   shdrs[kSymtab].sh_offset = symtabOffset;
@@ -488,6 +503,14 @@ TEST_F(ElfTest, SymbolValueRejectsUndefAndReservedSectionIndices) {
   shdrs[kSymtab].sh_link = kStrtab;
   shdrs[kSymtab].sh_entsize = sizeof(ElfSym);
   shdrs[kSymtab].sh_addralign = alignof(ElfSym);
+  // Decoy SHT_SYMTAB_SHNDX preceding kSymndx with a mismatched sh_link so
+  // getSymbolSection must match sh_link == kSymtab.
+  shdrs[kWrongSymndx].sh_type = SHT_SYMTAB_SHNDX;
+  shdrs[kWrongSymndx].sh_offset = wrongSymndxOffset;
+  shdrs[kWrongSymndx].sh_size = sizeof(wrongSymndxEntries);
+  shdrs[kWrongSymndx].sh_link = kStrtab;
+  shdrs[kWrongSymndx].sh_entsize = sizeof(uint32_t);
+  shdrs[kWrongSymndx].sh_addralign = alignof(uint32_t);
   shdrs[kSymndx].sh_type = SHT_SYMTAB_SHNDX;
   shdrs[kSymndx].sh_offset = symndxOffset;
   shdrs[kSymndx].sh_size = sizeof(symndxEntries);
@@ -504,16 +527,30 @@ TEST_F(ElfTest, SymbolValueRejectsUndefAndReservedSectionIndices) {
   shdrs[kNullSection].sh_addr = kDataAddr;
   shdrs[kNullSection].sh_offset = dataOffset;
   shdrs[kNullSection].sh_size = sizeof(payload);
-  // Real sections sitting at reserved indices SHN_ABS / SHN_COMMON and at a
-  // true extended section index (>= SHN_LORESERVE).
-  constexpr size_t kRealIndices[] = {SHN_ABS, SHN_COMMON, kExtendedSection};
-  for (const size_t idx : kRealIndices) {
+  // Real sections sitting at reserved indices SHN_ABS and SHN_COMMON.
+  constexpr size_t kReservedIndices[] = {SHN_ABS, SHN_COMMON};
+  for (const size_t idx : kReservedIndices) {
     shdrs[idx].sh_type = SHT_PROGBITS;
     shdrs[idx].sh_flags = SHF_ALLOC;
     shdrs[idx].sh_addr = kDataAddr;
     shdrs[idx].sh_offset = dataOffset;
     shdrs[idx].sh_size = sizeof(payload);
   }
+  // Readable decoy section at literal SHN_XINDEX (0xffff) matching syms[6]'s
+  // address with a different payload so the 1-arg overload cannot pass merely
+  // by falling past the section table, and 2-arg resolution cannot confuse
+  // literal 0xffff with kExtendedSection.
+  shdrs[SHN_XINDEX].sh_type = SHT_PROGBITS;
+  shdrs[SHN_XINDEX].sh_flags = SHF_ALLOC;
+  shdrs[SHN_XINDEX].sh_addr = kExtendedAddr;
+  shdrs[SHN_XINDEX].sh_offset = dataOffset;
+  shdrs[SHN_XINDEX].sh_size = sizeof(payload);
+  // True >16-bit extended section index with distinct address and payload.
+  shdrs[kExtendedSection].sh_type = SHT_PROGBITS;
+  shdrs[kExtendedSection].sh_flags = SHF_ALLOC;
+  shdrs[kExtendedSection].sh_addr = kExtendedAddr;
+  shdrs[kExtendedSection].sh_offset = extendedDataOffset;
+  shdrs[kExtendedSection].sh_size = sizeof(extendedPayload);
 
   std::memcpy(bytes.data(), &header, sizeof(header));
   std::memcpy(bytes.data() + sizeof(ElfEhdr), &phdr, sizeof(phdr));
@@ -527,6 +564,7 @@ TEST_F(ElfTest, SymbolValueRejectsUndefAndReservedSectionIndices) {
   ElfFile elfFile;
   ASSERT_EQ(ElfFile::kSuccess, elfFile.openNoThrow(tmpFile.path().c_str()));
 
+  using ValueBytes = std::array<uint8_t, sizeof(uint64_t)>;
   const ElfShdr* symtab = elfFile.getSectionByIndex(kSymtab);
   ASSERT_NE(nullptr, symtab);
   size_t rejected = 0;
@@ -538,10 +576,12 @@ TEST_F(ElfTest, SymbolValueRejectsUndefAndReservedSectionIndices) {
     EXPECT_EQ(nullptr, elfFile.getSymbolValue<uint32_t>(&sym));
     if (sym.st_name == 33) {
       ++resolvedExtended;
-      const auto* val = elfFile.getSymbolValue<uint64_t>(symtab, &sym);
+      const auto* val = elfFile.getSymbolValue<ValueBytes>(symtab, &sym);
       EXPECT_NE(nullptr, val);
       if (val != nullptr) {
-        EXPECT_EQ(payload, *val);
+        uint64_t actual = 0;
+        std::memcpy(&actual, val->data(), sizeof(actual));
+        EXPECT_EQ(extendedPayload, actual);
       }
       return false;
     }
@@ -1024,7 +1064,7 @@ TEST_F(ElfTest, SectionContainingAddressSkipsNullAndNonAllocSections) {
   shdrs[0].sh_type = SHT_NULL;
   shdrs[0].sh_size = kSectionCount;
   shdrs[1].sh_type = SHT_PROGBITS;
-  shdrs[1].sh_flags = 0; // non-SHF_ALLOC, like debug/metadata sections
+  shdrs[1].sh_flags = SHF_WRITE; // non-zero flags without SHF_ALLOC
   shdrs[1].sh_addr = 0;
   shdrs[1].sh_offset = dataOffset;
   shdrs[1].sh_size = 64;
@@ -1034,7 +1074,7 @@ TEST_F(ElfTest, SectionContainingAddressSkipsNullAndNonAllocSections) {
   shdrs[2].sh_offset = dataOffset;
   shdrs[2].sh_size = 16;
   shdrs[3].sh_type = SHT_PROGBITS;
-  shdrs[3].sh_flags = SHF_ALLOC;
+  shdrs[3].sh_flags = SHF_ALLOC | SHF_WRITE;
   shdrs[3].sh_addr = 0x4000;
   shdrs[3].sh_offset = dataOffset;
   shdrs[3].sh_size = 16;
@@ -1049,14 +1089,16 @@ TEST_F(ElfTest, SectionContainingAddressSkipsNullAndNonAllocSections) {
   ElfFile elfFile;
   ASSERT_EQ(ElfFile::kSuccess, elfFile.openNoThrow(tmpFile.path().c_str()));
 
-  // Must not match SHT_NULL section 0 (sh_size == 4 >= sizeof(uint32_t)),
-  // non-alloc section 1 (sh_addr == 0, sh_size == 64), or SHT_NULL+SHF_ALLOC
-  // section 2 (sh_addr == 0x2000).
+  // Must not match SHT_NULL section 0 (sh_size == 4), non-alloc section 1
+  // (sh_addr == 0, sh_size == 64), or SHT_NULL+SHF_ALLOC section 2
+  // (sh_addr == 0x2000). Querying address 32 sits outside section 0's range so
+  // section 0 cannot shadow section 1 in getAddressValue.
   EXPECT_EQ(nullptr, elfFile.getSectionContainingAddress(0));
   EXPECT_EQ(nullptr, elfFile.getSectionContainingAddress(2));
   EXPECT_EQ(nullptr, elfFile.getSectionContainingAddress(32));
   EXPECT_EQ(nullptr, elfFile.getSectionContainingAddress(0x2004));
   EXPECT_EQ(nullptr, elfFile.getAddressValue<uint32_t>(0));
+  EXPECT_EQ(nullptr, elfFile.getAddressValue<uint32_t>(32));
   EXPECT_EQ(nullptr, elfFile.getAddressValue<uint32_t>(0x2000));
 
   const auto* allocSection = elfFile.getSectionContainingAddress(0x4004);
