@@ -691,10 +691,14 @@ class rich_exception_ptr_impl : protected B {
   }
 
   /// Copy constructor & assignment
-  constexpr rich_exception_ptr_impl(const rich_exception_ptr_impl& other) {
+  // `noexcept`: copying at most copies a `std::exception_ptr` and assigning
+  // also releases one, and no `std::exception_ptr` operation may throw.
+  constexpr rich_exception_ptr_impl(
+      const rich_exception_ptr_impl& other) noexcept {
     copy_from_impl(other);
   }
-  rich_exception_ptr_impl& operator=(const rich_exception_ptr_impl& other) {
+  rich_exception_ptr_impl& operator=(
+      const rich_exception_ptr_impl& other) noexcept {
     if (this != &other) {
       destroy_owned_state_and_bits_caller_must_reset();
       copy_from_impl(other);

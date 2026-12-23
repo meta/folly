@@ -171,6 +171,16 @@ static_assert(std::is_nothrow_constructible_v<result<int>, error_or_stopped&&>);
 static_assert(std::is_nothrow_constructible_v<result<>, error_or_stopped&&>);
 static_assert(noexcept(std::declval<const result<int>&>().has_value()));
 
+// Copying an error at most bumps an `std::exception_ptr` refcount
+static_assert(std::is_nothrow_copy_constructible_v<error_or_stopped>);
+static_assert(std::is_nothrow_copy_assignable_v<error_or_stopped>);
+static_assert(
+    std::is_nothrow_constructible_v<result<int>, const error_or_stopped&>);
+static_assert(
+    std::is_nothrow_constructible_v<result<>, const error_or_stopped&>);
+static_assert(std::is_nothrow_copy_constructible_v<result<>>);
+static_assert(std::is_nothrow_copy_assignable_v<result<>>);
+
 // Simple conversions between compatible result types
 static_assert(std::is_constructible_v<result<int>, result<long>>);
 static_assert(std::is_constructible_v<result<float>, result<int>>);

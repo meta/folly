@@ -463,7 +463,8 @@ class result_crtp {
 
   explicit result_crtp(class error_or_stopped&& eos) noexcept
       : eos_{std::move(eos)} {}
-  explicit result_crtp(const class error_or_stopped& eos) : eos_{eos} {}
+  explicit result_crtp(const class error_or_stopped& eos) noexcept
+      : eos_{eos} {}
 
  public:
   ~result_crtp() = default;
@@ -540,8 +541,6 @@ class result_crtp {
     }
     return detail::dfatal_get_bad_result_access_error();
   }
-  // noexcept: std::exception_ptr copy is non-throwing on all major platforms
-  // (atomic refcount increment via Itanium ABI or MSVC shared_ptr-like impl).
   const class error_or_stopped& error_or_stopped() const& noexcept {
     if (!eos_.is_result_has_value()) [[likely]] {
       return eos_;
@@ -757,7 +756,7 @@ result final : public detail::result_crtp<result<T>, T> {
   /// This forbids `result<error_or_stopped>` (`static_assert` in CRTP).
   /*implicit*/ result(class error_or_stopped&& eos) noexcept
       : base{std::move(eos)} {}
-  explicit result(const class error_or_stopped& eos) : base{eos} {}
+  explicit result(const class error_or_stopped& eos) noexcept : base{eos} {}
 
   /// Copy- & move-conversion from a reference wrapper.
   ///
@@ -1020,8 +1019,8 @@ class [[nodiscard]] [[FOLLY_ATTR_CLANG_CORO_AWAIT_ELIDABLE]] result<void> final
   }
 
   /// Copyable
-  result(const result& that) : base{that} {}
-  result& operator=(const result& that) {
+  result(const result& that) noexcept : base{that} {}
+  result& operator=(const result& that) noexcept {
     if (this != &that) [[likely]] {
       this->eos_ = that.eos_;
     }
@@ -1034,7 +1033,7 @@ class [[nodiscard]] [[FOLLY_ATTR_CLANG_CORO_AWAIT_ELIDABLE]] result<void> final
   /// Implicitly movable / explicitly copyable from `error_or_stopped`.
   /*implicit*/ result(class error_or_stopped&& eos) noexcept
       : base{std::move(eos)} {}
-  explicit result(const class error_or_stopped& eos) : base{eos} {}
+  explicit result(const class error_or_stopped& eos) noexcept : base{eos} {}
 
   /// Fallible conversion from other result types. Details in `result<T>` ctor.
   /// Accepts `result<void>` OR types convertible to `result<void>`.
