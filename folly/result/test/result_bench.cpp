@@ -293,6 +293,43 @@ BENCHMARK(try_to_result_error, iters) {
   });
 }
 
+BENCHMARK_DRAW_LINE(); // Errors ingested from `std::exception_ptr`:
+
+// `Try` -> `result` -> `Try`, as when a coroutine gets a child `Task`'s error
+// via `value_or_error()`, and forwards it with `co_yield co_result(...)`.
+// Measures ingestion plus the moving extraction.
+BENCHMARK(try_to_result_to_try_error, iters) {
+  auto ew = make_exception_wrapper<std::runtime_error>("e");
+  BenchmarkSuspender suspender;
+  suspender.dismissing([&] {
+    while (iters--) {
+      compiler_must_not_elide(result_to_try(try_to_result(Try<int>{ew})));
+    }
+  });
+}
+
+BENCHMARK(result_to_try_error_from_ew, iters) {
+  auto r =
+      try_to_result(Try<int>{make_exception_wrapper<std::runtime_error>("e")});
+  BenchmarkSuspender suspender;
+  suspender.dismissing([&] {
+    while (iters--) {
+      compiler_must_not_elide(result_to_try(r));
+    }
+  });
+}
+
+BENCHMARK(eos_has_stopped_false_from_eptr, iters) {
+  auto eos = error_or_stopped::from_exception_ptr_slow(
+      make_exception_wrapper<std::runtime_error>("e").exception_ptr());
+  BenchmarkSuspender suspender;
+  suspender.dismissing([&] {
+    while (iters--) {
+      compiler_must_not_elide(eos.has_stopped());
+    }
+  });
+}
+
 } // namespace folly::test
 
 int main(int argc, char** argv) {
