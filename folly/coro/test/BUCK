@@ -516,6 +516,28 @@ fb_dirsync_cpp_benchmark(
     ],
 )
 
+fb_dirsync_cpp_benchmark(
+    name = "task_storage_bench",
+    srcs = ["TaskStorageBenchmark.cpp"],
+    headers = [],
+    deps = [
+        "//folly:benchmark",
+        "//folly:exception_wrapper",
+        "//folly:operation_cancelled",
+        "//folly:portability",
+        "//folly:try",
+        "//folly/coro:blocking_wait",
+        "//folly/coro:error",
+        "//folly/coro:invoke",
+        "//folly/coro:nothrow",
+        "//folly/coro:task",
+        "//folly/coro:value_or_error",
+        "//folly/coro:via_if_async",
+        "//folly/result:coro",
+        "//folly/result:result",
+    ],
+)
+
 fb_dirsync_cpp_unittest(
     name = "task_wrapper_test",
     srcs = ["TaskWrapperTest.cpp"],
