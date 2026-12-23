@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <folly/ScopeGuard.h>
 #include <folly/coro/GtestHelpers.h>
 #include <folly/coro/Timeout.h>
 #include <folly/coro/ValueOrFatal.h>
@@ -620,11 +621,15 @@ CO_TEST(AsyncClosure, cleanupAfterError) {
   EXPECT_EQ(111, res.tryGetExceptionObject<MagicError>()->magic_);
 }
 
+struct ErrFromSetCancelToken : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+
 struct SetCancelTokenThrows : HasCleanup {
   using HasCleanup::HasCleanup;
   [[noreturn]] void setParentCancelToken(
       async_closure_private_t, const CancellationToken&) {
-    throw std::runtime_error("setParentCancelToken");
+    throw ErrFromSetCancelToken("setParentCancelToken");
   }
 };
 
@@ -639,8 +644,9 @@ CO_TEST(AsyncClosure, setParentCancelTokenThrows) {
         std::move(innerFn)));
     SCOPED_TRACE(label);
     EXPECT_TRUE(
-        optCleanErr && optCleanErr->is_compatible_with<std::runtime_error>());
-    EXPECT_THROW(res.throwUnlessValue(), std::runtime_error);
+        optCleanErr &&
+        optCleanErr->is_compatible_with<ErrFromSetCancelToken>());
+    EXPECT_THROW(res.throwUnlessValue(), ErrFromSetCancelToken);
   };
   co_await checkErrorReported("void", [](auto) -> closure_task<void> {
     ADD_FAILURE() << "Inner task must not run";
@@ -650,6 +656,29 @@ CO_TEST(AsyncClosure, setParentCancelTokenThrows) {
     ADD_FAILURE() << "Inner task must not run";
     co_return 1;
   });
+}
+
+// The inner task never runs, but its frame still owns `guard`.  As when the
+// task does run, `guard` must be destroyed before the capture's cleanup.
+// Otherwise, a dtor that touches the capture would see it already cleaned up,
+// or even freed.
+CO_TEST(AsyncClosure, setParentCancelTokenThrowsDestroysInnerTaskFirst) {
+  std::optional<exception_wrapper> optCleanErr;
+  bool guardDestroyed = false;
+  auto res = co_await co_awaitTry(async_closure(
+      bind::args{
+          bind::capture_in_place<SetCancelTokenThrows>(&optCleanErr),
+          makeGuard([&] {
+            EXPECT_FALSE(optCleanErr.has_value()) << "Cleanup ran first";
+            guardDestroyed = true;
+          })},
+      [](auto, auto /*guard*/) -> closure_task<void> {
+        ADD_FAILURE() << "Inner task must not run";
+        co_return;
+      }));
+  EXPECT_TRUE(guardDestroyed);
+  EXPECT_TRUE(optCleanErr.has_value()); // Cleanup did run, after `guard`
+  EXPECT_THROW(res.throwUnlessValue(), ErrFromSetCancelToken);
 }
 
 struct CustomDerefCleanupProxy : NonCopyableNonMovable {

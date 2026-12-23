@@ -16,6 +16,7 @@ fb_dirsync_cpp_unittest(
     name = "async_closure_test",
     srcs = ["AsyncClosureTest.cpp"],
     deps = [
+        "//folly:scope_guard",
         "//folly/coro:gtest_helpers",
         "//folly/coro:timeout",
         "//folly/coro:value_or_fatal",

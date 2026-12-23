@@ -186,6 +186,12 @@ async_closure_outer_coro(
     if (res.hasException()) {
       inner_err = std::move(res.exception());
     }
+  } else {
+    // Destroy the unstarted inner task, and the args it owns, before the
+    // cleanups, as the `co_await` branch does.  Otherwise, it would be
+    // destroyed with this frame: after the cleanups, and possibly after
+    // `storage_ptr` frees the captures.
+    (void)std::move(inner_mover)();
   }
 
   // We took the cleanup tasks as a pack to let us await them without making an
