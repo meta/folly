@@ -681,6 +681,31 @@ CO_TEST(AsyncClosure, setParentCancelTokenThrowsDestroysInnerTaskFirst) {
   EXPECT_THROW(res.throwUnlessValue(), ErrFromSetCancelToken);
 }
 
+// `co_error` asserts that its error is nonempty, so opt builds alone can make
+// an inner task fail with an empty error.  The closure and its cleanup must
+// see a failure that callers can catch: not success, and not an empty error,
+// which terminates when awaited.
+CO_TEST(AsyncClosure, innerEmptyError) {
+  if constexpr (kIsDebug) {
+    co_return;
+  }
+  auto checkFails = [](const char* label, auto innerFn) -> now_task<> {
+    std::optional<exception_wrapper> optCleanErr;
+    auto res = co_await co_awaitTry(async_closure(
+        bind::capture_in_place<HasCleanup>(&optCleanErr), std::move(innerFn)));
+    SCOPED_TRACE(label);
+    EXPECT_TRUE(res.template hasException<UsingUninitializedTry>());
+    EXPECT_TRUE(
+        optCleanErr && optCleanErr->get_exception<UsingUninitializedTry>());
+  };
+  co_await checkFails("void", [](auto) -> closure_task<void> {
+    co_yield folly::coro::co_error(exception_wrapper{});
+  });
+  co_await checkFails("int", [](auto) -> closure_task<int> {
+    co_yield folly::coro::co_error(exception_wrapper{});
+  });
+}
+
 struct CustomDerefCleanupProxy : NonCopyableNonMovable {
   explicit CustomDerefCleanupProxy(int y) : y_(y) {}
   auto operator->() { return static_cast<CustomDerefCleanupProxy*>(this); }

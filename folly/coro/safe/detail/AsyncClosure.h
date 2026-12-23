@@ -185,6 +185,10 @@ async_closure_outer_coro(
     }
     if (res.hasException()) {
       inner_err = std::move(res.exception());
+      // `co_error` rejects an empty error only in debug builds
+      if (!inner_err) [[unlikely]] {
+        inner_err = make_exception_wrapper<UsingUninitializedTry>();
+      }
     }
   } else {
     // Destroy the unstarted inner task, and the args it owns, before the
