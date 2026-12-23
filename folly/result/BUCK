@@ -95,6 +95,15 @@ fb_dirsync_cpp_library(
 )
 
 fb_dirsync_cpp_library(
+    name = "may_throw",
+    headers = ["may_throw.h"],
+    use_raw_headers = True,
+    exported_deps = [
+        "//folly:cpp_attributes",
+    ],
+)
+
+fb_dirsync_cpp_library(
     name = "nestable_coded_rich_error",
     headers = ["nestable_coded_rich_error.h"],
     use_raw_headers = True,
@@ -127,6 +136,7 @@ fb_dirsync_cpp_library(
         "//folly:indestructible",
     ],
     exported_deps = [
+        ":may_throw",
         ":rich_error_base",
         "//folly:cpp_attributes",
         "//folly:exception_wrapper",

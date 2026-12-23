@@ -83,6 +83,12 @@ folly_add_library(
 )
 
 folly_add_library(
+  NAME may_throw
+  HEADERS may_throw.h
+  EXPORTED_DEPS folly_cpp_attributes
+)
+
+folly_add_library(
   NAME nestable_coded_rich_error
   HEADERS nestable_coded_rich_error.h
   EXPORTED_DEPS
@@ -117,6 +123,7 @@ folly_add_library(
     folly_operation_cancelled
     folly_portability
     folly_portability_gtest_prod
+    folly_result_may_throw
     folly_result_rich_error_base
     folly_utility
 )
