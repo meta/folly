@@ -21,6 +21,8 @@
 #include <folly/result/detail/rich_exception_ptr_storage.h>
 #include <folly/result/rich_error_base.h>
 
+#include <cassert>
+
 #if FOLLY_HAS_RESULT
 
 namespace folly {
@@ -84,7 +86,7 @@ class rich_exception_ptr_impl : protected B {
   constexpr const detail::immortal_exception_storage* get_immortal_storage()
       const {
     if (!std::is_constant_evaluated()) {
-      B::debug_assert("get_immortal_storage", !B::get_bits());
+      assert(!B::get_bits() && "get_immortal_storage");
     }
     return B::get_immortal_storage_or_punned_uintptr();
   }
@@ -136,9 +138,9 @@ class rich_exception_ptr_impl : protected B {
 
   template <typename MaybeConstEx>
   MaybeConstEx* get_exception_from_nothrow_oc() const {
-    B::debug_assert(
-        "get_exception_from_nothrow_oc",
-        B::NOTHROW_OPERATION_CANCELLED_eq == B::get_bits());
+    assert(
+        B::NOTHROW_OPERATION_CANCELLED_eq == B::get_bits() &&
+        "get_exception_from_nothrow_oc");
     const auto& epg = B::get_eptr_ref_guard();
     // Since `assert_operation_cancelled_queries` forbids testing for
     // the private derived classes of OC, we don't need `derived_from`.
@@ -159,9 +161,9 @@ class rich_exception_ptr_impl : protected B {
 
   template <typename MaybeConstEx>
   MaybeConstEx* get_exception_from_owned_eptr() const {
-    B::debug_assert(
-        "get_exception_from_owned_eptr",
-        B::OWNS_EXCEPTION_PTR_and & B::get_bits());
+    assert(
+        (B::OWNS_EXCEPTION_PTR_and & B::get_bits()) &&
+        "get_exception_from_owned_eptr");
     const auto& epg = B::get_eptr_ref_guard();
     const auto& ep = epg.ref();
     const auto fast_path_bits = B::mask_FAST_PATH_TYPES & B::get_bits();
@@ -246,13 +248,13 @@ class rich_exception_ptr_impl : protected B {
     if (!std::is_constant_evaluated()) {
       // NB: Technically, this works for !B::bits_store_eptr(B::get_bits())),
       // but we expect to use it in a subset of those cases.
-      B::debug_assert(
-          "copy_unowned_pointer_sized_state",
-          B::IS_IMMORTAL_RICH_ERROR_OR_EMPTY_eq == other.get_bits() ||
-              B::SIGIL_eq == other.get_bits() ||
-              // We use this code path to copy / move small values uintptrs,
-              // the copy/move ctors must be called by whatever contains this.
-              B::SMALL_VALUE_eq == other.get_bits());
+      assert(
+          (B::IS_IMMORTAL_RICH_ERROR_OR_EMPTY_eq == other.get_bits() ||
+           B::SIGIL_eq == other.get_bits() ||
+           // We use this code path to copy / move small values uintptrs,
+           // the copy/move ctors must be called by whatever contains this.
+           B::SMALL_VALUE_eq == other.get_bits()) &&
+          "copy_unowned_pointer_sized_state");
     }
     // Here, we might have an immortal error, or a sigil, a small value, etc.
     // All of these require copying "bits + uintptr".  One way to achieve this:
@@ -326,7 +328,7 @@ class rich_exception_ptr_impl : protected B {
       }
       // Empty eptr, fall through to terminate...  Should not be reached --
       // `from_exception_ptr_slow` rewrites empty eptrs as immortal `nullptr`s.
-      B::debug_assert("Bug: empty owned eptr stored inside a REP", false);
+      assert(false && "Bug: empty owned eptr stored inside a REP");
     } else if (B::IS_IMMORTAL_RICH_ERROR_OR_EMPTY_eq == bits) {
       if (auto* immortal_storage = get_immortal_storage()) {
         immortal_storage->throw_exception();
@@ -342,19 +344,19 @@ class rich_exception_ptr_impl : protected B {
       // All sigil states represent non-error conditions (empty Try, has value).
       // Calling throw_exception on these is a bug.
       if (PartOfTryImpl) {
-        B::debug_assert(
-            "Try has unexpected sigil (not EMPTY_TRY)",
-            has_sigil<private_rich_exception_ptr_sigil::EMPTY_TRY>());
+        assert(
+            has_sigil<private_rich_exception_ptr_sigil::EMPTY_TRY>() &&
+            "Try has unexpected sigil (not EMPTY_TRY)");
         throw StubUsingUninitializedTry{};
       } else {
-        B::debug_assert("Cannot `throw_exception` in sigil state", false);
+        assert(false && "Cannot `throw_exception` in sigil state");
         throw bad_result_access_error{};
       }
     } else if (kImplementsSmallValue && B::SMALL_VALUE_eq == bits) {
       if constexpr (PartOfTryImpl) {
         throw StubTryException{}; // Match `Try::exception()` behavior
       } else { // Match `result::error_or_stopped()` behavior
-        B::debug_assert("Cannot `throw_exception` in value state", false);
+        assert(false && "Cannot `throw_exception` in value state");
         throw bad_result_access_error{};
       }
     }
@@ -376,18 +378,18 @@ class rich_exception_ptr_impl : protected B {
     }
     if constexpr (PartOfTryImpl) {
       if (B::SIGIL_eq == bits) {
-        B::debug_assert(
-            "Try has unexpected sigil (not EMPTY_TRY)",
-            has_sigil<private_rich_exception_ptr_sigil::EMPTY_TRY>());
+        assert(
+            has_sigil<private_rich_exception_ptr_sigil::EMPTY_TRY>() &&
+            "Try has unexpected sigil (not EMPTY_TRY)");
         throw StubUsingUninitializedTry{};
       } else if (kImplementsSmallValue && B::SMALL_VALUE_eq == bits) {
         throw StubTryException{}; // Match `Try::exception()` behavior
       } // Else: fall through...
     }
     // Sigil & small value match `result::error_or_stopped()` failure behavior
-    B::debug_assert(
-        "Cannot use `to_exception_ptr_slow` in sigil or small-value state",
-        false);
+    assert(
+        false &&
+        "Cannot use `to_exception_ptr_slow` in sigil or small-value state");
     return bad_result_access_singleton();
   }
 
@@ -506,13 +508,13 @@ class rich_exception_ptr_impl : protected B {
         return !other->get_eptr_ref_guard().ref();
       }
     }
-    B::debug_assert(
-        "operator== / immortal exhaustiveness check",
-        // These states aren't errors
-        B::SMALL_VALUE_eq == other_bits || B::SIGIL_eq == other_bits ||
-            // Has eptr, but will never equal an immortal rich eptr, since
-            // nothrow OC uses its own separate singleton.
-            B::NOTHROW_OPERATION_CANCELLED_eq == other_bits);
+    assert(
+        (B::SMALL_VALUE_eq == other_bits || // Not an error
+         B::SIGIL_eq == other_bits || // Not an error
+         // Has eptr, but will never equal an immortal rich eptr, since
+         // nothrow OC uses its own separate singleton.
+         B::NOTHROW_OPERATION_CANCELLED_eq == other_bits) &&
+        "operator== / immortal exhaustiveness check");
     return false;
   }
 
@@ -539,9 +541,9 @@ class rich_exception_ptr_impl : protected B {
     } else if (
         kImplementsSmallValue && B::SMALL_VALUE_eq == lbits &&
         B::SMALL_VALUE_eq == rbits) {
-      B::debug_assert(
-          "rich_exception_ptr::operator== invalid for 2 small value uintptrs",
-          false);
+      assert(
+          false &&
+          "rich_exception_ptr::operator== invalid for 2 small value uintptrs");
       // The fallback could trivally compare `get_uintptr()`, to return `true`
       // correctly sometimes, but the the right comparison semantics must
       // actually be determined by `result<T>` that knows the small-value type.
@@ -568,7 +570,7 @@ class rich_exception_ptr_impl : protected B {
       // Both are sigils; compare the actual sigil values
       return lp->get_uintptr() == rp->get_uintptr();
     }
-    B::debug_assert("operator== exhaustiveness", lbits != rbits);
+    assert(lbits != rbits && "operator== exhaustiveness");
     return false;
   }
 
@@ -936,9 +938,9 @@ class rich_exception_ptr_impl : protected B {
     }
     // The remaining bit states are not exceptions, so `nullptr` is a good
     // match for `folly::get_exception(result<T>)` semantics.
-    B::debug_assert(
-        "const get_outer_exception unexpected bits",
-        B::SIGIL_eq == bits || B::SMALL_VALUE_eq == bits);
+    assert(
+        (B::SIGIL_eq == bits || B::SMALL_VALUE_eq == bits) &&
+        "const get_outer_exception unexpected bits");
     return nullptr;
   }
 
@@ -988,9 +990,9 @@ class rich_exception_ptr_impl : protected B {
       if (!get_immortal_storage()) {
         return nullptr;
       }
-      B::debug_assert(
-          "mutable get_outer_exception",
-          B::get_bits() == B::IS_IMMORTAL_RICH_ERROR_OR_EMPTY_eq);
+      assert(
+          B::get_bits() == B::IS_IMMORTAL_RICH_ERROR_OR_EMPTY_eq &&
+          "mutable get_outer_exception");
       if constexpr (std::is_same_v<const std::exception, const Ex>) {
         return get_immortal_storage()->as_mutable_std_exception();
       }
@@ -1017,9 +1019,9 @@ class rich_exception_ptr_impl : protected B {
     } else if (B::NOTHROW_OPERATION_CANCELLED_eq == bits) {
       return get_exception_from_nothrow_oc<Ex>();
     }
-    B::debug_assert(
-        "mutable get_outer_exception unexpected bits",
-        B::SIGIL_eq == bits || B::SMALL_VALUE_eq == bits);
+    assert(
+        (B::SIGIL_eq == bits || B::SMALL_VALUE_eq == bits) &&
+        "mutable get_outer_exception unexpected bits");
     return nullptr;
   }
 

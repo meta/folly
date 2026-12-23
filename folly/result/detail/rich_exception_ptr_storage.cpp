@@ -24,12 +24,6 @@
 
 namespace folly::detail {
 
-#ifndef NDEBUG
-void rich_exception_ptr_base_storage::debug_assert(const char* msg, bool cond) {
-  DCHECK(cond) << msg;
-}
-#endif
-
 // Analog of `exception_wrapper::onNoExceptionError`
 [[noreturn]] void
 rich_exception_ptr_base_storage::terminate_on_empty_or_invalid_eptr(bits_t b) {

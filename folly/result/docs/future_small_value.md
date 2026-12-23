@@ -211,7 +211,7 @@ if constexpr (MayHaveSmallValue) {
 }
 ```
 
-The `debug_assert` in `copy_unowned_pointer_sized_state` got another clause:
+The `assert` in `copy_unowned_pointer_sized_state` got another clause:
 
 ```cpp
 // We use this code path to copy / move small values, if the corresponding ctor

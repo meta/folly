@@ -20,6 +20,10 @@
 #include <folly/Traits.h> // vtag_t
 #include <folly/result/detail/immortal_exception_storage.h>
 
+// Invariant checks here and in `rich_exception_ptr` use `assert`: unlike
+// `FOLLY_SAFE_DCHECK`, it works in `constexpr`, and it needs no folly symbol,
+// so code built without `NDEBUG` can link a libfolly built with it.
+#include <cassert>
 #include <cstdint>
 #include <new>
 
@@ -91,7 +95,7 @@ class rich_exception_ptr_base_storage {
   // store `bits_`.  Note that on Windows, both indices 0 & 1 in
   // `eptr_ref_guard_.uintptrs_` are pointers.
   //
-  // We check that the 3 bits are free via `static_assert` & `debug_assert`.
+  // We check that the 3 bits are free via `static_assert` & `assert`.
   //
   // NB Here, we are not constrained by the alignment requirements of any
   // "small value" type, since it is not directly accessed from this storage.
@@ -199,12 +203,6 @@ class rich_exception_ptr_base_storage {
     owned_eptr_UNKNOWN_TYPE_masked_eq = 2,
   };
 
-  // `FOLLY_SAFE_DCHECK` doesn't work in `constexpr`, so we have `debug_assert`.
-#ifdef NDEBUG
-  FOLLY_ALWAYS_INLINE static void debug_assert(const char*, bool) {}
-#else
-  static void debug_assert(const char*, bool);
-#endif
   // Since it's UB to throw an empty eptr, we terminate instead
   [[noreturn]] static void terminate_on_empty_or_invalid_eptr(bits_t);
 
@@ -240,8 +238,8 @@ class rich_exception_ptr_separate_storage
         throw "Expect bits to be zero in consteval code";
       }
     } else {
-      debug_assert("separate apply_bits data", !(data_.uintptr_ & 0x7));
-      debug_assert("separate apply_bits bits", bits <= 0x7);
+      assert(!(data_.uintptr_ & 0x7) && "separate apply_bits data");
+      assert(bits <= 0x7 && "separate apply_bits bits");
     }
     bits_ = bits;
   }
@@ -254,25 +252,25 @@ class rich_exception_ptr_separate_storage
     return bits_;
   }
 
-  // CAREFUL: Lacks a bits `debug_assert` because its 2 callsites have one.
+  // CAREFUL: Lacks a bits `assert` because its 2 callsites have one.
   constexpr const detail::immortal_exception_storage*
   get_immortal_storage_or_punned_uintptr() const {
     return data_.immortal_storage_;
   }
 
   uintptr_t get_uintptr() const {
-    debug_assert(
-        "get_uintptr separate",
-        SIGIL_eq == get_bits() || SMALL_VALUE_eq == get_bits());
+    assert(
+        (SIGIL_eq == get_bits() || SMALL_VALUE_eq == get_bits()) &&
+        "get_uintptr separate");
     return data_.uintptr_;
   }
 
   const const_eptr_ref_guard& get_eptr_ref_guard() const {
-    debug_assert("separate get_eptr_ref_guard", bits_store_eptr(get_bits()));
+    assert(bits_store_eptr(get_bits()) && "separate get_eptr_ref_guard");
     return data_.eptr_ref_guard_;
   }
   mutable_eptr_ref_guard& get_eptr_ref_guard() {
-    debug_assert("separate get_eptr_ref_guard", bits_store_eptr(get_bits()));
+    assert(bits_store_eptr(get_bits()) && "separate get_eptr_ref_guard");
     return data_.eptr_ref_guard_;
   }
 };
@@ -324,8 +322,8 @@ class rich_exception_ptr_packed_storage
         throw "Expect bits to be zero in consteval code";
       }
     } else {
-      debug_assert("packed apply_bits data", !(data_.uintptr_ & 0x7));
-      debug_assert("packed apply_bits bits", bits <= 0x7);
+      assert(!(data_.uintptr_ & 0x7) && "packed apply_bits data");
+      assert(bits <= 0x7 && "packed apply_bits bits");
       data_.uintptr_ = data_.uintptr_ | bits;
     }
   }
@@ -346,22 +344,22 @@ class rich_exception_ptr_packed_storage
     return static_cast<bits_t>(data_.uintptr_ & 0x7);
   }
 
-  // CAREFUL: Lacks a bits `debug_assert` because its 2 callsites have one.
+  // CAREFUL: Lacks a bits `assert` because its 2 callsites have one.
   constexpr const detail::immortal_exception_storage*
   get_immortal_storage_or_punned_uintptr() const {
     return data_.immortal_storage_;
   }
 
   uintptr_t get_uintptr() const {
-    debug_assert(
-        "get_uintptr packed",
-        SIGIL_eq == get_bits() || SMALL_VALUE_eq == get_bits());
+    assert(
+        (SIGIL_eq == get_bits() || SMALL_VALUE_eq == get_bits()) &&
+        "get_uintptr packed");
     return (~(uintptr_t)0x7) & data_.uintptr_;
   }
 
  private:
   mutable_eptr_ref_guard get_eptr_ref_guard_impl() const {
-    debug_assert("packed get_eptr_ref_guard", bits_store_eptr(get_bits()));
+    assert(bits_store_eptr(get_bits()) && "packed get_eptr_ref_guard");
     mutable_eptr_ref_guard ep_guard = data_.eptr_ref_guard_;
     ep_guard.uintptrs_[0] = ~(uintptr_t)0x7 & ep_guard.uintptrs_[0];
     return ep_guard;
