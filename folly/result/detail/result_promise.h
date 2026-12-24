@@ -31,6 +31,11 @@ namespace detail {
 template <typename>
 struct result_promise_base;
 
+// (Defined in epitaph.cpp) Captures the current call stack and wraps the
+// current exception with a stack epitaph, assigning the result into `eos`.
+// Must be called from within a catch handler.
+void stack_epitaph_for_unhandled_exception(error_or_stopped& eos) noexcept;
+
 template <typename T>
 class result_promise_return {
  private:
@@ -50,7 +55,7 @@ class result_promise_return {
   // letting dtor be trivial makes the coroutine crash
   ~result_promise_return() {}
 
-  FOLLY_RESULT_MAY_THROW /* implicit */ operator result<T>() {
+  /* implicit */ operator result<T>() noexcept {
     // Simplify this once clang 15 is well-forgotten, and remove the dep on
     // `Coroutine.h`.  From D42260201: handle both deferred and eager
     // return-object conversion behaviors; see docs for
@@ -61,15 +66,28 @@ class result_promise_return {
     if (coro::detect_promise_return_object_eager_conversion()) { // eager
       return result<T>{typename result<T>::has_value_sigil_t{}, ptr_};
     } else { // deferred
-      return std::move(storage_);
+      // This runs after the coroutine body, outside the catch-all that calls
+      // `unhandled_exception()`.  If moving `T` out of `storage_` throws,
+      // return the exception as an error, like `unhandled_exception()` would,
+      // so that a `result` coroutine never throws to its caller.  Costs
+      // nothing when `T` moves without throwing; otherwise, a landing pad per
+      // instantiation.
+      if constexpr (std::is_nothrow_move_constructible_v<result<T>>) {
+        return std::move(storage_);
+      } else {
+        try {
+          return std::move(storage_);
+        } catch (...) {
+          // `err` starts with uninitialized `value_`, and becomes an error
+          // without touching it, as in `unhandled_exception()`.
+          result<T> err{typename result<T>::has_value_sigil_t{}};
+          stack_epitaph_for_unhandled_exception(err.eos_);
+          return err;
+        }
+      }
     }
   }
 };
-
-// (Defined in epitaph.cpp) Captures the current call stack and wraps the
-// current exception with a stack epitaph, assigning the result into `eos`.
-// Must be called from within a catch handler.
-void stack_epitaph_for_unhandled_exception(error_or_stopped& eos) noexcept;
 
 template <typename T>
 struct result_promise_base {

@@ -849,6 +849,54 @@ TEST(Result, throwingMoveInCoReturn) {
   EXPECT_STREQ("move ctor", get_exception<MyError>(r)->what());
 }
 
+// `co_return T{}` moves the payload once, inside the body.  On most compilers,
+// the return object then moves it again, after the body has exited (see
+// `detect_promise_return_object_eager_conversion`).  If that 2nd move throws,
+// the coroutine must still return an error, not throw to the caller.
+TEST(Result, throwingMoveAfterCoReturn) {
+  const bool movesAfterBody =
+      !coro::detect_promise_return_object_eager_conversion();
+  auto check = [&](auto coro, const char* errMsg) {
+    auto r = coro();
+    if (movesAfterBody) {
+      EXPECT_STREQ(errMsg, get_exception<MyError>(r)->what());
+    } else {
+      EXPECT_TRUE(r.has_value());
+    }
+  };
+  // NOLINTNEXTLINE(cppcoreguidelines-special-member-functions,facebook-hte-MissingMoveAssignment)
+  struct ThrowOn2ndMove {
+    int moves = 0;
+    ThrowOn2ndMove() = default;
+    // NOLINTNEXTLINE(performance-noexcept-move-constructor)
+    ThrowOn2ndMove(ThrowOn2ndMove&& o) noexcept(false) : moves{o.moves + 1} {
+      if (moves == 2) {
+        throw MyError{"2nd move"};
+      }
+    }
+  };
+  check(
+      []() -> result<ThrowOn2ndMove> { co_return ThrowOn2ndMove{}; },
+      "2nd move");
+  // Without a move ctor, `T&&` binds to the copy ctor
+  struct CopyOnlyThrowOn2ndCopy {
+    int copies = 0;
+    CopyOnlyThrowOn2ndCopy() = default;
+    CopyOnlyThrowOn2ndCopy(const CopyOnlyThrowOn2ndCopy& o)
+        : copies{o.copies + 1} {
+      if (copies == 2) {
+        throw MyError{"2nd copy"};
+      }
+    }
+    CopyOnlyThrowOn2ndCopy& operator=(const CopyOnlyThrowOn2ndCopy&) = default;
+  };
+  check(
+      []() -> result<CopyOnlyThrowOn2ndCopy> {
+        co_return CopyOnlyThrowOn2ndCopy{};
+      },
+      "2nd copy");
+}
+
 // Test co_return of result<T> -- the result unwrapping path in return_value.
 // Unwrapping only happens when co_return type exactly matches the coro type.
 TEST(Result, coReturnResultUnwrapping) {
