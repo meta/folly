@@ -33,6 +33,28 @@
 #error "Unsupported architecture"
 #endif
 
+// Probe argument locations are written into the note as operand strings, and
+// probe readers (libbpf, bpftrace, systemtap) parse them as AT&T syntax. Under
+// -masm=intel the compiler would print Intel operands (e.g. "DWORD PTR [rsi]")
+// that no reader can parse, so a probe with arguments fails to assemble
+// instead. Probes without arguments print no operands and are unaffected.
+#if defined(__x86_64__) || defined(__i386__)
+#define FOLLY_SDT_REQUIRE_ATT_SYNTAX                                           \
+  "{|.error \"FOLLY_SDT probe arguments require AT&T syntax, not -masm=intel\"}\n"
+#else
+#define FOLLY_SDT_REQUIRE_ATT_SYNTAX
+#endif
+#define FOLLY_SDT_SYNTAX_CHECK_0      /*No arguments*/
+#define FOLLY_SDT_SYNTAX_CHECK_1      FOLLY_SDT_REQUIRE_ATT_SYNTAX
+#define FOLLY_SDT_SYNTAX_CHECK_2      FOLLY_SDT_REQUIRE_ATT_SYNTAX
+#define FOLLY_SDT_SYNTAX_CHECK_3      FOLLY_SDT_REQUIRE_ATT_SYNTAX
+#define FOLLY_SDT_SYNTAX_CHECK_4      FOLLY_SDT_REQUIRE_ATT_SYNTAX
+#define FOLLY_SDT_SYNTAX_CHECK_5      FOLLY_SDT_REQUIRE_ATT_SYNTAX
+#define FOLLY_SDT_SYNTAX_CHECK_6      FOLLY_SDT_REQUIRE_ATT_SYNTAX
+#define FOLLY_SDT_SYNTAX_CHECK_7      FOLLY_SDT_REQUIRE_ATT_SYNTAX
+#define FOLLY_SDT_SYNTAX_CHECK_8      FOLLY_SDT_REQUIRE_ATT_SYNTAX
+#define FOLLY_SDT_SYNTAX_CHECK_9      FOLLY_SDT_REQUIRE_ATT_SYNTAX
+
 // Note section properties. Each note is tied to the code section holding its
 // probe site ("o", SHF_LINK_ORDER, linked to a per-probe label) and to that
 // section's COMDAT group, if any ("?"), so that linker section garbage
@@ -186,6 +208,7 @@
 #define FOLLY_SDT_PROBE(provider, name, has_semaphore, n, arglist)             \
   do {                                                                         \
     __asm__ __volatile__ (                                                     \
+      FOLLY_SDT_SYNTAX_CHECK_##n                                               \
       FOLLY_SDT_NOTE_CONTENT(                                                  \
         provider, name, has_semaphore, FOLLY_SDT_ARG_TEMPLATE_##n)             \
       :: FOLLY_SDT_SEMAPHORE_OPERAND_##has_semaphore(provider, name),          \
