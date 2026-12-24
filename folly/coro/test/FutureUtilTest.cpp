@@ -116,6 +116,12 @@ TEST(FutureUtilTest, VoidRoundtrip) {
   folly::coro::blockingWait(std::move(task));
 }
 
+CO_TEST(FutureUtilTest, ToTaskInterruptOnCancelSemiFutureValue) {
+  EXPECT_EQ(
+      42,
+      co_await folly::coro::toTaskInterruptOnCancel(folly::makeSemiFuture(42)));
+}
+
 CO_TEST(FutureUtilTest, ToTaskInterruptOnCancelFutureWithCancellation) {
   auto [p, f] = folly::makePromiseContract<folly::Unit>();
 

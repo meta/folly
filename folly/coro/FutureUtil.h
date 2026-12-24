@@ -81,7 +81,7 @@ Task<drop_unit_t<V>> toTaskInterruptOnCancel(folly::Future<V> f) {
 template <typename V>
 Task<drop_unit_t<V>> toTaskInterruptOnCancel(folly::SemiFuture<V> f) {
   auto ex = co_await co_current_executor;
-  co_await co_nothrow(toTaskInterruptOnCancel(std::move(f).via(ex)));
+  co_return co_await co_nothrow(toTaskInterruptOnCancel(std::move(f).via(ex)));
 }
 
 // Converts the given SemiAwaitable to a SemiFuture (without starting it)
