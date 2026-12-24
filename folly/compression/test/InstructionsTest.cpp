@@ -97,3 +97,51 @@ TYPED_TEST(InstructionsTest, BitExtraction) {
 
   EXPECT_EQ(value, Arch::bextr(value, 0, 65));
 }
+
+namespace {
+constexpr uint64_t kSampleValues[] = {
+    0,
+    1,
+    0x8000000000000000,
+    0xFFFFFFFFFFFFFFFF,
+    0xFEDCBA9876543210,
+    0x0123456789ABCDEF,
+    0x00F0000000000F00,
+};
+
+uint64_t lowBitsMask(uint32_t count) {
+  return count == 0 ? 0 : ~uint64_t(0) >> (64 - count);
+}
+} // namespace
+
+TYPED_TEST(InstructionsTest, Popcount) {
+  using Arch = TypeParam;
+  if (!Arch::supported()) {
+    GTEST_SKIP() << Arch::name() << " is not supported";
+  }
+  for (auto const value : kSampleValues) {
+    EXPECT_EQ(uint64_t(__builtin_popcountll(value)), Arch::popcount(value));
+  }
+}
+
+TYPED_TEST(InstructionsTest, ResetLowestSetBit) {
+  using Arch = TypeParam;
+  if (!Arch::supported()) {
+    GTEST_SKIP() << Arch::name() << " is not supported";
+  }
+  for (auto const value : kSampleValues) {
+    EXPECT_EQ(value & (value - 1), Arch::blsr(value));
+  }
+}
+
+TYPED_TEST(InstructionsTest, ZeroHighBits) {
+  using Arch = TypeParam;
+  if (!Arch::supported()) {
+    GTEST_SKIP() << Arch::name() << " is not supported";
+  }
+  for (auto const value : kSampleValues) {
+    for (uint32_t index = 0; index < 64; ++index) {
+      EXPECT_EQ(value & lowBitsMask(index), Arch::bzhi(value, index));
+    }
+  }
+}

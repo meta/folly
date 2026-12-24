@@ -102,8 +102,42 @@ fb_dirsync_cpp_unittest(
 )
 
 fb_dirsync_cpp_unittest(
+    name = "instructions_intel_asm_test",
+    srcs = ["InstructionsTest.cpp"],
+    compiler_flags = select({
+        "DEFAULT": [],
+        "ovr_config//cpu:x86_64": select({
+            "DEFAULT": ["-masm=intel"],
+            "ovr_config//compiler:cl": [],
+        }),
+    }),
+    deps = [
+        "fbsource//third-party/glog:glog",
+        "//folly/compression:instructions",
+        "//folly/portability:gtest",
+    ],
+)
+
+fb_dirsync_cpp_unittest(
     name = "select64_test",
     srcs = ["Select64Test.cpp"],
+    deps = [
+        "//folly/compression:instructions",
+        "//folly/compression:select64",
+        "//folly/portability:gtest",
+    ],
+)
+
+fb_dirsync_cpp_unittest(
+    name = "select64_intel_asm_test",
+    srcs = ["Select64Test.cpp"],
+    compiler_flags = select({
+        "DEFAULT": [],
+        "ovr_config//cpu:x86_64": select({
+            "DEFAULT": ["-masm=intel"],
+            "ovr_config//compiler:cl": [],
+        }),
+    }),
     deps = [
         "//folly/compression:instructions",
         "//folly/compression:select64",

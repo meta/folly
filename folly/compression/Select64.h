@@ -94,7 +94,9 @@ select64<compression::instructions::Haswell>(uint64_t x, uint64_t k) {
   // GCC and Clang won't inline the intrinsics.
   uint64_t result = uint64_t(1) << k;
 
-  asm("pdep %1, %0, %0\n\t"
+  // {AT&T|Intel} dialect alternatives keep the operand order correct under
+  // -masm=intel.
+  asm("pdep {%1, %0, %0|%0, %0, %1}\n\t"
       "tzcnt %0, %0"
       : "+r"(result)
       : "r"(x));

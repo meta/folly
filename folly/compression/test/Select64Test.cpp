@@ -34,7 +34,19 @@ extern "C" uint64_t check_select64_haswell(uint64_t x, uint64_t k) {
 
 class Select64Test : public testing::Test {};
 
-using TestArch = folly::compression::instructions::Default;
+template <typename Instr>
+struct Select64InstrTest : testing::Test {};
+
+#if FOLLY_X64 || defined(__i386)
+using Select64InstrTestTypes = testing::Types<
+    folly::compression::instructions::Default,
+    folly::compression::instructions::Haswell>;
+#else
+using Select64InstrTestTypes =
+    testing::Types<folly::compression::instructions::Default>;
+#endif
+
+TYPED_TEST_SUITE(Select64InstrTest, Select64InstrTestTypes);
 
 TEST_F(Select64Test, SelectInByteTable) {
   for (size_t i = 0u; i < 256u; ++i) {
@@ -47,8 +59,11 @@ TEST_F(Select64Test, SelectInByteTable) {
   }
 }
 
-TEST_F(Select64Test, Select64) {
-  using instr = TestArch;
+TYPED_TEST(Select64InstrTest, Select64) {
+  using instr = TypeParam;
+  if (!instr::supported()) {
+    GTEST_SKIP() << instr::name() << " is not supported";
+  }
   constexpr uint64_t kPrime = uint64_t(-59);
   for (uint64_t x = kPrime, i = 0; i < (1 << 20); x *= kPrime, i += 1) {
     auto const w = instr::popcount(x);

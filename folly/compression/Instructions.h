@@ -96,8 +96,10 @@ struct Nehalem : public Default {
 // POPCNT is supported starting with Intel Nehalem, AMD K10.
 #if defined(__GNUC__)
     // GCC and Clang won't inline the intrinsics.
+    // The asm templates in this file use {AT&T|Intel} dialect alternatives so
+    // they stay correct under -masm=intel.
     uint64_t result;
-    asm("popcntq %1, %0" : "=r"(result) : "r"(value));
+    asm("popcnt{q %1, %0| %0, %1}" : "=r"(result) : "r"(value));
     return result;
 #else
     return uint64_t(_mm_popcnt_u64(value));
@@ -118,7 +120,7 @@ struct Haswell : public Nehalem {
 #if defined(__GNUC__)
     // GCC and Clang won't inline the intrinsics.
     uint64_t result;
-    asm("blsrq %1, %0" : "=r"(result) : "r"(value));
+    asm("blsr{q %1, %0| %0, %1}" : "=r"(result) : "r"(value));
     return result;
 #else
     return _blsr_u64(value);
@@ -137,7 +139,9 @@ struct Haswell : public Nehalem {
     // therefore unnecessary -- only the low 8 bits land in the length field.
     const uint64_t pattern = (start & 0xFF) | (uint64_t(length) << 8);
     uint64_t result;
-    asm("bextrq %2, %1, %0" : "=r"(result) : "r"(value), "r"(pattern));
+    asm("bextr{q %2, %1, %0| %0, %1, %2}"
+        : "=r"(result)
+        : "r"(value), "r"(pattern));
     return result;
 #else
     return _bextr_u64(value, start, length);
@@ -149,7 +153,9 @@ struct Haswell : public Nehalem {
     // GCC and Clang won't inline the intrinsics.
     const uint64_t index64 = index;
     uint64_t result;
-    asm("bzhiq %2, %1, %0" : "=r"(result) : "r"(value), "r"(index64));
+    asm("bzhi{q %2, %1, %0| %0, %1, %2}"
+        : "=r"(result)
+        : "r"(value), "r"(index64));
     return result;
 #else
     return _bzhi_u64(value, index);
