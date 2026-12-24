@@ -559,6 +559,15 @@ def add_measure_parser(
         ),
     )
     measure.add_argument(
+        "--folly-benchmark-target",
+        metavar="TARGET",
+        default="//folly:benchmark",
+        help=(
+            "Folly's benchmark library target as the caller's Buck cell names "
+            "it; benchmarks are the targets that depend on it"
+        ),
+    )
+    measure.add_argument(
         "--allow-untracked",
         action="store_true",
         help="allow untracked files; tracked working-copy changes are rejected",
@@ -636,14 +645,20 @@ def validate_args(args: argparse.Namespace) -> None:
         raise SystemExit("--broad-spread-pct must be greater than 0 and at most 100")
 
 
-def benchmark_query(pattern: str) -> str:
-    if "//" not in pattern or re.fullmatch(r"[A-Za-z0-9_./:+-]+", pattern) is None:
-        raise SystemExit(f"target pattern must be a Buck selector; got {pattern!r}")
-    # TODO: Add `--folly-benchmark-target` if `//folly:benchmark` does not
-    # resolve from the caller's Buck cell.
+def benchmark_query(pattern: str, folly_benchmark_target: str) -> str:
+    for selector in (pattern, folly_benchmark_target):
+        if "//" not in selector or (
+            re.fullmatch(r"[A-Za-z0-9_./:+-]+", selector) is None
+        ):
+            raise SystemExit(
+                f"target pattern must be a Buck selector; got {selector!r}"
+            )
+    # `rdeps` searches the pattern's transitive closure, so keep only the
+    # targets the pattern itself matches.
     return (
         "nattrfilter(labels, 'not_a_folly_benchmark', "
-        f"kind('^cxx_(test|binary)$', rdeps({pattern}, //folly:benchmark)))"
+        "kind('^cxx_(test|binary)$', "
+        f"rdeps({pattern}, {folly_benchmark_target}) intersect {pattern}))"
     )
 
 
@@ -677,7 +692,9 @@ def benchmark_targets(
 ) -> tuple[BenchmarkTarget, ...]:
     build_targets: set[str] = set()
     for pattern in args.target_patterns:
-        build_targets.update(buck.query_buck(benchmark_query(pattern)))
+        build_targets.update(
+            buck.query_buck(benchmark_query(pattern, args.folly_benchmark_target))
+        )
     if not build_targets:
         raise SystemExit(
             f"no benchmark targets found under: {', '.join(args.target_patterns)}"

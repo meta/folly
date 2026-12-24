@@ -489,6 +489,35 @@ class BenchmarkAbTest(unittest.TestCase):
 
             self.assertEqual("start", workspace.current_revision)
 
+    def test_benchmark_query_uses_folly_benchmark_target(self) -> None:
+        args = benchmark_ab.parse_args(
+            ["measure", "--before=before", "--after=after", "//folly/test/..."]
+        )
+        self.assertIn(
+            "rdeps(//folly/test/..., //folly:benchmark) intersect //folly/test/...",
+            benchmark_ab.benchmark_query(
+                args.target_patterns[0], args.folly_benchmark_target
+            ),
+        )
+        args = benchmark_ab.parse_args(
+            [
+                "measure",
+                "--before=before",
+                "--after=after",
+                "--folly-benchmark-target=fbsource//xplat/folly:benchmark",
+                "fbcode//admarket/lib/features/flowbench:flowbench",
+            ]
+        )
+        self.assertIn(
+            "rdeps(fbcode//admarket/lib/features/flowbench:flowbench, "
+            "fbsource//xplat/folly:benchmark)",
+            benchmark_ab.benchmark_query(
+                args.target_patterns[0], args.folly_benchmark_target
+            ),
+        )
+        with self.assertRaisesRegex(SystemExit, "must be a Buck selector"):
+            benchmark_ab.benchmark_query("//folly/test/...", "folly:benchmark")
+
     def test_measurement_resolves_relative_revisions_before_checkout(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             args = benchmark_ab.parse_args(
