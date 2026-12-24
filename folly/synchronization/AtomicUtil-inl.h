@@ -274,16 +274,25 @@ inline bool atomic_fetch_flip_native(
 enum class atomic_fetch_bit_op_native_instr_mnem { bts, btr, btc };
 enum class atomic_fetch_bit_op_native_instr_suff { w, l, q };
 
+#define FOLLY_DETAIL_ATOMIC_BIT_OP_PTR_w "word"
+#define FOLLY_DETAIL_ATOMIC_BIT_OP_PTR_l "dword"
+#define FOLLY_DETAIL_ATOMIC_BIT_OP_PTR_q "qword"
+
+// The asm templates use {AT&T|Intel} dialect alternatives so they stay correct
+// under -masm=intel. The Intel forms spell out the operand size because clang
+// prints memory operands without one, which is ambiguous with an immediate bit.
 #define FOLLY_DETAIL_ATOMIC_BIT_OP_ONE(mnem, suff)                            \
   if constexpr (                                                              \
       Instr == mnem_t::mnem && sizeof(Int) == 1 << (int(suff_t::suff) + 1)) { \
     if (order == ::std::memory_order_relaxed) {                               \
-      asm("lock " #mnem #suff " %[bit], %[ptr]"                               \
+      asm("lock {" #mnem #suff " %[bit], %[ptr]|" #mnem                       \
+          " " FOLLY_DETAIL_ATOMIC_BIT_OP_PTR_##suff " ptr %[ptr], %[bit]}"    \
           : "=@ccc"(out), [ptr] "+m"(*ptr)                                    \
           : [bit] "ri"(bit));                                                 \
     } else {                                                                  \
       asm volatile(                                                           \
-          "lock " #mnem #suff " %[bit], (%[ptr])"                             \
+          "lock {" #mnem #suff " %[bit], (%[ptr])|" #mnem                     \
+          " " FOLLY_DETAIL_ATOMIC_BIT_OP_PTR_##suff " ptr [%[ptr]], %[bit]}"  \
           : "=@ccc"(out)                                                      \
           : [bit] "ri"(bit), [ptr] "r"(ptr)                                   \
           : "memory");                                                        \
@@ -325,6 +334,9 @@ static constexpr auto& atomic_fetch_bit_op_native_btc =
         atomic_fetch_bit_op_native_instr_mnem::btc>;
 
 #undef FOLLY_DETAIL_ATOMIC_BIT_OP_ONE
+#undef FOLLY_DETAIL_ATOMIC_BIT_OP_PTR_w
+#undef FOLLY_DETAIL_ATOMIC_BIT_OP_PTR_l
+#undef FOLLY_DETAIL_ATOMIC_BIT_OP_PTR_q
 
 template <typename Integer, typename Op, typename Fb>
 FOLLY_ERASE bool atomic_fetch_bit_op_native_(

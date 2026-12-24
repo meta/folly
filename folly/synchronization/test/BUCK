@@ -65,6 +65,28 @@ fb_dirsync_cpp_unittest(
     ],
 )
 
+fb_dirsync_cpp_unittest(
+    name = "atomic_util_intel_asm_test",
+    srcs = ["AtomicUtilTest.cpp"],
+    compiler_flags = select({
+        "DEFAULT": [],
+        "ovr_config//cpu:x86_64": select({
+            "DEFAULT": ["-masm=intel"],
+            "ovr_config//compiler:cl": [],
+        }),
+    }),
+    supports_static_listing = False,
+    deps = [
+        "//folly:benchmark",
+        "//folly:portability",
+        "//folly:utility",
+        "//folly/portability:gtest",
+        "//folly/synchronization:atomic_ref",
+        "//folly/synchronization:atomic_util",
+        "//folly/synchronization:relaxed_atomic",
+    ],
+)
+
 fb_dirsync_cpp_library(
     name = "barrier",
     headers = ["Barrier.h"],
