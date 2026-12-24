@@ -272,7 +272,7 @@ class rich_exception_ptr_impl : protected B {
   }
 
   // IMPORTANT: Must not read `this`, it may be after-dtor, or before-ctor
-  constexpr void copy_from_impl(const rich_exception_ptr_impl& other) {
+  constexpr void copy_from_impl(const rich_exception_ptr_impl& other) noexcept {
     if (B::OWNS_EXCEPTION_PTR_and & other.get_bits()) {
       assign_owned_eptr_and_bits(
           other.get_eptr_ref_guard().ref(), other.get_bits());
