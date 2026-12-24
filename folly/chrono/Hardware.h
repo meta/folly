@@ -38,6 +38,18 @@ extern "C" void _mm_lfence();
 
 namespace folly {
 
+/// hardware_timestamp
+///
+/// Returns the current value of the hardware timestamp counter: the TSC on x86,
+/// cntvct_el0 on non-mobile aarch64, and steady_clock elsewhere.
+///
+/// The read is cheap but not ordered with respect to surrounding instructions.
+/// It may execute before earlier loads complete and after later instructions
+/// start. That is fine for timestamps, deadlines and spin budgets. Two reads
+/// around a short region of code do not measure its duration: loads still in
+/// flight at either read are left out or charged to a neighboring region. Use
+/// hardware_timestamp_measurement_start() and
+/// hardware_timestamp_measurement_stop() for that.
 inline std::uint64_t hardware_timestamp() {
 #if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
   return __rdtsc();
