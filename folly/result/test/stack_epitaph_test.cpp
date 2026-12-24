@@ -158,6 +158,34 @@ TEST(StackEpitaphTest, thrownFullFormat) {
                {"thrownFullFormat", "stack_epitaph_test\\.cpp"}})));
 }
 
+// A coroutine's return-object conversion can run after the body, outside
+// `unhandled_exception()`.  If moving the payload throws there, the error gets
+// a stack epitaph as well.  Eager-conversion compilers move inside the body.
+TEST(StackEpitaphTest, throwingMoveAfterCoReturn) {
+  if (coro::detect_promise_return_object_eager_conversion()) {
+    GTEST_SKIP() << "Conversion is eager";
+  }
+  // NOLINTNEXTLINE(cppcoreguidelines-special-member-functions,facebook-hte-MissingMoveAssignment)
+  struct ThrowOn2ndMove {
+    int moves = 0;
+    ThrowOn2ndMove() = default;
+    // NOLINTNEXTLINE(performance-noexcept-move-constructor)
+    ThrowOn2ndMove(ThrowOn2ndMove&& o) noexcept(false) : moves{o.moves + 1} {
+      if (moves == 2) {
+        throw std::runtime_error("2nd move");
+      }
+    }
+  };
+  auto r = []() -> result<ThrowOn2ndMove> { co_return ThrowOn2ndMove{}; }();
+  EXPECT_THAT(
+      fmt::format("{}", get_exception<std::runtime_error>(r)),
+      ::testing::MatchesRegex(
+          "std::runtime_error: 2nd move \\[via\\] " +
+          // The conversion's frame, or its caller's if it is inlined: both
+          // names contain the test name.
+          stackRe("throwingMoveAfterCoReturn", "result_promise\\.h")));
+}
+
 // Regular `epitaph()` composes with the coro's stack epitaph:
 // the source-location epitaph comes first (`[via]`), then the stack
 // epitaph follows (`[after]`).
