@@ -126,29 +126,36 @@ void format_epitaph_stack(
 template <typename Location>
 class epitaph_impl : public rich_error_base {
  private:
-  rich_exception_ptr next_;
-  exception_shared_string msg_;
-  [[FOLLY_ATTR_NO_UNIQUE_ADDRESS]] Location location_;
+  // Add new data members here, so the copy & move ctors deduce `noexcept`
+  // from them.
+  struct members {
+    rich_exception_ptr next_;
+    exception_shared_string msg_;
+    [[FOLLY_ATTR_NO_UNIQUE_ADDRESS]] Location location_;
+  };
+  members m_;
 
   void setup_underlying() {
     // An empty `next_` suggests user error — normal `result` usage never
     // creates empty exception pointers.
-    FOLLY_SAFE_DCHECK(next_ != rich_exception_ptr{});
-    if (auto* rex = next_.get_outer_exception<rich_error_base>()) {
+    FOLLY_SAFE_DCHECK(m_.next_ != rich_exception_ptr{});
+    if (auto* rex = m_.next_.template get_outer_exception<rich_error_base>()) {
       underlying_error_private_t priv;
       if (auto* underlying = rex->mutable_underlying_error(priv)) {
         set_underlying_error(priv, underlying);
         return;
       }
     }
-    set_underlying_error(underlying_error_private_t{}, &next_);
+    set_underlying_error(underlying_error_private_t{}, &m_.next_);
   }
 
   void setup_underlying_on_copy(const epitaph_impl& other) {
     FOLLY_SAFE_DCHECK(other.underlying_error());
-    if (other.underlying_error() == &other.next_) {
-      set_underlying_error(underlying_error_private_t{}, &next_);
-    } else if (auto* next_rex = next_.get_outer_exception<rich_error_base>()) {
+    if (other.underlying_error() == &other.m_.next_) {
+      set_underlying_error(underlying_error_private_t{}, &m_.next_);
+    } else if (
+        auto* next_rex =
+            m_.next_.template get_outer_exception<rich_error_base>()) {
       // If "underlying" doesn't point at `next_`, it points at something
       // **owned** by `next_`, which means an address can only be safely taken
       // after we copy / move it in.
@@ -172,16 +179,16 @@ class epitaph_impl : public rich_error_base {
   // IMPORTANT: Custom ctors are required because `underlying_ptr_` points into
   // `this` or data-owned-by-`this`, and thus must be relocated each time.
   //
-  // Copying can't throw: the members copy an `exception_ptr`, refcounted
-  // pointers, and plain data.  The `noexcept` matters, see `epitaph()`.
-  epitaph_impl(const epitaph_impl& other) noexcept
-      : next_{other.next_}, msg_{other.msg_}, location_{other.location_} {
+  // The `static_assert`s in `epitaph()` & `make_stack_epitaph()` require these
+  // to be `noexcept`.
+  epitaph_impl(const epitaph_impl& other) noexcept(
+      std::is_nothrow_copy_constructible_v<members>)
+      : m_{other.m_} {
     setup_underlying_on_copy(other);
   }
-  epitaph_impl(epitaph_impl&& other) noexcept
-      : next_{std::move(other.next_)},
-        msg_{std::move(other.msg_)},
-        location_{std::move(other.location_)} {
+  epitaph_impl(epitaph_impl&& other) noexcept(
+      std::is_nothrow_move_constructible_v<members>)
+      : m_{std::move(other.m_)} {
     setup_underlying_on_copy(other);
   }
   epitaph_impl& operator=(const epitaph_impl&) = delete;
@@ -189,10 +196,10 @@ class epitaph_impl : public rich_error_base {
 
   explicit epitaph_impl(rich_exception_ptr&& next, rich_msg msg)
     requires(!Location::has_stack)
-      : next_{std::move(next)},
-        msg_{std::move(msg).shared_string()},
-        // NOLINTNEXTLINE(bugprone-use-after-move)
-        location_{msg.location()} {
+      : m_{std::move(next),
+           std::move(msg).shared_string(),
+           // NOLINTNEXTLINE(bugprone-use-after-move)
+           Location{msg.location()}} {
     setup_underlying();
   }
 
@@ -202,7 +209,7 @@ class epitaph_impl : public rich_error_base {
       const uintptr_t* addrs,
       size_t count)
     requires(Location::has_stack)
-      : next_{std::move(next)}, msg_{std::move(msg)}, location_{addrs, count} {
+      : m_{std::move(next), std::move(msg), {addrs, count}} {
     setup_underlying();
   }
 
@@ -210,25 +217,27 @@ class epitaph_impl : public rich_error_base {
     if constexpr (Location::has_stack) {
       return {};
     } else {
-      return location_.loc_;
+      return m_.location_.loc_;
     }
   }
 
-  const char* partial_message() const noexcept override { return msg_.what(); }
+  const char* partial_message() const noexcept override {
+    return m_.msg_.what();
+  }
 
   const rich_exception_ptr* next_error_for_epitaph() const noexcept override {
-    return &next_;
+    return &m_.next_;
   }
 
   void format_to(fmt::appender& out) const override {
     if constexpr (Location::has_stack) {
       const uintptr_t* heap = nullptr;
       if constexpr (Location::kFramesMayUseHeap) {
-        if (location_.heap_) {
-          heap = location_.heap_.get();
+        if (m_.location_.heap_) {
+          heap = m_.location_.heap_.get();
         }
       }
-      format_epitaph_stack(out, msg_.what(), location_.frames_, heap);
+      format_epitaph_stack(out, m_.msg_.what(), m_.location_.frames_, heap);
     } else {
       rich_error_base::format_to(out);
     }
