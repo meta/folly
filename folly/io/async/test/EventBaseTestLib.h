@@ -835,72 +835,76 @@ TYPED_TEST_P(EventBaseTest, ReadPartial) {
   ASSERT_EQ(handler.log[3].bytesWritten, 0);
 }
 
-namespace {
-class PartialWriteHandler : public TestHandler {
- public:
-  PartialWriteHandler(EventBase* eventBase, int fd, size_t writeLength)
-      : TestHandler(eventBase, fd), fd_(fd), writeLength_(writeLength) {}
-
-  void handlerReady(uint16_t events) noexcept override {
-    assert(events == EventHandler::WRITE);
-    ssize_t bytesWritten = writeToFD(fd_, writeLength_);
-    log.emplace_back(events, 0, bytesWritten);
-  }
-
- private:
-  int fd_;
-  size_t writeLength_;
-};
-} // namespace
-
 /**
- * Test writing without completely filling up the write buffer when the fd
- * becomes writable.  When PERSIST is used, make sure the handler gets
- * notified again the next time around the loop.
+ * Test that a persistent write handler receives repeated notifications after
+ * the peer frees space, even when each write leaves the socket writable.
  */
 TYPED_TEST_P(EventBaseTest, WritePartial) {
+  constexpr size_t writeLength = 100;
+  constexpr size_t writeCount = 5;
+
+  class Writer : public TestHandler {
+   public:
+    Writer(EventBase* eventBase, int fd)
+        : TestHandler(eventBase, fd), fd_(fd) {}
+
+    void handlerReady(uint16_t events) noexcept override {
+      assert(events == EventHandler::WRITE);
+      log.emplace_back(events, 0, writeToFD(fd_, writeLength));
+      if (log.size() == writeCount) {
+        unregisterHandler();
+      }
+    }
+
+   private:
+    int fd_;
+  };
+
+  class Reader : public EventHandler {
+   public:
+    Reader(EventBase* eventBase, int fd, size_t remaining)
+        : EventHandler(eventBase, NetworkSocket::fromFd(fd)),
+          fd_(fd),
+          remaining_(remaining) {}
+
+    void handlerReady(uint16_t events) noexcept override {
+      CHECK_EQ(events, EventHandler::READ);
+      const auto bytesRead = readFromFD(fd_, remaining_);
+      CHECK_GT(bytesRead, 0);
+      remaining_ -= static_cast<size_t>(bytesRead);
+      if (remaining_ == 0) {
+        unregisterHandler();
+      }
+    }
+
+    size_t remaining() const { return remaining_; }
+
+   private:
+    int fd_;
+    size_t remaining_;
+  };
+
   auto evbPtr = this->makeEventBase();
   folly::EventBase& eb = *evbPtr;
   SocketPair sp;
 
-  // Fill up the write buffer before starting
-  size_t initialBytesWritten = writeUntilFull(sp[0]);
+  const size_t initialBytesWritten = writeUntilFull(sp[0]);
+  ASSERT_GT(initialBytesWritten, 0);
 
-  // Register for write events
-  size_t writeLength = 100;
-  PartialWriteHandler handler(&eb, sp[0], writeLength);
-  handler.registerHandler(EventHandler::WRITE | EventHandler::PERSIST);
+  Writer writer(&eb, sp[0]);
+  ASSERT_TRUE(
+      writer.registerHandler(EventHandler::WRITE | EventHandler::PERSIST));
+  Reader reader(&eb, sp[1], initialBytesWritten);
+  ASSERT_TRUE(
+      reader.registerHandler(EventHandler::READ | EventHandler::PERSIST));
+  ASSERT_TRUE(eb.loop());
 
-  // Register a timeout to read, so that more data can be written
-  ScheduledEvent events[] = {
-      {10, EventHandler::READ, 0, 0},
-      {0, 0, 0, 0},
-  };
-  TimePoint start;
-  scheduleEvents(&eb, sp[1], events);
-
-  // Schedule a timeout to unregister the handler
-  eb.tryRunAfterDelay(std::bind(&TestHandler::unregisterHandler, &handler), 30);
-
-  // Loop
-  eb.loop();
-  TimePoint end;
-
-  // Depending on how big the socket buffer is, there will be multiple writes
-  // Only check the first 5
-  int numChecked = 5;
-  ASSERT_GE(handler.log.size(), numChecked);
-  ASSERT_EQ(events[0].result, initialBytesWritten);
-
-  // The first 3 invocations should read writeLength bytes each
-  for (int n = 0; n < numChecked; ++n) {
-    ASSERT_EQ(handler.log[n].events, EventHandler::WRITE);
-    T_CHECK_TIMEOUT(
-        start,
-        handler.log[n].timestamp,
-        std::chrono::milliseconds(events[0].milliseconds));
-    ASSERT_EQ(handler.log[n].bytesRead, 0);
-    ASSERT_EQ(handler.log[n].bytesWritten, writeLength);
+  EXPECT_EQ(reader.remaining(), 0);
+  ASSERT_EQ(writer.log.size(), writeCount);
+  for (const auto& record : writer.log) {
+    EXPECT_EQ(record.events, EventHandler::WRITE);
+    EXPECT_EQ(record.bytesRead, 0);
+    EXPECT_EQ(record.bytesWritten, writeLength);
   }
 }
 
