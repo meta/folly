@@ -115,6 +115,14 @@ struct ThrowingMoveErr : rich_error_base {
 template <typename REP>
 void checkCtorStoresExceptionThrownByMove() {
   REP rep{rich_error<ThrowingMoveErr>{}};
+  // Queries must see the stored object's real type.  If `rep` were tagged as
+  // rich, these queries would cast a `std::runtime_error` to `rich_error_base`.
+  checkGetExceptionBoth<
+      GetExceptionResult{.isHit = false},
+      rich_error_base,
+      ThrowingMoveErr>(rep);
+  checkGetExceptionBoth<GetExceptionResult{.isHit = true}, std::runtime_error>(
+      rep);
 }
 
 TEST(RichExceptionPtrOwned, ctorStoresExceptionThrownByMove) {

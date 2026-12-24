@@ -171,7 +171,10 @@ class epitaph_impl : public rich_error_base {
   ~epitaph_impl() override = default;
   // IMPORTANT: Custom ctors are required because `underlying_ptr_` points into
   // `this` or data-owned-by-`this`, and thus must be relocated each time.
-  epitaph_impl(const epitaph_impl& other)
+  //
+  // Copying can't throw: the members copy an `exception_ptr`, refcounted
+  // pointers, and plain data.  The `noexcept` matters, see `epitaph()`.
+  epitaph_impl(const epitaph_impl& other) noexcept
       : next_{other.next_}, msg_{other.msg_}, location_{other.location_} {
     setup_underlying_on_copy(other);
   }
@@ -246,7 +249,12 @@ error_or_stopped make_stack_epitaph(
   auto count = static_cast<size_t>(std::max(ssize_t{0}, n));
   // Skip `getStackTrace` (1) + its direct caller (1).
   auto skip = std::min(size_t{2}, count);
-  return error_or_stopped{rich_error<epitaph_impl<epitaph_stack_location<Opt>>>{
+  using Wrapper = rich_error<epitaph_impl<epitaph_stack_location<Opt>>>;
+  // See the `static_assert` in `epitaph()`
+  static_assert(
+      std::is_nothrow_constructible_v<Wrapper, Wrapper&> &&
+      std::is_nothrow_move_constructible_v<Wrapper>);
+  return error_or_stopped{Wrapper{
       std::move(eos).release_rich_exception_ptr(),
       std::move(msg),
       addrs + skip,
@@ -313,7 +321,16 @@ error_or_stopped epitaph(
     // The `format_string_and_location` doc explains the `type_identity`
     ext::format_string_and_location<std::type_identity_t<Args>...> snl = "",
     Args const&... args) {
-  return error_or_stopped{rich_error<detail::epitaph_non_value>{
+  // `rich_exception_ptr` must tag an epitaph wrapper as a rich error, so that
+  // its exports may skip the wrapper probe for unknown-type errors.  But if
+  // copying or moving the wrapper may throw, its constructor checks the
+  // stored type, which always misses without `exception_ptr_access()`
+  // (Emscripten, iOS < 12), and the tag becomes "unknown type".
+  using Wrapper = rich_error<detail::epitaph_non_value>;
+  static_assert(
+      std::is_nothrow_constructible_v<Wrapper, Wrapper&> &&
+      std::is_nothrow_move_constructible_v<Wrapper>);
+  return error_or_stopped{Wrapper{
       std::move(eos).release_rich_exception_ptr(),
       rich_msg{std::move(snl), args...}}};
 }

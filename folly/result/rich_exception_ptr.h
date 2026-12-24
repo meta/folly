@@ -695,8 +695,34 @@ class rich_exception_ptr_impl : protected B {
             bits_t::owned_eptr_KNOWN_NON_FAST_PATH_TYPE_masked_eq);
       }
     }()};
-    assign_owned_eptr_and_bits(
-        make_exception_ptr_with(std::in_place, std::move(ex)), bits);
+    // If moving `ex` into the eptr throws, the eptr stores the thrown
+    // exception instead, so it must not get the `Ex` bits -- queries trust
+    // them to skip RTTI.  Where `make_exception_ptr_with` may fall back to
+    // `std::make_exception_ptr`, which also copies `Ex` from a non-`const`
+    // lvalue, a throwing copy has the same effect.
+    if constexpr (
+        std::is_nothrow_move_constructible_v<Ex> &&
+        ((detail::make_exception_ptr_with_in_place_ct &&
+          detail::exception_ptr_access_ct) ||
+         std::is_nothrow_constructible_v<Ex, Ex&>)) {
+      assign_owned_eptr_and_bits(
+          make_exception_ptr_with(std::in_place, std::move(ex)), bits);
+    } else {
+      // Keep `bits` only if the stored object is exactly an `Ex`.  On a
+      // miss, "unknown type" is still correct for queries: they take the slow
+      // path and find an `Ex`.  An `Ex` misses without `exception_ptr_access()`
+      // (Emscripten, iOS < 12) or with duplicate `type_info` across DSOs.
+      // Epitaph wrappers need their rich tag, so `epitaph()` keeps them off
+      // this branch.
+      auto ep = make_exception_ptr_with(std::in_place, std::move(ex));
+      auto stored_bits =
+          exception_ptr_try_get_object_exact_fast<Ex>(ep, tag<Ex>)
+          ? bits
+          : static_cast<bits_t>(
+                bits_t::OWNS_EXCEPTION_PTR_and |
+                bits_t::owned_eptr_UNKNOWN_TYPE_masked_eq);
+      assign_owned_eptr_and_bits(std::move(ep), stored_bits);
+    }
   }
 
  public:
