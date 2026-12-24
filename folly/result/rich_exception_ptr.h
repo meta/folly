@@ -61,6 +61,7 @@ using detect_folly_detail_base_of_rich_error =
 // Tag types for non-public `rich_exception_ptr` interfaces
 struct force_slow_rtti_t {};
 struct try_rich_exception_ptr_private_t {};
+struct owned_exception_ctor_t {};
 
 // Passkey for `rich_exception_ptr::format_to` optimization.
 // Lets `rich_error_base.cpp` skip a redundant maybe-RTTI "is rich?" check.
@@ -660,7 +661,13 @@ class rich_exception_ptr_impl : protected B {
   /// from type-erased `std::exception_ptr` or `folly::exception_wrapper`,
   /// because that would break RTTI-avoidance optimizations in `result` code.
   template <std::derived_from<std::exception> Ex>
-  explicit rich_exception_ptr_impl(Ex ex) noexcept {
+  explicit rich_exception_ptr_impl(Ex ex) noexcept
+      : rich_exception_ptr_impl{owned_exception_ctor_t{}, std::move(ex)} {}
+
+ protected:
+  // Derived classes call this directly, see `rich_exception_ptr(Ex)`.
+  template <std::derived_from<std::exception> Ex>
+  rich_exception_ptr_impl(owned_exception_ctor_t, Ex&& ex) noexcept {
     using bits_t = typename B::bits_t; // MSVC thinks `B::BIT_NAME` is private
     constexpr bits_t bits{[]() -> bits_t {
       if constexpr (std::derived_from<Ex, rich_error_base>) {
@@ -692,6 +699,7 @@ class rich_exception_ptr_impl : protected B {
         make_exception_ptr_with(std::in_place, std::move(ex)), bits);
   }
 
+ public:
   /// Copy constructor & assignment
   // `noexcept`: copying at most copies a `std::exception_ptr` and assigning
   // also releases one, and no `std::exception_ptr` operation may throw.
@@ -1167,6 +1175,14 @@ rich_exception_ptr final : public detail::rich_exception_ptr_base {
   using detail::rich_exception_ptr_base::rich_exception_ptr_base;
 
  public:
+  // Hides the inherited `Ex` ctor: MSVC's inheriting constructors move a
+  // by-value argument one extra time, outside the base's handling of a
+  // throwing move.
+  template <std::derived_from<std::exception> Ex>
+  explicit rich_exception_ptr(Ex ex) noexcept
+      : detail::rich_exception_ptr_base{
+            detail::owned_exception_ctor_t{}, std::move(ex)} {}
+
   void format_to(
       fmt::appender out, detail::format_to_skip_rich_t opts = {}) const;
 };

@@ -44,6 +44,13 @@ class rich_exception_ptr_separate final
       rich_exception_ptr_separate,
       folly::detail::rich_exception_ptr_separate_storage>::
       rich_exception_ptr_impl;
+
+ public:
+  // Avoids MSVC's extra move, see `rich_exception_ptr(Ex)`
+  template <std::derived_from<std::exception> Ex>
+  explicit rich_exception_ptr_separate(Ex ex) noexcept
+      : rich_exception_ptr_impl{
+            folly::detail::owned_exception_ctor_t{}, std::move(ex)} {}
 };
 
 // `rich_exception_ptr`, with storage guaranteed to be packed
@@ -55,6 +62,13 @@ class rich_exception_ptr_packed final
       rich_exception_ptr_packed,
       folly::detail::rich_exception_ptr_packed_storage>::
       rich_exception_ptr_impl;
+
+ public:
+  // Avoids MSVC's extra move, see `rich_exception_ptr(Ex)`
+  template <std::derived_from<std::exception> Ex>
+  explicit rich_exception_ptr_packed(Ex ex) noexcept
+      : rich_exception_ptr_impl{
+            folly::detail::owned_exception_ctor_t{}, std::move(ex)} {}
 };
 
 } // namespace folly::test

@@ -99,6 +99,38 @@ TEST(RichExceptionPtrOwned, accessExceptionPacked) {
   }
 }
 
+// Moving the by-value arg into the eptr throws, so the eptr stores the
+// thrown `std::runtime_error` instead of a `rich_error_base`.
+struct ThrowingMoveErr : rich_error_base {
+  ThrowingMoveErr() = default;
+  ThrowingMoveErr(const ThrowingMoveErr&) = default;
+  [[noreturn]] ThrowingMoveErr(ThrowingMoveErr&&) noexcept(false) {
+    throw std::runtime_error{"move"};
+  }
+  ThrowingMoveErr& operator=(const ThrowingMoveErr&) = delete;
+  ThrowingMoveErr& operator=(ThrowingMoveErr&&) = delete;
+  using folly_get_exception_hint_types = rich_error_hints<ThrowingMoveErr>;
+};
+
+template <typename REP>
+void checkCtorStoresExceptionThrownByMove() {
+  REP rep{rich_error<ThrowingMoveErr>{}};
+}
+
+TEST(RichExceptionPtrOwned, ctorStoresExceptionThrownByMove) {
+  checkCtorStoresExceptionThrownByMove<rich_exception_ptr>();
+}
+TEST(RichExceptionPtrOwned, ctorStoresExceptionThrownByMoveSeparate) {
+  checkCtorStoresExceptionThrownByMove<rich_exception_ptr_separate>();
+}
+TEST(RichExceptionPtrOwned, ctorStoresExceptionThrownByMovePacked) {
+  if constexpr (rich_exception_ptr_packed_storage::is_supported) {
+    checkCtorStoresExceptionThrownByMove<rich_exception_ptr_packed>();
+  } else {
+    GTEST_SKIP() << "Packed storage not supported on this platform";
+  }
+}
+
 template <typename REP>
 void checkThrowExceptionOwned() {
   auto checkThrow = [&](auto error, auto... args) {
