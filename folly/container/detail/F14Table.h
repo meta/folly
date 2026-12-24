@@ -31,6 +31,7 @@
 #include <vector>
 
 #include <folly/Bits.h>
+#include <folly/CPortability.h>
 #include <folly/ConstexprMath.h>
 #include <folly/Likely.h>
 #include <folly/Memory.h>
@@ -2253,7 +2254,7 @@ class F14Table : public Policy {
     FOLLY_SAFE_DCHECK(src.chunkCount() > chunkCount(), "");
 
     // 1 byte per chunk means < 1 bit per value temporary overhead
-    std::array<uint8_t, 256> stackBuf;
+    FOLLY_UNINITIALIZED std::array<uint8_t, 256> stackBuf;
     uint8_t* fullness;
     auto cc = chunkCount();
     if (cc <= stackBuf.size()) {
@@ -2603,7 +2604,7 @@ class F14Table : public Policy {
       }
     } else {
       // 1 byte per chunk means < 1 bit per value temporary overhead
-      std::array<uint8_t, 256> stackBuf;
+      FOLLY_UNINITIALIZED std::array<uint8_t, 256> stackBuf;
       uint8_t* fullness;
       if (newChunkCount <= stackBuf.size()) {
         fullness = stackBuf.data();
@@ -2649,7 +2650,8 @@ class F14Table : public Policy {
         // every std:: container of that type.
         using ByteAllocTraits = std::allocator_traits<ByteAlloc>;
         constexpr std::size_t kInlineHashes = 64;
-        aligned_storage_for_t<std::size_t[kInlineHashes]> inlineHashes;
+        FOLLY_UNINITIALIZED aligned_storage_for_t<std::size_t[kInlineHashes]>
+            inlineHashes;
         ByteAlloc a{this->alloc()};
         std::size_t const bytes = origSize * sizeof(std::size_t);
         bool const onHeap = origSize > kInlineHashes;

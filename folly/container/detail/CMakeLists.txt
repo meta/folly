@@ -43,6 +43,7 @@ folly_add_library(
     F14Table.h
   EXPORTED_DEPS
     folly_bits
+    folly_c_portability
     folly_constexpr_math
     folly_container_detail_f14_defaults
     folly_container_detail_f14_intrinsics_availability

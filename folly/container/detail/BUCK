@@ -69,6 +69,7 @@ fb_dirsync_cpp_library(
         ":f14_mask",
         ":util",
         "//folly:bits",
+        "//folly:c_portability",
         "//folly:constexpr_math",
         "//folly:likely",
         "//folly:memory",
