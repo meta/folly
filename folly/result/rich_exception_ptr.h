@@ -700,8 +700,18 @@ class rich_exception_ptr_impl : protected B {
     // them to skip RTTI.  Where `make_exception_ptr_with` may fall back to
     // `std::make_exception_ptr`, which also copies `Ex` from a non-`const`
     // lvalue, a throwing copy has the same effect.
+    //
+    // On Windows, always check (+8-10 ns, an out-of-line type lookup): if the
+    // MSVC STL's `std::make_exception_ptr` cannot allocate its copy, it stores
+    // a static `std::bad_alloc` instead (libstdc++ and libc++ terminate).
+    // Could be made faster by comparing the eptr's raw `ThrowInfo*` with
+    // `__GetExceptionInfo(ex)` inline, instead of the DLL and `Exception.cpp`
+    // calls; a false miss (e.g. an encoded pointer) only costs RTTI.
+    //
+    // TODO: Without RTTI (MSVC `/GR-`), this check always misses, so RTTI-free
+    // `result` would need a non-RTTI way to verify the stored type.
     if constexpr (
-        std::is_nothrow_move_constructible_v<Ex> &&
+        !kIsWindows && std::is_nothrow_move_constructible_v<Ex> &&
         ((detail::make_exception_ptr_with_in_place_ct &&
           detail::exception_ptr_access_ct) ||
          std::is_nothrow_constructible_v<Ex, Ex&>)) {
