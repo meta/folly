@@ -90,20 +90,20 @@ inline std::uint64_t hardware_timestamp_measurement_start() noexcept {
   _ReadWriteBarrier();
   return ret;
 #elif defined(__GNUC__) && FOLLY_X64
-  uint64_t ret = 0;
+  // No operands in the asm text, so it assembles as both AT&T and Intel
+  // syntax (-masm=intel). The instruction zeroes the upper halves of rax and
+  // rdx, so both outputs are full 64-bit values.
+  std::uint64_t lo;
+  std::uint64_t hi;
   asm volatile inline(
       "lfence\n"
       "rdtsc\n" // loads 64-bit tsc into edx:eax
-      "shl $32, %%rdx\n" // prep rdx for combine into rax
-      "or %%rdx, %[ret]\n" // combine rdx into rax
       "lfence\n"
-      : [ret] "=a"(ret) // bind ret to rax for output
+      : "=a"(lo), "=d"(hi)
       : // no inputs
-      : "rdx", // rdtsc loads into edx:eax
-        "cc", // shl clobbers condition-code
-        "memory" // memory clobber asks gcc/clang not to reorder
+      : "memory" // memory clobber asks gcc/clang not to reorder
   );
-  return ret;
+  return (hi << 32) | lo;
 #else
   // use steady_clock::now() as an approximation for the timestamp counter on
   // non-x64 systems
@@ -123,20 +123,20 @@ inline std::uint64_t hardware_timestamp_measurement_stop() noexcept {
   _ReadWriteBarrier();
   return ret;
 #elif defined(__GNUC__) && FOLLY_X64
-  uint64_t ret = 0;
+  // No operands in the asm text, so it assembles as both AT&T and Intel
+  // syntax (-masm=intel). The instruction zeroes the upper halves of rax and
+  // rdx, so both outputs are full 64-bit values.
+  std::uint64_t lo;
+  std::uint64_t hi;
   asm volatile inline(
       "rdtscp\n" // loads 64-bit tsc into edx:eax, clobbers ecx
-      "shl $32, %%rdx\n" // prep rdx for combine into rax
-      "or %%rdx, %[ret]\n" // combine rdx into rax
       "lfence\n"
-      : [ret] "=a"(ret) // bind ret to rax for output
+      : "=a"(lo), "=d"(hi)
       : // no inputs
-      : "rdx", // rdtscp loads into edx:eax
-        "rcx", // rdtscp clobbers rcx
-        "cc", // shl clobbers condition-code
+      : "rcx", // rdtscp clobbers rcx
         "memory" // memory clobber asks gcc/clang not to reorder
   );
-  return ret;
+  return (hi << 32) | lo;
 #else
   // use steady_clock::now() as an approximation for the timestamp counter on
   // non-x64 systems

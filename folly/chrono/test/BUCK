@@ -22,3 +22,30 @@ fb_dirsync_cpp_unittest(
         "//folly/portability:gtest",
     ],
 )
+
+fb_dirsync_cpp_unittest(
+    name = "hardware_test",
+    srcs = ["HardwareTest.cpp"],
+    headers = [],
+    deps = [
+        "//folly/chrono:hardware",
+        "//folly/portability:gtest",
+    ],
+)
+
+fb_dirsync_cpp_unittest(
+    name = "hardware_intel_asm_test",
+    srcs = ["HardwareTest.cpp"],
+    headers = [],
+    compiler_flags = select({
+        "DEFAULT": [],
+        "ovr_config//cpu:x86_64": select({
+            "DEFAULT": ["-masm=intel"],
+            "ovr_config//compiler:cl": [],
+        }),
+    }),
+    deps = [
+        "//folly/chrono:hardware",
+        "//folly/portability:gtest",
+    ],
+)
