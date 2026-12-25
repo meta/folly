@@ -2105,6 +2105,28 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     SOURCES
     VarintTest.cpp
     DIRECTORY
+    random/test/
+    TEST
+    hash_test
+    SOURCES
+    hash_test.cpp
+    TEST
+    seed_seq_test
+    SOURCES
+    seed_seq_test.cpp
+    TEST
+    splitmix64_test
+    SOURCES
+    SplitMix64Test.cpp
+    TEST
+    uniform_real_distribution_test
+    SOURCES
+    UniformRealDistributionTest.cpp
+    TEST
+    xoshiro256pp_test
+    SOURCES
+    Xoshiro256ppTest.cpp
+    DIRECTORY
     test/function_benchmark/
     BENCHMARK
     function_benchmark
