@@ -1580,7 +1580,9 @@ struct UnexpectedAwaitable {
 
   explicit UnexpectedAwaitable(Unexpected<Error> o) : o_(std::move(o)) {}
 
-  constexpr std::false_type await_ready() const noexcept { return {}; }
+  // Not `std::false_type`: MSVC does not convert the result to `bool`, so
+  // whether the coroutine suspends would depend on uninitialized memory.
+  constexpr bool await_ready() const noexcept { return false; }
   void await_resume() { compiler_may_unsafely_assume_unreachable(); }
 
   template <typename U>
