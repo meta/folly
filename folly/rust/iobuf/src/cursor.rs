@@ -261,7 +261,7 @@ impl<T: RawIOBufPtr> std::io::Read for IOBufCursor<T> {
 
         let n = cmp::min(buf.len(), self.remaining_buf());
         buf[..n].copy_from_slice(&self.data()[self.off..self.off + n]);
-        self.off += n;
+        self.advance(n);
 
         Ok(n)
     }
@@ -493,10 +493,13 @@ mod test {
         let mut buf = [0; 3];
         assert_eq!(cursor.read(&mut buf).unwrap(), 2);
         assert_eq!(buf, [1, 2, 0]);
+        assert_eq!(cursor.chunk(), &[3, 4]);
         assert_eq!(cursor.read(&mut buf).unwrap(), 2);
         assert_eq!(buf, [3, 4, 0]);
+        assert_eq!(cursor.chunk(), &[5, 6, 7]);
         assert_eq!(cursor.read(&mut buf).unwrap(), 3);
         assert_eq!(buf, [5, 6, 7]);
+        assert!(cursor.chunk().is_empty());
     }
 
     #[test]
