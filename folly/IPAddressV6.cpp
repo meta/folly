@@ -20,7 +20,7 @@
 #include <ostream>
 #include <string>
 
-#include <fmt/core.h>
+#include <fmt/format.h>
 
 #include <folly/IPAddress.h>
 #include <folly/IPAddressV4.h>
@@ -481,7 +481,9 @@ string IPAddressV6::str() const {
     if (!if_indextoname(scopeId, buffer + len + 1)) {
       // if we can't map the if because eg. it no longer exists,
       // append the if index instead
-      snprintf(buffer + len + 1, IFNAMSIZ, "%u", scopeId);
+      const auto result =
+          fmt::format_to_n(buffer + len + 1, IFNAMSIZ - 1, "{}", scopeId);
+      *result.out = '\0';
     }
     errno = errsv;
     return string(buffer);
