@@ -14,11 +14,13 @@
  * limitations under the License.
  */
 
+#include <any>
 #include <concepts>
 #include <cstdint>
 #include <functional>
 #include <source_location>
 #include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -761,6 +763,37 @@ TEST(Result, moveFromUnderlying) {
   EXPECT_EQ(6, *r.value_or_throw());
   r = std::make_unique<int>(28); // move assignment
   EXPECT_EQ(28, *r.value_or_throw());
+}
+
+// For `V = std::vector<std::any>`, `V{v}` selects the `initializer_list`
+// constructor and yields a 1-element vector holding `std::any{v}`. Each
+// check catches a `result` operation that brace-initializes its stored value.
+TEST(Result, vectorOfAnyKeepsItsElements) {
+  using V = std::vector<std::any>;
+  result<V> fromValue{V{1, 2, 3}};
+  EXPECT_EQ(3, fromValue.value_or_throw().size());
+
+  // Fill each source by assigning to the held vector, so that only the
+  // operation under test can corrupt the copy or move made from it.
+  result<V> src{V{}};
+  src.value_or_throw() = V{1, 2, 3};
+
+  auto copied = src;
+  EXPECT_EQ(3, copied.value_or_throw().size());
+  // Assigning into a `result` without a value constructs the value in place.
+  result<V> copyAssigned{stopped_result};
+  copyAssigned = src;
+  EXPECT_EQ(3, copyAssigned.value_or_throw().size());
+  auto moved = std::move(src);
+  EXPECT_EQ(3, moved.value_or_throw().size());
+  result<V> moveAssignSrc{V{}};
+  moveAssignSrc.value_or_throw() = V{1, 2, 3};
+  result<V> moveAssigned{stopped_result};
+  moveAssigned = std::move(moveAssignSrc);
+  EXPECT_EQ(3, moveAssigned.value_or_throw().size());
+  result<V> valueAssigned{stopped_result};
+  valueAssigned = V{1, 2, 3};
+  EXPECT_EQ(3, valueAssigned.value_or_throw().size());
 }
 
 // FIXME: This test is aspirational for after the `result`-without-`Expected`

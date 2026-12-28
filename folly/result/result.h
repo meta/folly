@@ -615,6 +615,9 @@ result final : public detail::result_crtp<result<T>, T> {
 
   // Value storage in non-`void` result (not in CRTP base).
   // Use union to avoid requiring default-constructibility.
+  // Construct it from another `ref_wrapped_t` with `()`, not `{}`: for
+  // `T = std::vector<std::any>`, `T{v}` picks the `initializer_list`
+  // constructor and makes a 1-element vector holding `v`.
   union {
     ref_wrapped_t value_;
   };
@@ -631,7 +634,7 @@ result final : public detail::result_crtp<result<T>, T> {
         this->eos_ = that.eos_;
       } else if (that_v) {
         // Construct first; if it throws, we stay in error state.
-        new (&value_) ref_wrapped_t{that.value_};
+        new (&value_) ref_wrapped_t(that.value_);
         this->eos_ = that.eos_;
       } else {
         this->eos_ = that.eos_;
@@ -674,7 +677,7 @@ result final : public detail::result_crtp<result<T>, T> {
     requires std::is_move_constructible_v<ref_wrapped_t>
       : base{std::move(that)} {
     if (this->eos_.is_result_has_value()) {
-      new (&value_) ref_wrapped_t{std::move(that.value_)};
+      new (&value_) ref_wrapped_t(std::move(that.value_));
     }
   }
   result& operator=(result&& that) // No `.value_` in decl, see FIXME(clang-ice)
@@ -698,7 +701,7 @@ result final : public detail::result_crtp<result<T>, T> {
         this->eos_ = std::move(that.eos_);
       } else if (!this_has_val && that_has_val) {
         // Construct first; if it throws, we stay in error state (no valueless).
-        new (&value_) ref_wrapped_t{std::move(that.value_)};
+        new (&value_) ref_wrapped_t(std::move(that.value_));
         this->eos_ = std::move(that.eos_);
       } else {
         // Error to error: just move error (nothrow)
@@ -720,7 +723,7 @@ result final : public detail::result_crtp<result<T>, T> {
         std::is_copy_constructible_v<ref_wrapped_t>)
       : base{that} {
     if (this->eos_.is_result_has_value()) {
-      new (&value_) ref_wrapped_t{that.value_};
+      new (&value_) ref_wrapped_t(that.value_);
     }
   }
   // Copy from mutable `result&`: non-const lvalue refs (deep-const).
@@ -728,7 +731,7 @@ result final : public detail::result_crtp<result<T>, T> {
     requires(is_mutable_lref_v)
       : base{that} {
     if (this->eos_.is_result_has_value()) {
-      new (&value_) ref_wrapped_t{that.value_};
+      new (&value_) ref_wrapped_t(that.value_);
     }
   }
 
@@ -771,33 +774,33 @@ result final : public detail::result_crtp<result<T>, T> {
   /* implicit */ result(ref_wrapped_t t) noexcept
     requires std::is_reference_v<T>
       : base{typename base::has_value_sigil_t{}} {
-    new (&value_) ref_wrapped_t{std::move(t)};
+    new (&value_) ref_wrapped_t(std::move(t));
   }
 
   /// Move-construct `result<T>` from the underlying value type `T`.
   ///
   /// Implicit to allow `result<T>` functions to return `T{}` etc.
-  /* implicit */ result(T&& t) noexcept(noexcept(ref_wrapped_t{std::move(t)}))
+  /* implicit */ result(T&& t) noexcept(noexcept(ref_wrapped_t(std::move(t))))
     requires(
-        !std::is_reference_v<T> && requires { ref_wrapped_t{std::move(t)}; })
+        !std::is_reference_v<T> && requires { ref_wrapped_t(std::move(t)); })
       : base{typename base::has_value_sigil_t{}} {
-    new (&value_) ref_wrapped_t{std::move(t)};
+    new (&value_) ref_wrapped_t(std::move(t));
   }
   result& operator=(T&& t) noexcept(
       noexcept(FOLLY_DECLVAL(ref_wrapped_t&) = std::move(t)) &&
-      noexcept(ref_wrapped_t{std::move(t)}))
+      noexcept(ref_wrapped_t(std::move(t))))
     requires(
         !std::is_reference_v<T> &&
         requires {
           FOLLY_DECLVAL(ref_wrapped_t&) = std::move(t);
-          ref_wrapped_t{std::move(t)};
+          ref_wrapped_t(std::move(t));
         })
   {
     if (this->eos_.is_result_has_value()) {
       value_ = std::move(t);
     } else {
       // Construct first; if it throws, we stay in error state (no valueless).
-      new (&value_) ref_wrapped_t{std::move(t)};
+      new (&value_) ref_wrapped_t(std::move(t));
       this->eos_ = folly::error_or_stopped{typename base::has_value_sigil_t{}};
     }
     return *this;
@@ -825,13 +828,13 @@ result final : public detail::result_crtp<result<T>, T> {
   ///   - We don't need copy ctors for `co_return varOfTypeT;` because this is
   ///     an "implicitly movable context" in the C++ spec, so a move ctor is
   ///     automatically considered as the first option.
-  /* implicit */ result(const T& t) noexcept(noexcept(ref_wrapped_t{t}))
+  /* implicit */ result(const T& t) noexcept(noexcept(ref_wrapped_t(t)))
     requires(
-        !std::is_reference_v<T> && requires { ref_wrapped_t{t}; } &&
+        !std::is_reference_v<T> && requires { ref_wrapped_t(t); } &&
         std::is_trivially_copyable_v<T> &&
         sizeof(T) <= hardware_constructive_interference_size)
       : base{typename base::has_value_sigil_t{}} {
-    new (&value_) ref_wrapped_t{t};
+    new (&value_) ref_wrapped_t(t);
   }
 
   /// Simple copy/move conversion (see also the fallible conversion below).
