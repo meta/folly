@@ -110,9 +110,14 @@ impl<T: RawIOBufPtr> IOBufCursor<T> {
     }
 
     pub(crate) fn data(&self) -> &[u8] {
+        let len = self.cur_len();
+        if len == 0 {
+            return &[];
+        }
+        // SAFETY: `self` keeps `self.cur` live, and `len > 0` ensures `data_` is non-null.
         unsafe {
             let data = (*self.cur).data_;
-            slice::from_raw_parts(data, self.cur_len())
+            slice::from_raw_parts(data, len)
         }
     }
 

@@ -366,7 +366,9 @@ mod hardening_tests {
         assert!(shared.0.data().is_null());
         assert_eq!(shared.0.length(), 0);
 
-        let bytes = Bytes::from(shared);
+        let cursor = shared.cursor();
+        assert!(cursor.chunk().is_empty());
+        let bytes = Bytes::from(cursor.into_inner());
         assert!(bytes.is_empty());
     }
 }
