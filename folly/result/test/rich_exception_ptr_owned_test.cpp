@@ -139,6 +139,27 @@ TEST(RichExceptionPtrOwned, ctorStoresExceptionThrownByMovePacked) {
   }
 }
 
+struct Incomplete;
+template <typename T>
+struct Payload {
+  T data;
+};
+// Constructing from this `Ex` compiles only if the ctor avoids ADL on `Ex`,
+// since ADL would instantiate `Payload<Incomplete>`.  The `noexcept(false)`
+// move makes the ctor compile its stored-type check, which passes `tag<Ex>` to
+// a function.
+template <typename>
+struct ThrowingMoveTemplateErr : std::exception {
+  ThrowingMoveTemplateErr() = default;
+  ThrowingMoveTemplateErr(const ThrowingMoveTemplateErr&) = default;
+  ThrowingMoveTemplateErr(ThrowingMoveTemplateErr&&) noexcept(false) {}
+  ThrowingMoveTemplateErr& operator=(const ThrowingMoveTemplateErr&) = delete;
+  ThrowingMoveTemplateErr& operator=(ThrowingMoveTemplateErr&&) = delete;
+};
+TEST(RichExceptionPtrOwned, ctorAvoidsAdlOnErrorTemplateArgs) {
+  rich_exception_ptr rep{ThrowingMoveTemplateErr<Payload<Incomplete>>{}};
+}
+
 template <typename REP>
 void checkThrowExceptionOwned() {
   auto checkThrow = [&](auto error, auto... args) {

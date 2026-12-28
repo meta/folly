@@ -729,8 +729,10 @@ class rich_exception_ptr_impl : protected B {
       // rich tag, which lets queries skip RTTI.  On Windows, they take it
       // anyway, and normally keep the tag if RTTI is on.
       auto ep = make_exception_ptr_with(std::in_place, std::move(ex));
+      // Qualified to avoid ADL: via `tag<Ex>`, it would instantiate classes
+      // named in `Ex`'s template arguments, which may not compile.
       auto stored_bits =
-          exception_ptr_try_get_object_exact_fast<Ex>(ep, tag<Ex>)
+          ::folly::exception_ptr_try_get_object_exact_fast<Ex>(ep, tag<Ex>)
           ? bits
           : static_cast<bits_t>(
                 bits_t::OWNS_EXCEPTION_PTR_and |
