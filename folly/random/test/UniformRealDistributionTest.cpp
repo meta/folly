@@ -186,7 +186,7 @@ TYPED_TEST(UniformRealDistributionTest, ArbitraryEngineRanges) {
   checkEngine<TypeParam>(std::minstd_rand(123));
   checkEngine<TypeParam>(std::ranlux24_base(123));
   checkEngine<TypeParam>(
-      std::independent_bits_engine<std::mt19937, 8, uint8_t>(123));
+      std::independent_bits_engine<std::mt19937, 8, uint16_t>(123));
 }
 
 TYPED_TEST(UniformRealDistributionTest, StreamRoundTrip) {
