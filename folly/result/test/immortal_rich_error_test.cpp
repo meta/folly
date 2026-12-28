@@ -63,6 +63,12 @@ struct MyErr : rich_error_base {
 
 struct ManualChecks {
   struct BadErr {};
+  struct MayThrowCopyErr : rich_error_base {
+    using folly_get_exception_hint_types = rich_error_hints<MayThrowCopyErr>;
+    constexpr MayThrowCopyErr() = default;
+    MayThrowCopyErr(const MayThrowCopyErr&) {}
+    MayThrowCopyErr& operator=(const MayThrowCopyErr&) = default;
+  };
   static constexpr immortal_rich_error_storage<MyErr> my_err;
   static constexpr BadErr bad_err;
   static constexpr bool check() {
@@ -70,6 +76,8 @@ struct ManualChecks {
   // NB: `rich_error_test.cpp` adequately covers the other cases from
   // `static_assert_is_valid_rich_error_type`.
   (void)immortal_rich_error<BadErr>;
+#elif 0 // The copy ctor of `T` is `noexcept`
+    (void)immortal_rich_error<MayThrowCopyErr>;
 #else
     (void)bad_err;
 #endif

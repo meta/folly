@@ -73,8 +73,10 @@ class [[nodiscard]] rich_error final
   explicit rich_error(T&& t, Ts&&... ts)
       : Base{static_cast<T&&>(t), static_cast<Ts&&>(ts)...} {}
 
+  // Parens: braces could pick an `initializer_list` ctor of `Base` instead
+  // of the copy that `ptr_immortal_exception_storage` requires be `noexcept`.
   rich_error(detail::immortal_rich_error_private_t, const Base& that)
-      : Base{that} {}
+      : Base(that) {}
 
   // This isn't `Base` because `immortal_rich_error` will wrap it again.
   using folly_detail_base_of_rich_error = UserBase;

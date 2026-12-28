@@ -36,6 +36,19 @@ class ptr_immortal_exception_storage : immortal_exception_storage {
       decltype(P)>>::folly_private_immortal_rich_error_base;
   using LeafRichError = ::folly::rich_error<UserBase>;
 
+  // Both singletons below copy `*P` into a `LeafRichError` at runtime, using
+  // the same base copy as the `LeafRichError` copy ctor.  If that copy threw:
+  //   - Mutable: `make_exception_ptr_with` would store the thrown exception,
+  //     not the copy.  The untyped lookup in `get_mutable_exception_impl`
+  //     would then use that object as a `LeafRichError`, which can be UB.
+  //   - Immutable: the exception would escape the `noexcept` `const` queries
+  //     `get_exception<Ex>()` and `get_outer_exception<Ex>()` with `Ex` of
+  //     `std::exception` or `LeafRichError`, terminating the program.
+  static_assert( // Has manual test
+      std::is_nothrow_copy_constructible_v<LeafRichError>,
+      "Immortal rich errors are copied at runtime, where a throwing copy "
+      "could cause UB or terminate");
+
   LeafRichError* immutable_leaf_rich_error_singleton() const {
     // Union trick: the empty destructor ensures `value` is never destroyed.
     // NOLINTNEXTLINE(cppcoreguidelines-special-member-functions)
