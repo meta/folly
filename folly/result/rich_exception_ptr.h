@@ -708,7 +708,9 @@ class rich_exception_ptr_impl : protected B {
     // `__GetExceptionInfo(ex)` inline, instead of the DLL and `Exception.cpp`
     // calls; a false miss (e.g. an encoded pointer) only costs RTTI.
     //
-    // TODO: Without RTTI (MSVC `/GR-`), this check always misses, so RTTI-free
+    // TODO: Without RTTI (MSVC `/GR-`), this check always misses, so every
+    // `Ex` gets "unknown type".  Then even `rich_error_base` and
+    // `has_stopped()` lookups fail, since the slow path needs RTTI.  RTTI-free
     // `result` would need a non-RTTI way to verify the stored type.
     if constexpr (
         !kIsWindows && std::is_nothrow_move_constructible_v<Ex> &&
@@ -718,12 +720,14 @@ class rich_exception_ptr_impl : protected B {
       assign_owned_eptr_and_bits(
           make_exception_ptr_with(std::in_place, std::move(ex)), bits);
     } else {
-      // Keep `bits` only if the stored object is exactly an `Ex`.  On a
-      // miss, "unknown type" is still correct for queries: they take the slow
-      // path and find an `Ex`.  An `Ex` misses without `exception_ptr_access()`
+      // Keep `bits` only if the stored object is exactly an `Ex`.  With RTTI,
+      // "unknown type" is still correct for queries on a miss: they take the
+      // slow path, which inspects the object actually stored.  Without RTTI,
+      // see the TODO above.  An `Ex` misses without `exception_ptr_access()`
       // (Emscripten, iOS < 12) or with duplicate `type_info` across DSOs.
-      // Epitaph wrappers need their rich tag, so `epitaph()` keeps them off
-      // this branch.
+      // `epitaph()` keeps epitaph wrappers off this branch so they keep their
+      // rich tag, which lets queries skip RTTI.  On Windows, they take it
+      // anyway, and normally keep the tag if RTTI is on.
       auto ep = make_exception_ptr_with(std::in_place, std::move(ex));
       auto stored_bits =
           exception_ptr_try_get_object_exact_fast<Ex>(ep, tag<Ex>)
