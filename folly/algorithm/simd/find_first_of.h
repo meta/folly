@@ -23,6 +23,7 @@
 #include <span>
 #include <utility>
 
+#include <folly/CPortability.h>
 #include <folly/Portability.h>
 #include <folly/Utility.h>
 #include <folly/algorithm/simd/Movemask.h>
@@ -204,7 +205,7 @@ class ltsparse_scalar_finder_first_op_of {
       : alphabet_{alphabet} {}
 
   size_t operator()(view const input, size_t const pos = 0) const noexcept {
-    [[FOLLY_ATTR_CLANG_UNINITIALIZED]] SparseByteSet set;
+    FOLLY_UNINITIALIZED SparseByteSet set;
     prep(set);
     for (size_t i = pos; i < input.size(); ++i) {
       if (match(input[i], set)) {

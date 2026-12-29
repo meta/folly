@@ -29,6 +29,7 @@ folly_add_library(
   HEADERS find_first_of.h
   EXPORTED_DEPS
     folly_algorithm_simd_movemask
+    folly_c_portability
     folly_container_sparse_byte_set
     folly_lang_align
     folly_lang_bits
