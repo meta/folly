@@ -267,10 +267,9 @@ struct value_or_fatal_cfg {
       decltype(co_withExecutor(
           FOLLY_DECLVAL(Executor::KeepAlive<>), FOLLY_DECLVAL(Inner))),
       Policy>;
-  using PromiseT = value_or_fatal_task_promise_wrapper<
-      ValueT,
-      value_or_fatal<Inner, Policy>,
-      typename folly::coro::coroutine_traits<Inner>::promise_type>;
+  // To let the inner task check the coroutine's parameter types, only the
+  // `coroutine_traits` specialization below may supply the promise.
+  using PromiseT = void;
   template <typename Awaitable>
   static inline auto wrapAwaitable(Awaitable&& awaitable) noexcept {
     static_assert(!value_only_awaitable_v<Awaitable>); // Don't double-wrap
@@ -332,5 +331,18 @@ class FOLLY_CORO_TASK_ATTRS value_or_fatal final
 };
 
 } // namespace folly::coro
+
+// Preserve `safe_task`'s checks for unsafe aliasing and stateful callables.
+template <typename Inner, auto Policy, typename... Args>
+  requires requires {
+    typename folly::coro::coroutine_traits<Inner, Args...>::promise_type;
+  }
+struct folly::coro::
+    coroutine_traits<folly::coro::value_or_fatal<Inner, Policy>, Args...> {
+  using promise_type = folly::coro::detail::value_or_fatal_task_promise_wrapper<
+      folly::coro::semi_await_result_t<Inner>,
+      folly::coro::value_or_fatal<Inner, Policy>,
+      typename folly::coro::coroutine_traits<Inner, Args...>::promise_type>;
+};
 
 #endif // FOLLY_HAS_COROUTINES

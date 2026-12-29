@@ -1006,6 +1006,39 @@ constexpr bool check_value_or_fatal_closures() {
 
 static_assert(check_value_or_fatal_closures());
 
+// `value_or_fatal` must preserve the `closure_task` promise that rejects
+// this reference parameter.
+static_assert(
+    std::is_same_v<
+        coroutine_traits<closure_task<int>, const std::string&>::promise_type,
+        coroutine_traits<
+            value_or_fatal<closure_task<int>, on_stopped<0>>,
+            const std::string&>::promise_type::TaskWrapperInnerPromise>);
+// Adding `const` to the return type must not bypass this parameter check.
+static_assert(
+    !std::is_same_v<
+        detected_t<
+            detail::task_wrapper_inner_promise_t,
+            coroutine_traits<
+                const value_or_fatal<closure_task<int>, on_stopped<0>>,
+                const std::string&>::promise_type>,
+        coroutine_traits<closure_task<int>>::promise_type>);
+#if 0 // "Bad safe_task" expected for the reference `s` and the capturing lambda
+TEST(AsyncClosure, valueOrFatalChecksInnerArgs) {
+  std::ignore = async_closure(
+      bind::args{std::string("ref")},
+      [](const std::string& s)
+          -> value_or_fatal<closure_task<char>, on_stopped<'\0'>> {
+        co_return s[0];
+      });
+  int stateful = 0;
+  std::ignore = async_closure(
+      bind::args{}, [&]() -> value_or_fatal<closure_task<int>, on_stopped<0>> {
+        co_return stateful;
+      });
+}
+#endif
+
 TEST(AsyncClosure, throwingMoveCtor) {
   struct MyErr : std::exception {};
 
