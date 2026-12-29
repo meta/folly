@@ -24,7 +24,8 @@
 namespace folly::coro::detail {
 
 struct HasCleanup : NonCopyableNonMovable {
-  value_or_fatal<Task<>, on_stopped_void> co_cleanup(async_closure_private_t) {
+  value_or_fatal<movable_task<>, on_stopped_void> co_cleanup(
+      async_closure_private_t) {
     co_return;
   }
 };

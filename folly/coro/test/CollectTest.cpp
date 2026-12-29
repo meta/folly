@@ -840,7 +840,8 @@ TEST_F(CollectAllRangeTest, EmptyRangeOfVoidTask) {
     static_assert(
         std::is_void<
             folly::coro::semi_await_result_t<decltype(collectTask)>>::value,
-        "Result of awaiting collectAllRange() of Task<void> should be void");
+        "Result of awaiting collectAllRange() of movable_task<void> should be "
+        "void");
     co_await std::move(collectTask);
   }());
 }

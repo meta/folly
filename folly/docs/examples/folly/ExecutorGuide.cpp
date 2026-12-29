@@ -34,11 +34,11 @@ class LoggingExecutor : public folly::Executor {
   folly::ManualExecutor e_;
 };
 
-folly::coro::Task<int> baz() {
+folly::coro::movable_task<int> baz() {
   co_return 10;
 }
 
-folly::coro::Task<int> foo(folly::coro::Baton& b, int x) {
+folly::coro::movable_task<int> foo(folly::coro::Baton& b, int x) {
   std::cout << "- foo(" << x << ")\n";
   int inc = co_await baz();
   std::cout << "- baz() returns an increment of " << inc << "\n";
