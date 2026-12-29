@@ -655,6 +655,14 @@ void toUpperAscii64(uint64_t& c) {
   c -= rotated;
 }
 
+template <typename Word, typename Fn>
+void transformWord(char* p, Fn fn) {
+  Word w;
+  memcpy(&w, p, sizeof(w));
+  fn(w);
+  memcpy(p, &w, sizeof(w));
+}
+
 } // namespace
 
 void toLowerAscii(char* str, size_t length) {
@@ -681,19 +689,19 @@ void toLowerAscii(char* str, size_t length) {
     // The next address is 32-bit aligned but not 64-bit aligned.
     // Convert the next 4 bytes in order to get to the 64-bit aligned
     // part of the input.
-    toLowerAscii32(*(uint32_t*)(str + offset));
+    transformWord<uint32_t>(str + offset, toLowerAscii32);
     offset += 4;
   }
 
   // Convert 8 characters at a time
   while (offset + 8 <= length) {
-    toLowerAscii64(*(uint64_t*)(str + offset));
+    transformWord<uint64_t>(str + offset, toLowerAscii64);
     offset += 8;
   }
 
   // Convert 4 characters at a time
   while (offset + 4 <= length) {
-    toLowerAscii32(*(uint32_t*)(str + offset));
+    transformWord<uint32_t>(str + offset, toLowerAscii32);
     offset += 4;
   }
 
@@ -728,19 +736,19 @@ void toUpperAscii(char* str, size_t length) {
     // The next address is 32-bit aligned but not 64-bit aligned.
     // Convert the next 4 bytes in order to get to the 64-bit aligned
     // part of the input.
-    toUpperAscii32(*(uint32_t*)(str + offset));
+    transformWord<uint32_t>(str + offset, toUpperAscii32);
     offset += 4;
   }
 
   // Convert 8 characters at a time
   while (offset + 8 <= length) {
-    toUpperAscii64(*(uint64_t*)(str + offset));
+    transformWord<uint64_t>(str + offset, toUpperAscii64);
     offset += 8;
   }
 
   // Convert 4 characters at a time
   while (offset + 4 <= length) {
-    toUpperAscii32(*(uint32_t*)(str + offset));
+    transformWord<uint32_t>(str + offset, toUpperAscii32);
     offset += 4;
   }
 
