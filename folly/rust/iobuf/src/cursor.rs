@@ -133,6 +133,33 @@ impl<T: RawIOBufPtr> IOBufCursor<T> {
         }
     }
 
+    fn advance_past_buf(&mut self, cnt: usize) {
+        let orig = cnt;
+        let mut cnt = cnt;
+
+        loop {
+            let delta = cmp::min(self.remaining_buf(), cnt);
+            self.off += delta;
+            cnt -= delta;
+
+            if cnt == 0 {
+                // If we've consumed this buffer, move to the next one (if possible) so that
+                // `bytes()` returns a non-empty slice.
+                if self.remaining_buf() == 0 {
+                    self.skip_empty_bufs();
+                }
+                // all done
+                break;
+            }
+
+            // next buffer
+            if !self.step() {
+                // run out of buffers
+                panic!("Buffer too short to advance {} by {} bytes", orig, cnt);
+            }
+        }
+    }
+
     fn next(&self) -> *const IOBufSys {
         unsafe { (*self.cur).next_ }
     }
@@ -234,29 +261,10 @@ impl<T: RawIOBufPtr> Buf for IOBufCursor<T> {
     }
 
     fn advance(&mut self, cnt: usize) {
-        let orig = cnt;
-        let mut cnt = cnt;
-
-        loop {
-            let delta = cmp::min(self.remaining_buf(), cnt);
-            self.off += delta;
-            cnt -= delta;
-
-            if cnt == 0 {
-                // If we've consumed this buffer, move to the next one (if possible) so that
-                // `bytes()` returns a non-empty slice.
-                if self.remaining_buf() == 0 {
-                    self.skip_empty_bufs();
-                }
-                // all done
-                break;
-            }
-
-            // next buffer
-            if !self.step() {
-                // run out of buffers
-                panic!("Buffer too short to advance {} by {} bytes", orig, cnt);
-            }
+        if cnt < self.remaining_buf() {
+            self.off += cnt;
+        } else {
+            self.advance_past_buf(cnt);
         }
     }
 }
