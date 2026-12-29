@@ -592,10 +592,15 @@ static bool win32_eptr_throw_info_ptr_is_encoded() {
   if (info == win32_decode_pointer(rec->params.pThrowInfo)) {
     value = +1;
   }
-  assert(value);
-  // last writer wins for simplicity, assuming it to be impossible for multiple
-  // writers to write different values
-  cache.store(value, std::memory_order_relaxed);
+  // Neither matches if `make_exception_ptr` failed to allocate, and returned
+  // one pointing to a static `std::bad_alloc` record instead.  Then guess "not
+  // encoded", since recent MSVC STL versions don't encode (see above), but
+  // don't cache the guess, so a later call can probe again.
+  if (value) {
+    // last writer wins for simplicity, assuming it to be impossible for
+    // multiple writers to write different values
+    cache.store(value, std::memory_order_relaxed);
+  }
   return value > 0;
 }
 
