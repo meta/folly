@@ -46,15 +46,16 @@ namespace coro {
  * use-after-free error.
  */
 template <typename Awaitable>
-Task<semi_await_result_t<Awaitable>> detachOnCancel(Awaitable awaitable) {
+movable_task<semi_await_result_t<Awaitable>> detachOnCancel(
+    Awaitable awaitable) {
   auto posted = std::make_unique<std::atomic<bool>>(false);
   Baton baton;
   Try<detail::lift_lvalue_reference_t<semi_await_result_t<Awaitable>>> result;
 
   {
     auto t = co_invoke(
-        [awaitable_2 = std::move(
-             awaitable)]() mutable -> Task<semi_await_result_t<Awaitable>> {
+        [awaitable_2 = std::move(awaitable)]() mutable
+            -> movable_task<semi_await_result_t<Awaitable>> {
           co_return co_await std::move(awaitable_2);
         });
     co_withExecutor(co_await co_current_executor, std::move(t))

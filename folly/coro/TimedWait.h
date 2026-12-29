@@ -32,7 +32,7 @@
 namespace folly {
 namespace coro {
 template <typename Awaitable>
-Task<Optional<lift_unit_t<detail::decay_rvalue_reference_t<
+movable_task<Optional<lift_unit_t<detail::decay_rvalue_reference_t<
     detail::lift_lvalue_reference_t<semi_await_result_t<Awaitable>>>>>>
 timed_wait(Awaitable awaitable, Duration duration) {
   Baton baton;
@@ -58,8 +58,8 @@ timed_wait(Awaitable awaitable, Duration duration) {
 
   {
     auto t = co_invoke(
-        [awaitable = std::move(
-             awaitable)]() mutable -> Task<semi_await_result_t<Awaitable>> {
+        [awaitable = std::move(awaitable)]() mutable
+            -> movable_task<semi_await_result_t<Awaitable>> {
           co_return co_await std::move(awaitable);
         });
     co_withExecutor(executor, std::move(t))

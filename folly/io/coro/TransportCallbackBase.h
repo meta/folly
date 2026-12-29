@@ -43,7 +43,7 @@ class TransportCallbackBase {
 
   folly::exception_wrapper& error() noexcept { return error_; }
   void post() noexcept { baton_.post(); }
-  Task<folly::Unit> wait() {
+  movable_task<folly::Unit> wait() {
     auto cancelToken = co_await co_current_cancellation_token;
     if (cancelToken.isCancellationRequested()) {
       cancel();

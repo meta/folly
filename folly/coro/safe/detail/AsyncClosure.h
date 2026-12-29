@@ -52,7 +52,8 @@ auto async_closure_make_cleanup_tuple(
     static_assert(
         value_only_awaitable_v<T> && std::is_void_v<semi_await_result_t<T>>,
         "`co_cleanup()` must return a value-only awaitable `void` coro. "
-        "Change your return type to `value_or_fatal<Task<>>` and don't throw.");
+        "Change your return type to `value_or_fatal<movable_task<>>` and don't "
+        "throw.");
     return lite_tuple::tuple{std::move(task)};
   };
   if constexpr (has_async_object_private_hack_co_cleanup<decltype(arg)>) {

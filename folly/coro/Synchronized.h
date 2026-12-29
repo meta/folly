@@ -167,12 +167,12 @@ class Synchronized : public NonCopyableNonMovable {
   using ReadLockedPtr = GenericLockedPtr<const Inner, ReadLock>;
   using WriteLockedPtr = GenericLockedPtr<Inner, WriteLock>;
 
-  Task<WriteLockedPtr> wLock() {
+  movable_task<WriteLockedPtr> wLock() {
     auto lock = co_await Traits::co_writeLock(mutex_);
     co_return WriteLockedPtr{std::move(lock), &inner_};
   }
 
-  Task<ReadLockedPtr> rLock() const {
+  movable_task<ReadLockedPtr> rLock() const {
     auto lock = co_await Traits::co_readLock(mutex_);
     co_return ReadLockedPtr{std::move(lock), &inner_};
   }
@@ -197,28 +197,28 @@ class Synchronized : public NonCopyableNonMovable {
 
   template <typename FuncT, typename ReturnT = rlock_result_t<FuncT>>
     requires(!is_semi_awaitable_v<ReturnT>)
-  Task<ReturnT> withRLock(FuncT func) const {
+  movable_task<ReturnT> withRLock(FuncT func) const {
     auto lock = co_await Traits::co_readLock(mutex_);
     co_return func(ReadLockedPtr{std::move(lock), &inner_});
   }
 
   template <typename FuncT, typename ReturnT = rlock_result_t<FuncT>>
     requires is_semi_awaitable_v<ReturnT>
-  Task<semi_await_result_t<ReturnT>> withRLock(FuncT func) const {
+  movable_task<semi_await_result_t<ReturnT>> withRLock(FuncT func) const {
     auto lock = co_await Traits::co_readLock(mutex_);
     co_return co_await func(ReadLockedPtr{std::move(lock), &inner_});
   }
 
   template <typename FuncT, typename ReturnT = wlock_result_t<FuncT>>
     requires(!is_semi_awaitable_v<ReturnT>)
-  Task<ReturnT> withWLock(FuncT func) {
+  movable_task<ReturnT> withWLock(FuncT func) {
     auto lock = co_await Traits::co_writeLock(mutex_);
     co_return func(WriteLockedPtr{std::move(lock), &inner_});
   }
 
   template <typename FuncT, typename ReturnT = wlock_result_t<FuncT>>
     requires is_semi_awaitable_v<ReturnT>
-  Task<semi_await_result_t<ReturnT>> withWLock(FuncT func) {
+  movable_task<semi_await_result_t<ReturnT>> withWLock(FuncT func) {
     auto lock = co_await Traits::co_writeLock(mutex_);
     co_return co_await func(WriteLockedPtr{std::move(lock), &inner_});
   }
@@ -230,7 +230,7 @@ class Synchronized : public NonCopyableNonMovable {
    * try to swap with itself and gains locks in ascending memory order to
    * prevent deadlocks.
    */
-  Task<void> swap(Synchronized& rhs) {
+  movable_task<void> swap(Synchronized& rhs) {
     if (this == &rhs) {
       co_return;
     }
@@ -252,13 +252,13 @@ class Synchronized : public NonCopyableNonMovable {
     co_return;
   }
 
-  Task<Inner> copy() const {
+  movable_task<Inner> copy() const {
     auto lock = co_await Traits::co_readLock(mutex_);
     Inner res = folly::copy(inner_);
     co_return res;
   }
 
-  Task<void> swap(Inner& newInner) {
+  movable_task<void> swap(Inner& newInner) {
     auto lock = co_await Traits::co_writeLock(mutex_);
 
     using std::swap;

@@ -45,7 +45,7 @@ class ServerSocket {
   ServerSocket& operator=(ServerSocket&&) = default;
   ~ServerSocket() = default;
 
-  Task<std::unique_ptr<Transport>> accept();
+  movable_task<std::unique_ptr<Transport>> accept();
 
   void close() noexcept {
     if (socket_) {

@@ -40,13 +40,13 @@ namespace folly::coro {
 /// overlaps work items.
 class SerialQueueRunner {
  private:
-  using Work = Task<>;
+  using Work = movable_task<>;
 
  public:
   void add(Work task); // task must not throw when awaited!
   void done();
 
-  Task<> run();
+  movable_task<> run();
 
  private:
   using PullResult = std::pair<bool, std::vector<Work>>;
@@ -57,8 +57,8 @@ class SerialQueueRunner {
   };
 
   void cancel();
-  Task<> await();
-  Task<PullResult> pull();
+  movable_task<> await();
+  movable_task<PullResult> pull();
 
   Mutex mut_{};
   Baton* baton_{};

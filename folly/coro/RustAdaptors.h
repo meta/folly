@@ -35,7 +35,7 @@ class PollFuture final : private Executor {
   using Poll = Optional<lift_unit_t<T>>;
   using Waker = Function<void()>;
 
-  explicit PollFuture(Task<T> task) {
+  explicit PollFuture(movable_task<T> task) {
     Executor* self = this;
     co_withExecutor(makeKeepAlive(self), std::move(task))
         .start(
@@ -173,7 +173,7 @@ class PollStream {
   }
 
  private:
-  Task<Optional<T>> getNext() {
+  movable_task<Optional<T>> getNext() {
     auto next = co_await asyncGenerator_.next();
     if (next) {
       co_return std::move(next).value();

@@ -39,7 +39,7 @@ namespace coro {
 //     auto sum = co_await accumulate(stream(), 0, std::plus{});
 //   }
 template <typename Reference, typename Value, typename Output>
-Task<Output> accumulate(
+movable_task<Output> accumulate(
     AsyncGenerator<Reference, Value> generator, Output init);
 
 template <
@@ -47,7 +47,7 @@ template <
     typename Value,
     typename Output,
     typename BinaryOp>
-Task<Output> accumulate(
+movable_task<Output> accumulate(
     AsyncGenerator<Reference, Value> generator, Output init, BinaryOp op);
 
 } // namespace coro

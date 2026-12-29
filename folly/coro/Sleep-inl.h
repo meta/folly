@@ -23,7 +23,7 @@
 namespace folly {
 namespace coro {
 
-inline Task<void> sleep(HighResDuration d, Timekeeper* tk) {
+inline movable_task<void> sleep(HighResDuration d, Timekeeper* tk) {
   //  using via with the current executor is observed to deadlock in some cases,
   //  so convert to future without via and thereby bypass conversion using via
   //  in the overload of toTaskInterruptOnCancel taking semi-future; woroks only
@@ -32,7 +32,8 @@ inline Task<void> sleep(HighResDuration d, Timekeeper* tk) {
   co_await co_nothrow(toTaskInterruptOnCancel(std::move(f)));
 }
 
-inline Task<void> sleepReturnEarlyOnCancel(HighResDuration d, Timekeeper* tk) {
+inline movable_task<void> sleepReturnEarlyOnCancel(
+    HighResDuration d, Timekeeper* tk) {
   auto result = co_await co_awaitTry(sleep(d, tk));
   if (result.hasException<OperationCancelled>()) {
     co_return;

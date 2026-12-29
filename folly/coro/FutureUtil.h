@@ -33,25 +33,26 @@ namespace coro {
 // Converts the given SemiAwaitable to a Task (without starting it)
 struct ToTaskFn {
   template <typename SemiAwaitable>
-  Task<semi_await_result_t<SemiAwaitable>> operator()(SemiAwaitable a) const {
+  movable_task<semi_await_result_t<SemiAwaitable>> operator()(
+      SemiAwaitable a) const {
     co_return co_await std::move(a);
   }
   template <typename SemiAwaitable>
-  Task<semi_await_result_t<SemiAwaitable>> operator()(
+  movable_task<semi_await_result_t<SemiAwaitable>> operator()(
       std::reference_wrapper<SemiAwaitable> a) const {
     co_return co_await a.get();
   }
-  Task<void> operator()(folly::Future<Unit> a) const {
+  movable_task<void> operator()(folly::Future<Unit> a) const {
     co_yield co_result(co_await co_awaitTry(std::move(a)));
   }
-  Task<void> operator()(folly::SemiFuture<Unit> a) const {
+  movable_task<void> operator()(folly::SemiFuture<Unit> a) const {
     co_yield co_result(co_await co_awaitTry(std::move(a)));
   }
 };
 inline constexpr ToTaskFn toTask{};
 
 template <typename V>
-Task<drop_unit_t<V>> toTaskInterruptOnCancel(folly::Future<V> f) {
+movable_task<drop_unit_t<V>> toTaskInterruptOnCancel(folly::Future<V> f) {
   bool cancelled{false};
   Baton baton;
   Try<V> result;
@@ -79,7 +80,7 @@ Task<drop_unit_t<V>> toTaskInterruptOnCancel(folly::Future<V> f) {
 }
 
 template <typename V>
-Task<drop_unit_t<V>> toTaskInterruptOnCancel(folly::SemiFuture<V> f) {
+movable_task<drop_unit_t<V>> toTaskInterruptOnCancel(folly::SemiFuture<V> f) {
   auto ex = co_await co_current_executor;
   co_return co_await co_nothrow(toTaskInterruptOnCancel(std::move(f).via(ex)));
 }

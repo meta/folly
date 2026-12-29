@@ -155,7 +155,7 @@ class TaskPromiseWrapperBase {
  protected:
   static_assert(
       is_task_or_wrapper_v<WrapperTask, T>,
-      "SemiAwaitable must be a sequence of wrappers ending in Task<T>");
+      "SemiAwaitable must be a sequence of wrappers ending in movable_task<T>");
   static_assert(
       is_task_promise_or_wrapper_v<Promise, T>,
       "Promise must be a sequence of wrappers ending in TaskPromise<T>");
@@ -343,7 +343,8 @@ class TaskWrapperCrtp {
   using Inner = folly_private_task_wrapper_inner_t;
   static_assert(
       detail::is_task_or_wrapper_v<Inner, typename Cfg::ValueT>,
-      "*TaskWrapper must wrap a sequence of wrappers ending in Task<T>");
+      "*TaskWrapper must wrap a sequence of wrappers ending in "
+      "movable_task<T>");
 
   Inner inner_;
 

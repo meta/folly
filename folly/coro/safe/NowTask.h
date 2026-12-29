@@ -73,7 +73,7 @@ using NowTaskWithExecutor = now_task_with_executor<T>;
 namespace detail {
 template <typename T>
 struct now_task_with_executor_cfg : DoesNotWrapAwaitable {
-  using InnerTaskWithExecutorT = TaskWithExecutor<T>;
+  using InnerTaskWithExecutorT = movable_task_with_executor<T>;
   using WrapperTaskT = now_task<T>;
 };
 template <typename T>
@@ -99,7 +99,7 @@ now_task_with_executor final : public detail::now_task_with_executor_base<T> {
       "abounds with footguns like `start()` and `semi()` -- including UB, "
       "leaks, and lost errors. See `folly/coro/safe/docs/AsUnsafe.md` for "
       " safe migration patterns.")]]
-  TaskWithExecutor<T> as_unsafe() && {
+  movable_task_with_executor<T> as_unsafe() && {
     return std::move(*this).unwrapTaskWithExecutor();
   }
 };
@@ -111,7 +111,7 @@ class now_task_promise final
 template <typename T>
 struct now_task_cfg : DoesNotWrapAwaitable {
   using ValueT = T;
-  using InnerTaskT = Task<T>;
+  using InnerTaskT = movable_task<T>;
   using TaskWithExecutorT = now_task_with_executor<T>;
   using PromiseT = now_task_promise<T>;
 };
@@ -132,7 +132,7 @@ class FOLLY_CORO_TASK_ATTRS now_task final : public detail::now_task_base<T> {
   using detail::now_task_base<T>::now_task_base;
 
   template <typename U> // can construct
-  friend auto to_now_task(Task<U>);
+  friend auto to_now_task(movable_task<U>);
   template <safe_alias S, typename U> // can construct
   friend auto to_now_task(safe_task<S, U>);
   template <typename U> // can construct & `unwrapTask`
@@ -146,14 +146,14 @@ class FOLLY_CORO_TASK_ATTRS now_task final : public detail::now_task_base<T> {
       "abounds with footguns like `start()` and `semi()` -- including UB, "
       "leaks, and lost errors. See `folly/coro/safe/docs/AsUnsafe.md` for "
       " safe migration patterns.")]]
-  Task<T> as_unsafe() && {
+  movable_task<T> as_unsafe() && {
     return std::move(*this).unwrapTask();
   }
 };
 
 // NB: `to_now_task(safe_task)` is in `SafeTask.h` to avoid circular deps.
 template <typename T>
-auto to_now_task(Task<T> t) {
+auto to_now_task(movable_task<T> t) {
   return now_task<T>{std::move(t)};
 }
 template <typename T>

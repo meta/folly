@@ -45,7 +45,7 @@ void SerialQueueRunner::done() {
   }
 }
 
-Task<> SerialQueueRunner::run() {
+movable_task<> SerialQueueRunner::run() {
   if (running_.exchange(true, std::memory_order_relaxed)) {
     co_yield co_error{
         make_exception_wrapper<std::runtime_error>("multiple calls to run")};
@@ -79,13 +79,13 @@ void SerialQueueRunner::cancel() {
   }
 }
 
-Task<> SerialQueueRunner::await() {
+movable_task<> SerialQueueRunner::await() {
   CancellationCallback cb{
       co_await co_current_cancellation_token, [this] { cancel(); }};
   co_await *baton_;
 }
 
-Task<SerialQueueRunner::PullResult> SerialQueueRunner::pull() {
+movable_task<SerialQueueRunner::PullResult> SerialQueueRunner::pull() {
   std::unique_lock lock{mut_};
   if (!done_ && tasks_.empty()) {
     folly::coro::Baton baton;

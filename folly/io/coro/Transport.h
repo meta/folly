@@ -34,13 +34,13 @@ class TransportIf {
   // on write error, report the issue and how many bytes were written
   virtual ~TransportIf() = default;
   virtual EventBase* getEventBase() noexcept = 0;
-  virtual Task<size_t> read(
+  virtual movable_task<size_t> read(
       MutableByteRange buf, std::chrono::milliseconds timeout) = 0;
-  Task<size_t> read(
+  movable_task<size_t> read(
       void* buf, size_t buflen, std::chrono::milliseconds timeout) {
     return read(MutableByteRange((unsigned char*)buf, buflen), timeout);
   }
-  virtual Task<size_t> read(
+  virtual movable_task<size_t> read(
       IOBufQueue& buf,
       size_t minReadSize,
       size_t newAllocationSize,
@@ -50,12 +50,12 @@ class TransportIf {
     size_t bytesWritten{0};
   };
 
-  virtual Task<Unit> write(
+  virtual movable_task<Unit> write(
       ByteRange buf,
       std::chrono::milliseconds timeout = std::chrono::milliseconds(0),
       folly::WriteFlags writeFlags = folly::WriteFlags::NONE,
       WriteInfo* writeInfo = nullptr) = 0;
-  virtual Task<Unit> write(
+  virtual movable_task<Unit> write(
       IOBufQueue& ioBufQueue,
       std::chrono::milliseconds timeout = std::chrono::milliseconds(0),
       folly::WriteFlags writeFlags = folly::WriteFlags::NONE,
@@ -86,7 +86,7 @@ class Transport : public TransportIf {
 
   // Establish a TCP connection to the given address and return a Transport
   // That wraps that socket
-  static Task<Transport> newConnectedSocket(
+  static movable_task<Transport> newConnectedSocket(
       EventBase* evb,
       const SocketAddress& destAddr,
       std::chrono::milliseconds connectTimeout,
@@ -95,20 +95,20 @@ class Transport : public TransportIf {
       const std::string& ifName = "");
   virtual EventBase* getEventBase() noexcept override { return eventBase_; }
 
-  Task<size_t> read(
+  movable_task<size_t> read(
       MutableByteRange buf, std::chrono::milliseconds timeout) override;
-  Task<size_t> read(
+  movable_task<size_t> read(
       IOBufQueue& buf,
       size_t minReadSize,
       size_t newAllocationSize,
       std::chrono::milliseconds timeout) override;
 
-  Task<Unit> write(
+  movable_task<Unit> write(
       ByteRange buf,
       std::chrono::milliseconds timeout = std::chrono::milliseconds(0),
       folly::WriteFlags writeFlags = folly::WriteFlags::NONE,
       WriteInfo* writeInfo = nullptr) override;
-  Task<folly::Unit> write(
+  movable_task<folly::Unit> write(
       IOBufQueue& ioBufQueue,
       std::chrono::milliseconds timeout = std::chrono::milliseconds(0),
       folly::WriteFlags writeFlags = folly::WriteFlags::NONE,

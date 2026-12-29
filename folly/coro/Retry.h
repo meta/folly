@@ -79,7 +79,7 @@ namespace folly::coro {
 /// the retryDelay() operation completes successfully.
 template <typename Func, typename RetryDelayFunc>
 auto retryWhen(Func func, RetryDelayFunc retryDelay)
-    -> Task<semi_await_result_t<invoke_result_t<Func&>>> {
+    -> movable_task<semi_await_result_t<invoke_result_t<Func&>>> {
   while (true) {
     exception_wrapper error;
     try {
@@ -121,7 +121,7 @@ class RetryImmediatelyWithLimit {
       : retriesRemaining_(maxRetries),
         decider_(static_cast<Decider2&&>(decider)) {}
 
-  Task<void> operator()(exception_wrapper&& ew) & {
+  movable_task<void> operator()(exception_wrapper&& ew) & {
     if (retriesRemaining_ == 0 || !decider_(ew)) {
       co_yield folly::coro::co_error(std::move(ew));
     }
@@ -186,7 +186,7 @@ class ExponentialBackoffWithJitter {
         randomGen_(static_cast<URNG2&&>(rng)),
         decider_(static_cast<Decider2&&>(decider)) {}
 
-  Task<void> operator()(exception_wrapper&& ew) & {
+  movable_task<void> operator()(exception_wrapper&& ew) & {
     using dist = std::normal_distribution<double>;
 
     if (retryCount_ == maxRetries_ || !decider_(ew)) {

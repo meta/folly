@@ -29,13 +29,13 @@ namespace coro {
 ///
 /// Throws folly::OperationCancelled if cancellation is requested on the
 /// awaiting coroutine's associated CancellationToken.
-Task<void> sleep(HighResDuration d, Timekeeper* tk = nullptr);
+movable_task<void> sleep(HighResDuration d, Timekeeper* tk = nullptr);
 
 /// Return a task that, when awaited, will sleep for the specified duration.
 ///
 /// May complete sooner that the specified duration if cancellation is requested
 /// on the awaiting coroutine's associated CancellationToken.
-Task<void> sleepReturnEarlyOnCancel(
+movable_task<void> sleepReturnEarlyOnCancel(
     HighResDuration d, Timekeeper* tk = nullptr);
 
 } // namespace coro

@@ -211,7 +211,7 @@ AsyncGenerator<Reference, Value> mergeImpl(
 
   auto makeConsumerTask =
       [](std::shared_ptr<SharedState> state,
-         GeneratorType sources_) -> Task<void> {
+         GeneratorType sources_) -> movable_task<void> {
     auto makeWorkerTask =
         [](std::shared_ptr<SharedState> state_,
            AsyncGenerator<Reference, Value> generator)
