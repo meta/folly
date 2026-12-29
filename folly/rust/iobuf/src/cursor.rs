@@ -20,6 +20,7 @@ use std::slice;
 
 use bytes::Buf;
 use bytes::BufMut;
+use bytes::Bytes;
 use bytes::buf::UninitSlice;
 use fbthrift::BufExt;
 use fbthrift::BufMutExt;
@@ -310,7 +311,16 @@ impl<T: RawIOBufPtr> From<IOBufCursor<T>> for IOBufCursorFastRemaining<T> {
     }
 }
 
-impl BufExt for IOBufCursorFastRemaining<IOBufShared> {}
+impl BufExt for IOBufCursorFastRemaining<IOBufShared> {
+    fn copy_or_reuse_bytes(&mut self, len: usize) -> Bytes {
+        if len >= self.inner.remaining_buf() {
+            return self.copy_to_bytes(len);
+        }
+        let start = self.inner.off;
+        self.advance(len);
+        Bytes::copy_from_slice(&self.inner.data()[start..start + len])
+    }
+}
 
 impl<T: RawIOBufPtr> Buf for IOBufCursorFastRemaining<T> {
     fn remaining(&self) -> usize {

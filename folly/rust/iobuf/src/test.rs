@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 
 use bytes::Buf;
 use bytes::BufMut;
+use fbthrift::BufExt;
 use quickcheck::TestResult;
 use quickcheck::quickcheck;
 
@@ -487,6 +488,33 @@ mod fbthrift_test {
             MainStruct::rs_thrift_read(&mut de).expect("Failed to deserialize MainStruct");
         assert_eq!(r, deserialized);
     }
+}
+
+#[test]
+fn fields_match_a_flat_buffer() {
+    let flat: Vec<u8> = (0..40).collect();
+    let mut chain = IOBufShared::from(&flat[..20]);
+    chain.append_to_end("");
+    chain.append_to_end(&flat[20..21]);
+    chain.append_to_end(&flat[21..]);
+    let input = IOBufCursorFastRemaining::from(chain.cursor());
+    for start in 0..=flat.len() {
+        for end in start..=flat.len() {
+            let mut cursor = input.clone();
+            cursor.advance(start);
+            assert_eq!(cursor.copy_or_reuse_bytes(end - start), flat[start..end]);
+            assert_eq!(cursor.remaining(), flat.len() - end);
+            assert_eq!(cursor.chunk().is_empty(), end == flat.len());
+            assert_eq!(cursor.copy_to_bytes(flat.len() - end), flat[end..]);
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "advance out of bounds")]
+fn field_longer_than_the_input() {
+    let buf = IOBufShared::from("hello");
+    IOBufCursorFastRemaining::from(buf.cursor()).copy_or_reuse_bytes(6);
 }
 
 #[test]
