@@ -64,6 +64,13 @@ class result_promise_return {
     // Storage is in "has value" sigil state with uninitialized `value_`;
     // `return_value` / `unhandled_exception` will initialize it.
     if (coro::detect_promise_return_object_eager_conversion()) { // eager
+      // Mark `storage_` stopped or the proxy's destructor will destroy the
+      // never-constructed `storage_.value_` (UB).  Eager conversion points
+      // the promise (via `ptr_`) at the caller's `result`, so the body
+      // writes there.
+      // Use `StoppedNoThrow` to reuse a lazily created singleton.
+      // `stopped_result` allocates an `OperationCancelled` per call.
+      storage_.eos_ = error_or_stopped{StoppedNoThrow{}};
       return result<T>{typename result<T>::has_value_sigil_t{}, ptr_};
     } else { // deferred
       // This runs after the coroutine body, outside the catch-all that calls

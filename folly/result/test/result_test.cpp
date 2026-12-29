@@ -930,6 +930,34 @@ TEST(Result, throwingMoveAfterCoReturn) {
       "2nd copy");
 }
 
+// A `result` coroutine destroys each payload it builds exactly once.  On
+// compilers that convert the return object eagerly (see
+// `detect_promise_return_object_eager_conversion`), the return object's own
+// storage never gets a payload, so destroying it must not destroy one.  CI
+// compilers defer the conversion, so CI does not run that path.
+TEST(Result, coroutineDestroysEachPayloadOnce) {
+  static int live = 0;
+  // NOLINTNEXTLINE(cppcoreguidelines-special-member-functions,facebook-hte-MissingMoveAssignment)
+  struct Counted {
+    Counted() { ++live; }
+    Counted(Counted&&) noexcept { ++live; }
+    ~Counted() { --live; }
+  };
+  {
+    auto r = []() -> result<Counted> { co_return Counted{}; }();
+    EXPECT_TRUE(r.has_value());
+    EXPECT_EQ(1, live);
+  }
+  EXPECT_EQ(0, live);
+  {
+    auto r = []() -> result<Counted> {
+      co_return error_or_stopped{MyError{"error"}};
+    }();
+    EXPECT_FALSE(r.has_value());
+    EXPECT_EQ(0, live);
+  }
+}
+
 // Test co_return of result<T> -- the result unwrapping path in return_value.
 // Unwrapping only happens when co_return type exactly matches the coro type.
 TEST(Result, coReturnResultUnwrapping) {
