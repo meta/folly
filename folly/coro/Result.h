@@ -99,6 +99,8 @@ class co_result final
  private:
   void assignTo(Try<T>& out) && {
     if constexpr (std::is_same_v<Container, Try<T>>) {
+      // A non-void `Task` must not complete from an empty `Try`.
+      assert(result_.hasValue() || result_.hasException());
       out = static_cast<ContainerRef>(result_);
     } else {
 #if FOLLY_HAS_RESULT

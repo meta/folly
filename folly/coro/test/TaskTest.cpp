@@ -442,6 +442,12 @@ CO_TEST_F(TaskTest, CoResultUnitCompletesVoidTask) {
     CO_ASSERT_NE(nullptr, ex);
     EXPECT_STREQ("try", ex->what());
   }
+  { // Empty `Try<Unit>` succeeds
+    auto res = co_await co_awaitTry([]() -> folly::coro::movable_task<void> {
+      co_yield folly::coro::co_result(folly::Try<folly::Unit>{});
+    }());
+    EXPECT_TRUE(res.hasValue());
+  }
 #if FOLLY_HAS_RESULT
   { // `result<Unit>` value
     auto res = co_await co_awaitTry([]() -> folly::coro::movable_task<void> {
@@ -687,13 +693,22 @@ TEST_F(TaskTest, YieldTry) {
           co_await co_awaitTry(std::move(innerTaskInt)));
     }());
     EXPECT_TRUE(retInt.hasValue());
-
-    EXPECT_THROW(
-        co_await [&]() -> folly::coro::movable_task<int> {
-          co_yield folly::coro::co_result(folly::Try<int>());
-        }(),
-        UsingUninitializedTry);
   }());
+}
+
+TEST_F(TaskTest, YieldEmptyTry) {
+  auto yieldEmpty = [] {
+    return folly::coro::blockingWait(
+        co_awaitTry([]() -> folly::coro::movable_task<int> {
+          co_yield folly::coro::co_result(folly::Try<int>());
+        }()));
+  };
+  if (folly::kIsDebug) {
+    ASSERT_DEATH_IF_SUPPORTED(yieldEmpty(), "hasValue");
+  } else {
+    auto res = yieldEmpty();
+    EXPECT_FALSE(res.hasValue() || res.hasException());
+  }
 }
 
 TEST_F(TaskTest, MakeTask) {
