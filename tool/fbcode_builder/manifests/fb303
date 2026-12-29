@@ -23,6 +23,9 @@ gflags
 glog
 fbthrift
 
+[dependencies.test=on]
+googletest
+
 [cmake.defines.test=on]
 BUILD_TESTS=ON
 
