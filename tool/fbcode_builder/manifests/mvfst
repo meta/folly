@@ -30,7 +30,6 @@ BUILD_TESTS = OFF
 BUILD_TESTS = OFF
 
 [dependencies]
-boost
 folly
 fizz
 
