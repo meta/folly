@@ -41,6 +41,10 @@ unicode_code_point_utf8 unicode_code_point_to_utf8(char32_t const cp) {
         static_cast<char>(0x80 | (0x3f & cp)),
     });
   } else if (cp <= 0xFFFF) {
+    // Surrogates are not Unicode scalar values and have no UTF-8 encoding.
+    if (!utf16_code_unit_is_bmp(static_cast<char16_t>(cp))) {
+      return {0, {}};
+    }
     return ret({
         static_cast<char>(0xE0 | (cp >> 12)),
         static_cast<char>(0x80 | (0x3f & (cp >> 6))),
