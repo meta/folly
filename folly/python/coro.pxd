@@ -17,7 +17,7 @@ from folly cimport cFollyExecutor, cFollyTry
 from libcpp cimport bool
 
 cdef extern from "folly/python/coro.h" namespace "folly::coro" nogil:
-    cdef cppclass cFollyCoroTask "folly::coro::Task"[T]:
+    cdef cppclass cFollyCoroTask "folly::coro::movable_task"[T]:
         pass
 
 cdef extern from "folly/CancellationToken.h" namespace "folly" nogil:
