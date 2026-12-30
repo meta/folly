@@ -19,6 +19,7 @@
 #include <cassert>
 #include <type_traits>
 
+#include <folly/Likely.h>
 #include <folly/Try.h>
 #include <folly/Utility.h>
 #include <folly/coro/Error.h> // compat: used to be the same header
@@ -67,8 +68,6 @@ class co_result final
   // Only for `assignTo()`
   template <typename Promise, typename U>
   friend class detail::TaskPromiseCrtpBase;
-
-  // Only for `assignTo()` in `Task<void>`
   template <typename U>
   friend class detail::TaskPromise;
 
@@ -101,7 +100,13 @@ class co_result final
     if constexpr (std::is_same_v<Container, Try<T>>) {
       // A non-void `Task` must not complete from an empty `Try`.
       assert(result_.hasValue() || result_.hasException());
-      out = static_cast<ContainerRef>(result_);
+      // With asserts off, fail the way `try_to_result` maps an empty `Try`,
+      // which is also what `co_await` of the task throws.
+      if (FOLLY_UNLIKELY(!result_.hasValue() && !result_.hasException())) {
+        out.emplaceException(make_exception_wrapper<UsingUninitializedTry>());
+      } else {
+        out = static_cast<ContainerRef>(result_);
+      }
     } else {
 #if FOLLY_HAS_RESULT
       if constexpr (std::is_same_v<Container, folly::result<T>>) {

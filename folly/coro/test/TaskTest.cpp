@@ -475,6 +475,74 @@ CO_TEST_F(TaskTest, CoResultUnitCompletesVoidTask) {
 #endif
 }
 
+// An empty `Try` completes a `Task` in 2 ways.  The `Unit` bridge into
+// `Task<void>` treats it as success.  Otherwise, debug builds assert, and opt
+// builds complete the task with a `UsingUninitializedTry` error, so
+// `co_awaitTry` of it never returns an empty `Try`.
+TEST_F(TaskTest, EmptyTryCompletesTask) {
+  auto expectError = [](const char* what, auto task) {
+    SCOPED_TRACE(what);
+    auto run = [&] {
+      return folly::coro::blockingWait(co_awaitTry(std::move(task)));
+    };
+    if (folly::kIsDebug) {
+      EXPECT_DEATH_IF_SUPPORTED(run(), "hasValue");
+    } else {
+      EXPECT_TRUE(run().template hasException<UsingUninitializedTry>());
+    }
+  };
+  expectError("makeResultTask", folly::coro::makeResultTask(folly::Try<int>{}));
+  // Only `Task<void>` gets the bridge, not `Task<Unit>`.
+  expectError("Task<Unit>", []() -> folly::coro::movable_task<folly::Unit> {
+    co_yield folly::coro::co_result(folly::Try<folly::Unit>{});
+  }());
+  // `co_nothrow` sends the error to the parent at the task's final suspend,
+  // skipping its `catch`.  Mapping the empty `Try` only when it is read would
+  // instead resume the parent, which would catch the error and succeed.
+  expectError("co_nothrow", []() -> folly::coro::movable_task<void> {
+    try {
+      co_await folly::coro::co_nothrow(
+          folly::coro::makeResultTask(folly::Try<int>{}));
+    } catch (...) {
+    }
+  }());
+
+  EXPECT_TRUE(
+      folly::coro::blockingWait(
+          co_awaitTry(folly::coro::makeResultTask(folly::Try<folly::Unit>{})))
+          .hasValue());
+}
+
+// A task whose value type is `Try<int>` returns an empty `Try<int>` as its
+// value, not as an error.
+CO_TEST_F(TaskTest, EmptyTryAsValue) {
+  auto res =
+      co_await co_awaitTry([]() -> folly::coro::movable_task<folly::Try<int>> {
+        co_return folly::Try<int>{};
+      }());
+  CO_ASSERT_TRUE(res.hasValue());
+  EXPECT_FALSE(res->hasValue() || res->hasException());
+}
+
+// The deprecated `co_return Try` path `DCHECK`s against an empty `Try`.  With
+// `DCHECK`s off, it fails the task like `co_result` does.
+TEST_F(TaskTest, DeprecatedCoReturnEmptyTry) {
+  auto run = [] {
+    return folly::coro::blockingWait(
+        co_awaitTry([]() -> folly::coro::movable_task<int> {
+          FOLLY_PUSH_WARNING
+          FOLLY_GNU_DISABLE_WARNING("-Wdeprecated-declarations")
+          co_return folly::Try<int>{};
+          FOLLY_POP_WARNING
+        }()));
+  };
+  if (folly::kIsDebug) {
+    ASSERT_DEATH_IF_SUPPORTED(run(), "hasValue");
+  } else {
+    EXPECT_TRUE(run().hasException<UsingUninitializedTry>());
+  }
+}
+
 namespace {
 
 // We just want to make sure this compiles without errors or warnings.
@@ -706,8 +774,7 @@ TEST_F(TaskTest, YieldEmptyTry) {
   if (folly::kIsDebug) {
     ASSERT_DEATH_IF_SUPPORTED(yieldEmpty(), "hasValue");
   } else {
-    auto res = yieldEmpty();
-    EXPECT_FALSE(res.hasValue() || res.hasException());
+    EXPECT_TRUE(yieldEmpty().hasException<UsingUninitializedTry>());
   }
 }
 

@@ -238,7 +238,8 @@ class TaskPromise final : public TaskPromiseCrtpBase<TaskPromise<T>, T> {
   [[deprecated("Use `co_yield co_result(...)` instead.")]]
   void return_value(U&& value) {
     DCHECK(value.hasValue() || (value.hasException() && value.exception()));
-    this->result_ = static_cast<Try<StorageType>>(static_cast<U&&>(value));
+    co_result(static_cast<Try<StorageType>>(static_cast<U&&>(value)))
+        .assignTo(this->result_);
   }
 
   template <typename U = T>
@@ -959,7 +960,10 @@ movable_task<T> makeErrorTask(exception_wrapper ew) {
 /// Make a Task out of a Try.
 /// @tparam T the type of the value wrapped by the Try
 /// @param t the Try to convert into a Task
-/// @returns a Task that will yield the Try's value or exception.
+/// @returns a `Task` that will yield the `Try`'s value or exception.  An empty
+///   `Try<Unit>` completes the `Task<void>` with success.  Any other empty
+///   `Try` is a bug: it fails an `assert`, or with asserts off, yields
+///   `UsingUninitializedTry`.
 template <class T>
 movable_task<drop_unit_t<T>> makeResultTask(Try<T> t) {
   co_yield co_result(std::move(t));

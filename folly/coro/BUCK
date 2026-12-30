@@ -548,6 +548,7 @@ fb_dirsync_cpp_library(
     use_raw_headers = True,
     exported_deps = [
         ":error",
+        "//folly:likely",
         "//folly:try",
         "//folly/result:try",
         "//folly/result:value_only_result",
