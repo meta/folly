@@ -543,6 +543,70 @@ TEST_F(TaskTest, DeprecatedCoReturnEmptyTry) {
   }
 }
 
+// In opt, a task completed from an empty `Try<int>` fails (see
+// `EmptyTryCompletesTask`), and `value_or_error` returns its
+// `UsingUninitializedTry` error.
+CO_TEST_F(TaskTest, EmptyTryTaskSeenByValueOrError) {
+  if (!folly::kIsDebug) {
+    auto r = co_await folly::coro::value_or_error(
+        folly::coro::makeResultTask(folly::Try<int>{}));
+    EXPECT_TRUE(folly::get_exception<UsingUninitializedTry>(r));
+  }
+}
+
+// However a task stops, `co_await` and `co_awaitTry` see
+// `OperationCancelled`, and `value_or_error_or_stopped` returns a stopped
+// `result`.  `value_or_error` instead completes the awaiting coroutine as
+// stopped, without resuming it at the await.
+CO_TEST_F(TaskTest, StoppedTaskSeenByEachAwaitForm) {
+  struct Case {
+    const char* what;
+    folly::coro::movable_task<int> (*makeTask)();
+  };
+  for (auto [what, makeTask] : {
+           Case{
+               "throw",
+               []() -> folly::coro::movable_task<int> {
+                 throw folly::OperationCancelled{};
+                 co_return 1;
+               }},
+           Case{
+               "co_stopped_may_throw",
+               []() -> folly::coro::movable_task<int> {
+                 co_yield folly::coro::co_stopped_may_throw;
+               }},
+           Case{
+               "co_safe_point",
+               []() {
+                 folly::CancellationSource cancelSrc;
+                 cancelSrc.requestCancellation();
+                 return folly::coro::co_withCancellation(
+                     cancelSrc.getToken(),
+                     []() -> folly::coro::movable_task<int> {
+                       co_await folly::coro::co_safe_point;
+                       co_return 1;
+                     }());
+               }},
+       }) {
+    SCOPED_TRACE(what);
+    EXPECT_THROW((void)co_await makeTask(), folly::OperationCancelled);
+    EXPECT_TRUE((co_await co_awaitTry(makeTask()))
+                    .hasException<folly::OperationCancelled>());
+    EXPECT_TRUE((co_await folly::coro::value_or_error_or_stopped(makeTask()))
+                    .has_stopped());
+    auto outer = co_await co_awaitTry(
+        [](auto makeChild) -> folly::coro::movable_task<void> {
+          try {
+            (void)co_await folly::coro::value_or_error(makeChild());
+            ADD_FAILURE() << "resumed after the await";
+          } catch (const folly::OperationCancelled&) {
+            ADD_FAILURE() << "threw at the await";
+          }
+        }(makeTask));
+    EXPECT_TRUE(outer.hasException<folly::OperationCancelled>());
+  }
+}
+
 namespace {
 
 // We just want to make sure this compiles without errors or warnings.
