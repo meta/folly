@@ -21,10 +21,14 @@ Clang.
 
 ## `clang-tidy` checks
 
-Enable these checks under `Checks` in `.clang-tidy`.
+Enable these checks under `Checks` in `.clang-tidy`. At Meta,
+[folly's checks](../../llvm/clang/tidy/README.md) are deployed with `fbtidy`.
 
 - `bugprone-use-after-move` helps catch a second move from a `result<V&&>`.
   Moving out its reference twice dereferences a null pointer.
+- [`folly-coro-task-of-result`](../../llvm/clang/tidy/folly-coro-task-of-result.md)
+  warns when a task returns a `result`. `co_await` can throw or return a wrapper
+  holding an error. Change `now_task<result<int>>` to `now_task<int>`.
 
 ## Linters to _disable_
 

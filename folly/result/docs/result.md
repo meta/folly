@@ -248,11 +248,13 @@ What to know about exceptions & `result`:
 
 ## `result` best practices
 
-### Avoid `movable_task<result<T>>`
+### Avoid tasks that return `result<T>`
 
-`coro::movable_task` coroutines (or safer `now_task`, `value_task`, etc) should **not**
-wrap `result`, because tasks are already capable of non-throwing error
-propagation. Instead, read "how to interoperate with `Task`" below.
+Tasks can already
+[propagate errors without throwing](#interoperate-with-coronow_task-value_task-or-legacy-task).
+Returning `result<T>` makes callers check for errors even after the task
+succeeds. See
+[`folly-coro-task-of-result`](static_analysis.md#clang-tidy-checks).
 
 ### Prefer `result` coroutines over non-coroutine `result` functions
 
