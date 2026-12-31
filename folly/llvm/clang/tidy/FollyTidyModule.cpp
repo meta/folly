@@ -17,9 +17,12 @@
 #include <folly/llvm/clang/tidy/FollyTidyModule.h>
 
 #include <clang-tidy/ClangTidyModule.h>
+#include <folly/llvm/clang/tidy/CoroTaskOfResultCheck.h>
 
 namespace folly::clang_tidy {
 
-void addFollyChecks(clang::tidy::ClangTidyCheckFactories&) {}
+void addFollyChecks(clang::tidy::ClangTidyCheckFactories& factories) {
+  factories.registerCheck<CoroTaskOfResultCheck>("folly-coro-task-of-result");
+}
 
 } // namespace folly::clang_tidy

@@ -11,8 +11,10 @@ Buck picks up `.cpp` and `.h` files here and under `test/` automatically.
 1. Implement the check here in `<Name>Check.h` and `<Name>Check.cpp`. Use only
    upstream clang-tidy APIs so the check can build outside cAST. Register it in
    `FollyTidyModule.cpp` as `folly-<area>-<rule>`.
-2. In `<Name>Check.md`, explain what triggers the warning, why it matters, which
-   cases the check skips, and when it offers a fix-it.
+2. In `folly-<area>-<rule>.md`, explain what triggers the warning, why it
+   matters, how to fix it, and when a fix-it is available. Link to that guide
+   from `<Name>Check.md`, where you document matching rules, limitations, and
+   options.
 3. Name the lit test `test/folly-<area>-<rule>.cpp`. Stub the types it needs so
    it compiles without folly or standard library headers. Use upstream lit
    substitutions such as `%check_clang_tidy`. At Meta, cAST runs them as
