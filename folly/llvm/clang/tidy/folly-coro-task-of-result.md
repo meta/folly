@@ -1,8 +1,8 @@
 # `folly-coro-task-of-result`
 
-When a task returns a `folly::result`, callers must check for failure twice.
-`co_await` can throw. Even if it succeeds, the returned wrapper can hold an
-error.
+When a task returns a `folly::result` or [`folly::Try`](#try), callers must
+check for failure twice. `co_await` can throw. Even if it succeeds, the returned
+wrapper can hold an error.
 
 If callers need to know whether the task or the wrapper reported the error,
 that's a design smell. Don't suppress the warning. Change `now_task<result<T>>`
@@ -80,3 +80,19 @@ now_task<Config&> loadCached(Cache& cache) {
   co_return co_await or_unwind(lookup(cache));
 }
 ```
+
+### `Try`
+
+`or_unwind` doesn't accept a `Try`. To use `co_result`, the `Try` must hold a
+value or a nonempty `exception_wrapper`.
+
+```cpp
+Try<Config> readConfigTry();
+
+now_task<Config> loadLegacyConfig() {
+  co_yield co_result(readConfigTry());
+}
+```
+
+For a cached, copyable `Try`, use `co_yield co_result(cached);` to copy it.
+Moving from it can leave the cache with an empty `exception_wrapper`.

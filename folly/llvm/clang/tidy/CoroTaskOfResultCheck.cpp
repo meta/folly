@@ -82,7 +82,7 @@ CoroTaskOfResultCheck::CoroTaskOfResultCheck(
               Options.get("TaskTypes", kDefaultTaskTypes))),
       ValueOrErrorTypes(
           clang::tidy::utils::options::parseStringList(
-              Options.get("ValueOrErrorTypes", "folly::result"))) {}
+              Options.get("ValueOrErrorTypes", "folly::result;folly::Try"))) {}
 
 void CoroTaskOfResultCheck::storeOptions(
     clang::tidy::ClangTidyOptions::OptionMap& Opts) {
@@ -212,8 +212,8 @@ void CoroTaskOfResultCheck::check(const MatchFinder::MatchResult& Result) {
   }
   diag(
       Loc,
-      "both '%0' and its '%1' value can report errors; remove the '%1' "
-      "wrapper and let the task propagate errors")
+      "awaiting '%0' can throw or return an error in '%1'; "
+      "remove the wrapper and let the task propagate errors")
       << Found->Task->getName() << Found->Value->getName();
 }
 

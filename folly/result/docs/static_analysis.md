@@ -27,8 +27,8 @@ Enable these checks under `Checks` in `.clang-tidy`. At Meta,
 - `bugprone-use-after-move` helps catch a second move from a `result<V&&>`.
   Moving out its reference twice dereferences a null pointer.
 - [`folly-coro-task-of-result`](../../llvm/clang/tidy/folly-coro-task-of-result.md)
-  warns when a task returns a `result`. `co_await` can throw or return a wrapper
-  holding an error. Change `now_task<result<int>>` to `now_task<int>`.
+  warns when a task returns a `result` or `Try`. `co_await` can throw or return
+  a wrapper holding an error. Change `now_task<result<int>>` to `now_task<int>`.
 
 ## Linters to _disable_
 

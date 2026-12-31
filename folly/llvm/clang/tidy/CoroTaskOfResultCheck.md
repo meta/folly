@@ -57,8 +57,8 @@ folly::coro::movable_task;folly::coro::movable_task_with_executor;folly::coro::n
 
 ### `ValueOrErrorTypes`
 
-The default is `folly::result`. To check `folly::Expected` too, use
-`folly::result;folly::Expected`.
+The default is `folly::result;folly::Try`. To check `folly::Expected` too, use
+`folly::result;folly::Try;folly::Expected`.
 
 ## TODO
 

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// RUN: %check_clang_tidy %s folly-coro-task-of-result %t -- -- -std=c++20
+// RUN: %check_clang_tidy -check-suffixes=,TRY %s folly-coro-task-of-result %t -- -- -std=c++20
 // RUN: %check_clang_tidy -check-suffixes=,EXPECTED %s folly-coro-task-of-result %t -- \
 // RUN:   -config="{CheckOptions: {folly-coro-task-of-result.ValueOrErrorTypes: 'folly::result;folly::Expected'}}" \
 // RUN:   -- -std=c++20
@@ -63,7 +63,7 @@ using folly::result;
 using folly::coro::Task;
 
 Task<result<int>> declared();
-// CHECK-MESSAGES: :[[@LINE-1]]:1: warning: both 'movable_task' and its 'result' value can report errors; remove the 'result' wrapper and let the task propagate errors [folly-coro-task-of-result]
+// CHECK-MESSAGES: :[[@LINE-1]]:1: warning: awaiting 'movable_task' can throw or return an error in 'result'; remove the wrapper and let the task propagate errors [folly-coro-task-of-result]
 // The definition must not repeat the warning on the declaration.
 Task<result<int>> declared() {
   return {};
@@ -71,27 +71,27 @@ Task<result<int>> declared() {
 
 // The warning names the classes behind direct aliases of the task or value.
 folly::coro::NowTask<result<int>> nowTask();
-// CHECK-MESSAGES: :[[@LINE-1]]:1: warning: both 'now_task' and its 'result' value
+// CHECK-MESSAGES: :[[@LINE-1]]:1: warning: awaiting 'now_task' can throw or return an error in 'result'
 folly::coro::value_task<result<int>> valueTask();
-// CHECK-MESSAGES: :[[@LINE-1]]:1: warning: both 'safe_task' and its 'result' value
+// CHECK-MESSAGES: :[[@LINE-1]]:1: warning: awaiting 'safe_task' can throw or return an error in 'result'
 // A typo in `TaskTypes` can disable warnings for just one executor variant.
 folly::coro::TaskWithExecutor<result<int>> taskWithExecutor();
-// CHECK-MESSAGES: :[[@LINE-1]]:1: warning: both 'movable_task_with_executor' and its 'result' value
+// CHECK-MESSAGES: :[[@LINE-1]]:1: warning: awaiting 'movable_task_with_executor' can throw or return an error in 'result'
 folly::coro::now_task_with_executor<result<int>> nowTaskWithExecutor();
-// CHECK-MESSAGES: :[[@LINE-1]]:1: warning: both 'now_task_with_executor' and its 'result' value
+// CHECK-MESSAGES: :[[@LINE-1]]:1: warning: awaiting 'now_task_with_executor' can throw or return an error in 'result'
 folly::coro::safe_task_with_executor<folly::coro::safe_alias::maybe_value, result<int>> safeTaskWithExecutor();
-// CHECK-MESSAGES: :[[@LINE-1]]:1: warning: both 'safe_task_with_executor' and its 'result' value
+// CHECK-MESSAGES: :[[@LINE-1]]:1: warning: awaiting 'safe_task_with_executor' can throw or return an error in 'result'
 using IntResult = result<int>;
 Task<IntResult> innerAlias();
-// CHECK-MESSAGES: :[[@LINE-1]]:1: warning: both 'movable_task' and its 'result' value
+// CHECK-MESSAGES: :[[@LINE-1]]:1: warning: awaiting 'movable_task' can throw or return an error in 'result'
 
 // An alias for the whole type gets one warning, regardless of its uses.
 using RTask = Task<result<int>>;
-// CHECK-MESSAGES: :[[@LINE-1]]:7: warning: both 'movable_task' and its 'result' value
+// CHECK-MESSAGES: :[[@LINE-1]]:7: warning: awaiting 'movable_task' can throw or return an error in 'result'
 RTask viaAlias();
 template <typename T>
 using RTaskOf = Task<result<T>>;
-// CHECK-MESSAGES: :[[@LINE-1]]:7: warning: both 'movable_task' and its 'result' value
+// CHECK-MESSAGES: :[[@LINE-1]]:7: warning: awaiting 'movable_task' can throw or return an error in 'result'
 RTaskOf<int> viaAliasTemplate();
 // The check must follow `Id` to `RTask` to avoid a second warning here.
 template <typename T>
@@ -104,7 +104,7 @@ template <typename T>
 Task<result<T>> generic() {
   return {};
 }
-// CHECK-MESSAGES: :[[@LINE-3]]:1: warning: both 'movable_task' and its 'result' value
+// CHECK-MESSAGES: :[[@LINE-3]]:1: warning: awaiting 'movable_task' can throw or return an error in 'result'
 template <typename T>
 Task<T> passThrough() {
   return {};
@@ -115,15 +115,15 @@ void instantiate() {
 }
 
 auto lambda = []() -> Task<result<int>> { return {}; };
-// CHECK-MESSAGES: :[[@LINE-1]]:23: warning: both 'movable_task' and its 'result' value
+// CHECK-MESSAGES: :[[@LINE-1]]:23: warning: awaiting 'movable_task' can throw or return an error in 'result'
 
 // The derived method must not repeat the warning, even without `override`.
 struct Base {
   virtual Task<result<int>> method();
-  // CHECK-MESSAGES: :[[@LINE-1]]:11: warning: both 'movable_task' and its 'result' value
+  // CHECK-MESSAGES: :[[@LINE-1]]:11: warning: awaiting 'movable_task' can throw or return an error in 'result'
   // `virtual ... final` can introduce a method.
   virtual Task<result<int>> newFinal() final;
-  // CHECK-MESSAGES: :[[@LINE-1]]:11: warning: both 'movable_task' and its 'result' value
+  // CHECK-MESSAGES: :[[@LINE-1]]:11: warning: awaiting 'movable_task' can throw or return an error in 'result'
 };
 struct Derived : Base {
   Task<result<int>> method();
@@ -140,7 +140,7 @@ Task<result<int&&>> rvalueRef();
 template <typename T>
 Task<result<T&&>> dependentRvalueRef();
 Task<result<int&>> lvalueRef();
-// CHECK-MESSAGES: :[[@LINE-1]]:1: warning: both 'movable_task' and its 'result' value can report errors
+// CHECK-MESSAGES: :[[@LINE-1]]:1: warning: awaiting 'movable_task' can throw or return an error in 'result'
 
 // Neither declaration explicitly returns a task whose value is a `result`.
 Task<std::tuple<result<int>>> tupleOfResults();
@@ -148,7 +148,9 @@ auto deduced() {
   return Task<result<int>>{};
 }
 
-// The second run adds only `Expected` to the default list.
+// The second run replaces `Try` with `Expected` in `ValueOrErrorTypes`.
+// Appending to the defaults would warn on `taskOfTry` in both runs.
 Task<folly::Try<int>> taskOfTry();
+// CHECK-MESSAGES-TRY: :[[@LINE-1]]:1: warning: awaiting 'movable_task' can throw or return an error in 'Try'
 Task<folly::Expected<int, int>> taskOfExpected();
-// CHECK-MESSAGES-EXPECTED: :[[@LINE-1]]:1: warning: both 'movable_task' and its 'Expected' value
+// CHECK-MESSAGES-EXPECTED: :[[@LINE-1]]:1: warning: awaiting 'movable_task' can throw or return an error in 'Expected'
