@@ -26,6 +26,7 @@
 #include <string>
 #include <string_view>
 
+#include <folly/Conv.h>
 #include <folly/portability/GTest.h>
 
 using folly::dynamic;
@@ -1077,6 +1078,38 @@ TEST(Json, ParseDoubleFallback) {
   EXPECT_EQ(
       toJson(parseJson(R"({"a":123456789012345678})", opts)),
       R"({"a":123456789012345678})");
+}
+
+TEST(Json, BadNumbersThrowConversionError) {
+  const auto expectCode =
+      [](std::string_view input, folly::ConversionCode code) {
+        try {
+          parseJson(input);
+          FAIL() << input;
+        } catch (const folly::ConversionError& error) {
+          EXPECT_EQ(error.errorCode(), code) << input << ": " << error.what();
+        }
+      };
+
+  expectCode(
+      "{\"a\":9223372036854775808}", folly::ConversionCode::POSITIVE_OVERFLOW);
+  expectCode(
+      "{\"a\":-9223372036854775809}", folly::ConversionCode::NEGATIVE_OVERFLOW);
+  expectCode(
+      "{\"a\":99999999999999999999}", folly::ConversionCode::POSITIVE_OVERFLOW);
+  for (std::string_view input : {"1e", "1e+", "1.5e-"}) {
+    expectCode(input, folly::ConversionCode::NON_WHITESPACE_AFTER_END);
+  }
+
+  folly::json::serialization_opts opts;
+  opts.double_fallback = true;
+  try {
+    parseJson("1e", opts);
+    FAIL();
+  } catch (const folly::ConversionError& error) {
+    EXPECT_EQ(
+        error.errorCode(), folly::ConversionCode::NON_WHITESPACE_AFTER_END);
+  }
 }
 
 TEST(Json, ParseNumbersAsStrings) {

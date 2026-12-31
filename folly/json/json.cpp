@@ -129,6 +129,25 @@ std::optional<dynamic> parseHexInteger(
   return std::nullopt;
 }
 
+// folly::to raises ConversionError through a header template whose body
+// depends on whether the translation unit has exceptions. A mixed Android
+// link can therefore keep a terminating copy for this parser, which does
+// have exceptions. Convert without throwing and raise the same error here.
+// Number tokens contain no whitespace, so any remainder is the error that
+// folly::to reports for non-whitespace after the conversion.
+template <typename T>
+T convertNumber(StringPiece text) {
+  StringPiece rest = text;
+  auto result = tryTo<T>(&rest);
+  if (!result) {
+    throw makeConversionError(result.error(), text);
+  }
+  if (!rest.empty()) {
+    throw makeConversionError(ConversionCode::NON_WHITESPACE_AFTER_END, rest);
+  }
+  return *result;
+}
+
 // Context class allows to restore the path to element that we are about to
 // print so that if error happens we can throw meaningful exception.
 class Context {
@@ -1000,11 +1019,11 @@ dynamic parseNumber(Input<T>& in) {
     if (FOLLY_LIKELY(
             !in.getOpts().double_fallback || integral.size() < extremaLen) ||
         (integral.size() == extremaLen && integral <= extremaStr)) {
-      auto val = to<int64_t>(integral);
+      auto val = convertNumber<int64_t>(integral);
       in.skipWhitespace();
       return val;
     } else {
-      auto val = to<double>(integral);
+      auto val = convertNumber<double>(integral);
       in.skipWhitespace();
       return val;
     }
@@ -1023,7 +1042,7 @@ dynamic parseNumber(Input<T>& in) {
   if (in.getOpts().parse_numbers_as_strings) {
     return fullNum;
   }
-  auto val = to<double>(fullNum);
+  auto val = convertNumber<double>(fullNum);
   return val;
 }
 

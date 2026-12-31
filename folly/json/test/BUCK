@@ -116,6 +116,7 @@ fb_dirsync_cpp_unittest(
     srcs = ["JsonTest.cpp"],
     headers = [],
     deps = [
+        "//folly:conv",
         "//folly/json:dynamic",
         "//folly/portability:gtest",
     ],
