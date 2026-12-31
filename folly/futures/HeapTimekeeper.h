@@ -37,6 +37,11 @@ class HeapTimekeeper : public Timekeeper {
 
   SemiFuture<Unit> after(HighResDuration) override;
 
+  /// Enqueue the supplied steady-clock deadline without recomputing it from a
+  /// relative delay. The future is ready no earlier than the deadline and can
+  /// be canceled by the consumer.
+  SemiFuture<Unit> atSteadyDeadline(std::chrono::steady_clock::time_point);
+
  protected:
   // Invoked on the worker thread with the worker loop as its argument, so a
   // subclass can establish thread-local state (for example a JNI attachment)

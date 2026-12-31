@@ -314,7 +314,11 @@ HeapTimekeeper::~HeapTimekeeper() {
 }
 
 SemiFuture<Unit> HeapTimekeeper::after(HighResDuration dur) {
-  auto [timeout, sf] = Timeout::create(*this, Clock::now() + dur);
+  return atSteadyDeadline(Clock::now() + dur);
+}
+
+SemiFuture<Unit> HeapTimekeeper::atSteadyDeadline(Clock::time_point deadline) {
+  auto [timeout, sf] = Timeout::create(*this, deadline);
   state_->enqueue(State::Op::Type::kSchedule, std::move(timeout));
   return std::move(sf);
 }

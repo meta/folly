@@ -15,7 +15,9 @@
  */
 
 #include <atomic>
+#include <chrono>
 #include <thread>
+#include <utility>
 
 #include <folly/futures/HeapTimekeeper.h>
 #include <folly/futures/test/TimekeeperTestLib.h>
@@ -62,6 +64,30 @@ TEST(HeapTimekeeperTest, WorkerRunsInsideSuppliedWrapper) {
   // The destructor joins the worker thread, so the wrapper has returned only
   // after the whole loop completed.
   EXPECT_TRUE(calls.returned.load());
+}
+
+TEST(HeapTimekeeperTest, PastSteadyDeadlineRunsBeforeLaterDeadline) {
+  HeapTimekeeper tk;
+  const auto now = std::chrono::steady_clock::now();
+  auto later = tk.atSteadyDeadline(now + std::chrono::hours{1});
+
+  EXPECT_NO_THROW(
+      tk.atSteadyDeadline(now - std::chrono::hours{1})
+          .get(std::chrono::seconds{60}));
+  EXPECT_FALSE(later.isReady());
+
+  later.cancel();
+  EXPECT_THROW(
+      std::move(later).get(std::chrono::seconds{60}), FutureCancellation);
+}
+
+TEST(HeapTimekeeperTest, FutureSteadyDeadlineDoesNotRunEarly) {
+  HeapTimekeeper tk;
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds{10};
+
+  EXPECT_NO_THROW(tk.atSteadyDeadline(deadline).get(std::chrono::seconds{60}));
+  EXPECT_GE(std::chrono::steady_clock::now(), deadline);
 }
 
 TEST(TimekeeperSingletonTest, ExpectedType) {
