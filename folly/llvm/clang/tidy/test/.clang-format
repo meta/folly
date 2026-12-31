@@ -1,0 +1,5 @@
+---
+# Lit tests need long `RUN:` and `CHECK-MESSAGES:` lines intact.
+DisableFormat: true
+SortIncludes: false
+...

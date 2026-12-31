@@ -252,6 +252,7 @@ remove_matches_from_lists(
   "^${FOLLY_DIR_REGEX_ESCAPED}/(.*/)?test/"
   "^${FOLLY_DIR_REGEX_ESCAPED}/(.*/)?tool/"
   "^${FOLLY_DIR_REGEX_ESCAPED}/facebook/"
+  "^${FOLLY_DIR_REGEX_ESCAPED}/llvm/"
   "^${FOLLY_DIR_REGEX_ESCAPED}/rust/"
   "^${FOLLY_DIR_REGEX_ESCAPED}/ext/buck2/"
 )

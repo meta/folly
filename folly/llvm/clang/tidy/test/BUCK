@@ -1,0 +1,10 @@
+load("@fbcode_macros//build_defs:native_rules.bzl", "buck_filegroup")
+
+oncall("fbcode_entropy_wardens_folly")
+
+# cAST's `fbtidy_tests` runs these files with its own `lit.cfg` and toolchain.
+buck_filegroup(
+    name = "lit_tests",
+    srcs = glob(["**/*.cpp", "**/*.h"]),
+    visibility = ["fbsource//xplat/tools/cAST/..."],
+)

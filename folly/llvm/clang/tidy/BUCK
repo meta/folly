@@ -1,0 +1,25 @@
+load("@fbsource//xplat/tools/cAST:cAST.bzl", "cast_libraries")
+
+oncall("fbcode_entropy_wardens_folly")
+
+# Each `fbtidy` variant needs a library built with the same Clang toolchain.
+# Map include paths explicitly. On macOS, cAST uses `apple_library`, which
+# ignores `header_namespace`.
+cast_libraries(
+    name = "FollyTidyLib",
+    srcs = glob(["*.cpp"]),
+    headers = {
+        "folly/llvm/clang/tidy/" + h: h
+        for h in glob(
+            ["*.h"],
+            exclude = ["FollyTidyModule.h"],
+        )
+    },
+    header_namespace = "",
+    exported_headers = {
+        "folly/llvm/clang/tidy/FollyTidyModule.h": "FollyTidyModule.h",
+    },
+    clang_release = "fbsource//xplat/tools/cAST:clang-release",
+    default_toolchain = None,
+    visibility = ["fbsource//xplat/tools/cAST/..."],
+)
