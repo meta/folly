@@ -167,6 +167,10 @@ design principles.  If you want to know **why** `result` was designed this way,
 check out `design_notes.md`.  For example, they offer comparisons with `folly`
 prior art, like `Expected`, `Try`, and `coro::movable_task`.
 
+**The `result` design assumes your build enables the
+[recommended compiler warnings and `clang-tidy` checks](static_analysis.md).**
+Treat those compiler warnings as errors.
+
 In bullets, `result<T>`:
 
   - Contains one of:
