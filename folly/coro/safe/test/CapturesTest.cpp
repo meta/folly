@@ -334,6 +334,12 @@ TEST_F(CapturesTest, capture_implicitRefConversion) {
     check_capture_same_address(a, std::move(ar));
   }
 
+  // An rvalue owner doesn't convert to a `const&` ref capture that could
+  // outlive it
+  static_assert(
+      !std::is_constructible_v<capture<const int&>, const capture<int>&&>);
+  static_assert(!std::is_convertible_v<capture<int>, capture<const int&>>);
+
   // Check `capture_ref_conversion_t` which is intended for finding the
   // reference type, to which an capture instance can be implicitly
   // converted.
@@ -576,8 +582,8 @@ TEST_F(CapturesTest, moveLValueRef) {
 
   // Like the CANNOT test in `copyLValueRef`, check we don't shed `const`
   static_assert(
-      std::is_constructible_v<capture<const int&>, const capture<int>&&>);
-  static_assert(!std::is_constructible_v<capture<int&>, const capture<int>&&>);
+      std::is_constructible_v<capture<const int&>, const capture<int&>&&>);
+  static_assert(!std::is_constructible_v<capture<int&>, const capture<int&>&&>);
 
   // Maybe future: support "move non-const& to const&&".  Currently not done
   // because of its low utility.  Also add a CANNOT shed const test.

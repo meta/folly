@@ -407,8 +407,8 @@ class capture_crtp_base {
   // Future ideas & implementation notes:
   //   - We may want to support implicitly adding `const`. Today's solution
   //     is to take `const capture`, which should be fine for most usage?
-  //   - This (and `to_capture_ref` should technically have a `const&&`
-  //     overload, but that's "impact for another day", whenever someone
+  //   - Owners could get an explicit `const&&` -> `capture<const V&&>`
+  //     conversion, but that's "impact for another day", whenever someone
   //     actually needs it.
   //   - All 3 of these conversions can be `operator auto`, but I suspect
   //     this would hurt compile-time.  Benchmark before changing.
@@ -424,6 +424,15 @@ class capture_crtp_base {
           .template to_capture_ref</*SharedCleanup*/ true>(capture_private_t{});
     });
   }
+  // An rvalue owner is often a temporary.  E.g. without an outer coro,
+  // `async_closure` destroys the temporary owning capture before the inner
+  // coro runs, leaving `s` dangling:
+  //   async_closure(
+  //       bind::capture(std::string("x")),
+  //       [](capture<const std::string&> s) -> closure_task<> { co_return; });
+  operator ref_like_t<const int&>() const&&
+    requires(!std::is_reference_v<T>)
+  = delete;
   // This is explicit, because if it were implicit, then prvalues of type
   // `capture<int&>` would bind to arguments of type `capture<int&&>` which is
   // an unexpected / unsafe behavior.
