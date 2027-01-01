@@ -770,6 +770,82 @@ CO_TEST(AsyncClosure, passCustomDerefCleanupArgToSubclosure) {
       });
 }
 
+// `FOLLY_INVOKE_MEMBER(fetch)` calls `fetch` on `*c`, the `capture_proxy`
+// result.  The branches differ only in that result: a by-value proxy, which
+// the `static_assert` rejects even though this one is safe, or a reference
+// into `Widget`.
+//
+// `member_task` needs a `safe_alias` marking on its class.  It goes on a
+// separate `WidgetApi`, since marking `Widget` `maybe_value` would be wrong:
+// `HasCleanup` holds a raw pointer.  This also makes `c` the only way to reach
+// `fetch`.
+class WidgetApi : NonCopyableNonMovable {
+ public:
+  member_task<int> fetch(int x) const { co_return x + z_; }
+  const WidgetApi* operator->() const { return this; } // Serves `c->`
+  template <safe_alias>
+  using folly_private_safe_alias_t =
+      safe_alias_constant<safe_alias::maybe_value>;
+
+ private:
+  friend class Widget;
+  WidgetApi() = default;
+  int z_ = 1300;
+};
+
+#if 0 // Manual test -- "object arg must dereference to a reference"
+class WidgetProxy : NonCopyableNonMovable {
+ public:
+  explicit WidgetProxy(const WidgetApi& api) : api_(api) {}
+  // Safe, since the task's `this` is `api_`, but the `static_assert` can't
+  // tell it from this coroutine, whose `this` is the dead proxy:
+  //   member_task<int> fetch(int x) const { co_return co_await api_.fetch(x); }
+  member_task<int> fetch(int x) const { return api_.fetch(x); }
+  const WidgetProxy* operator->() const { return this; } // Serves `c->`
+
+ private:
+  const WidgetApi& api_;
+};
+
+class Widget : public HasCleanup {
+ public:
+  using HasCleanup::HasCleanup;
+  template <ext::capture_proxy_kind Kind, ext::const_or_not<Widget> T>
+  friend auto capture_proxy(ext::capture_proxy_tag<Kind>, T& w) {
+    return WidgetProxy{w.api_};
+  }
+
+ private:
+  WidgetApi api_;
+};
+#else
+class Widget : public HasCleanup {
+ public:
+  using HasCleanup::HasCleanup;
+  template <ext::capture_proxy_kind Kind, ext::const_or_not<Widget> T>
+  friend decltype(auto) capture_proxy(ext::capture_proxy_tag<Kind>, T& w) {
+    return (w.api_);
+  }
+
+ private:
+  WidgetApi api_;
+};
+#endif
+
+CO_TEST(AsyncClosure, memberTaskOnCaptureProxy) {
+  std::optional<exception_wrapper> optCleanErr;
+  EXPECT_EQ(
+      1337,
+      co_await async_closure(
+          bind::capture_in_place<Widget>(&optCleanErr),
+          [](auto c) -> closure_task<int> {
+            // Also covers `->` and `const Widget`
+            EXPECT_EQ(1337, co_await std::as_const(c)->fetch(37));
+            co_return co_await async_closure(
+                bind::args{c, 37}, FOLLY_INVOKE_MEMBER(fetch));
+          }));
+}
+
 TEST(AsyncClosure, nonSafeTaskIsNotAwaited) {
   bool awaited = false;
   auto lambda = [&]() -> movable_task<void> {

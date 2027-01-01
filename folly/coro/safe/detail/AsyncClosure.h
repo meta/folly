@@ -480,6 +480,16 @@ decltype(auto) async_closure_bind_inner_coro_arg(
     }
   };
   if constexpr (DerefResult) {
+    // A by-value proxy dies at the end of the full-expression that calls
+    // `make_inner_coro`, before the task can run.  This also rejects the safe
+    // case of a proxy member that just returns its referent's `member_task`,
+    // since the types can't tell it from a `member_task` of the proxy.
+    static_assert(
+        std::is_reference_v<decltype(*fn())>,
+        "With `FOLLY_INVOKE_MEMBER`, the object arg must dereference to a "
+        "reference, since a by-value `capture_proxy` result would die before "
+        "the `member_task` runs. Return a reference to an API object that "
+        "your type owns, as in the `capture_proxy` guide in `Captures.md`.");
     return *fn();
   } else {
     return fn();

@@ -445,6 +445,12 @@ A properly implemented `co_cleanup` type `T` should:
     may be useful when accessing members of `T`.  The proxy type should be
     `NonCopyableNonMovable` with a constructor restricted to your class.
 
+    Caveat: With `FOLLY_INVOKE_MEMBER`, `async_closure` calls your
+    `member_task` on the `capture_proxy` result, and rejects a by-value proxy,
+    since it would die before the task runs.  For such APIs, return a
+    reference to an API object that your type owns, as in
+    `memberTaskOnCaptureProxy` in `test/AsyncClosureTest.cpp`.
+
   - For public APIs, require `lenient_safe_alias_of_v` of at least
     `co_cleanup_safe_ref` for any input that may be stored until cleanup time.
 
