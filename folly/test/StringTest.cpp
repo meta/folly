@@ -1652,6 +1652,26 @@ TEST(String, toLowerAsciiOverloads) {
   EXPECT_EQ('X', zero[0]);
 }
 
+TEST(String, toLowerAsciiRepeatedSubSlices) {
+  // Repeated calls over overlapping 64-bit and 32-bit word sub-slices of the
+  // same char buffer exercise strict-aliasing safety (e.g. under
+  // -fsanitize=type).
+  alignas(8) char buf[24];
+  std::memcpy(buf, "ABCDEFGH_IJKLMNOP_QRSTUV", sizeof(buf));
+  toLowerAscii(buf, 16);
+  EXPECT_EQ(std::string_view(buf, 16), "abcdefgh_ijklmno");
+  toLowerAscii(buf, 8);
+  toLowerAscii(buf, 4);
+  toLowerAscii(buf + 4, 8);
+  EXPECT_EQ(std::string_view(buf, 16), "abcdefgh_ijklmno");
+  buf[0] = 'W';
+  buf[1] = 'X';
+  buf[2] = 'Y';
+  buf[3] = 'Z';
+  toLowerAscii(buf, 4);
+  EXPECT_EQ(std::string_view(buf, 8), "wxyzefgh");
+}
+
 TEST(String, toUpperAsciiAligned) {
   static const size_t kSize = 256;
   char input[kSize];
@@ -1693,6 +1713,25 @@ TEST(String, toUpperAsciiOverloads) {
   char zero[1] = {'x'};
   toUpperAscii(zero, 0);
   EXPECT_EQ('x', zero[0]);
+}
+
+TEST(String, toUpperAsciiRepeatedSubSlices) {
+  // Mirror of toLowerAsciiRepeatedSubSlices: overlapping 64-bit and 32-bit
+  // word sub-slices of the same char buffer must be strict-aliasing clean.
+  alignas(8) char buf[24];
+  std::memcpy(buf, "abcdefgh_ijklmnop_qrstuv", sizeof(buf));
+  toUpperAscii(buf, 16);
+  EXPECT_EQ(std::string_view(buf, 16), "ABCDEFGH_IJKLMNO");
+  toUpperAscii(buf, 8);
+  toUpperAscii(buf, 4);
+  toUpperAscii(buf + 4, 8);
+  EXPECT_EQ(std::string_view(buf, 16), "ABCDEFGH_IJKLMNO");
+  buf[0] = 'w';
+  buf[1] = 'x';
+  buf[2] = 'y';
+  buf[3] = 'z';
+  toUpperAscii(buf, 4);
+  EXPECT_EQ(std::string_view(buf, 8), "WXYZEFGH");
 }
 
 TEST(String, whitespace) {
