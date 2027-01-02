@@ -102,6 +102,7 @@ TEST_F(UnicodeTest, unicode_code_point_to_utf8) {
       {U'\U0001F600', {0xF0, 0x9F, 0x98, 0x80}}, // GRINNING FACE emoji
       {U'\U0001F64F',
        {0xF0, 0x9F, 0x99, 0x8F}}, // PERSON WITH FOLDED HANDS emoji
+      {U'\U0001D800', {0xF0, 0x9D, 0xA0, 0x80}}, // Low 16 bits are 0xD800
       {U'\U0010FFFF',
        {0xF4, 0x8F, 0xBF, 0xBF}}, // Maximum valid Unicode code point
 
@@ -118,6 +119,23 @@ TEST_F(UnicodeTest, unicode_code_point_to_utf8) {
     auto const result = unicode_code_point_to_utf8(cp);
     auto const actual = std::span(result.data, result.size);
     EXPECT_THAT(actual, testing::ElementsAreArray(expected));
+  }
+}
+
+TEST_F(UnicodeTest, unicode_code_point_to_utf8_invalid) {
+  // Surrogates and values above 0x10FFFF have no UTF-8 encoding.
+  // utf8ToCodePoint rejects the bytes that a surrogate would otherwise encode
+  // to, such as ED A0 80 for 0xD800.
+  std::vector<char32_t> const invalid = {
+      0xD800, 0xDBFF, 0xDC00, 0xDFFF, 0x110000};
+  for (auto const cp : invalid) {
+    SCOPED_TRACE(testing::Message() << std::hex << "cp=0x" << uint32_t(cp));
+    auto const result = unicode_code_point_to_utf8(cp);
+    EXPECT_THAT(std::span(result.data, result.size), testing::IsEmpty());
+    EXPECT_EQ("", codePointToUtf8(cp));
+    std::string out = "prefix";
+    appendCodePointToUtf8(cp, out);
+    EXPECT_EQ("prefix", out);
   }
 }
 
