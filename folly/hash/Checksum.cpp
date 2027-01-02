@@ -28,6 +28,11 @@
 #include <folly/external/fast-crc32/sse_crc32c_v8s3x3.h> // @manual
 #include <folly/hash/detail/ChecksumDetail.h>
 
+#if FOLLY_AARCH64 && !FOLLY_ARM_FEATURE_CRC32
+#include <folly/system/AuxVector.h>
+#include <cstring>
+#endif
+
 #if FOLLY_X64 && FOLLY_SSE_PREREQ(4, 2)
 #include <emmintrin.h>
 #endif
@@ -251,6 +256,94 @@ bool crc32_hw_supported() {
 
 #else // FOLLY_ARM_FEATURE_CRC32
 
+#if FOLLY_AARCH64
+// RUNTIME-detected CRC32 hardware acceleration for aarch64.
+// When the compiler was not invoked with -march=native (or +crc),the
+// __ARM_FRATURE_CRC32 macro is undefined and FOLLY_ARM_FEATURE_CRC32 is 0.
+// However,most modern aarch54 CPUs do support the CRC32 extension.
+// Using __attribute__((target("+crc"))) lets the compiler emit the crc32*
+// instructions even without the global -march flag, and we gate the code
+// path on a runtime HWCAP check so that it is only used when the CPU actuallly
+// supports it.
+
+FOLLY_TARGET_ATTRIBUTE("+crc")
+static uint32_t crc32_hw_rt(
+    const uint8_t* data, size_t nbytes, uint32_t startingChecksum) {
+  uint32_t crc = startingChecksum;
+  while(nbytes >= 8) {
+    uint64_t val = 0;
+    std::memcpy(&val, data, 8);
+    asm volatile("crc32x %w0, %w0, %x1" : "+r"(crc) : "r"(val));
+    nbytes -= 8;
+    data += 8;
+  }
+
+  while(nbytes >= 4) {
+    uint32_t val = 0;
+    std::memcpy(&val, data, 4);
+    asm volatile("crc32w %w0, %w0, %w1" : "+r"(crc) : "r"(val));
+    nbytes -= 4;
+    data += 4;
+  }
+  if (nbytes >= 2) {
+    uint16_t val = 0;
+    std::memcpy(&val, data, 2);
+    asm volatile("crc32h %w0, %w0, %w1" : "+r"(crc) : "r"(val));
+    nbytes -= 2;
+    data += 2;
+  }
+  if (nbytes >= 1) {
+    asm volatile("crc32b %w0, %w0, %w1" : "+r"(crc) : "r"(*data));
+  }
+  return crc;
+}
+
+static bool aarch64_crc32_supported() {
+  static bool supported = [] {
+    ElfHwCaps caps;
+    return caps.aarch64_crc32();
+  }();
+  return supported;
+}
+
+uint32_t crc32_hw(
+    const uint8_t* data, size_t nbytes, uint32_t startingChecksum) {
+  if (aarch64_crc32_supported()) {
+    return crc32_hw_rt(data, nbytes, startingChecksum);
+  } 
+  return crc32_sw(data, nbytes, startingChecksum);
+}
+
+bool crc32c_hw_supported() {
+  return aarch64_crc32_supported();
+}
+
+bool crc32c_hw_supported_sse42() {
+  return false;
+}
+
+bool crc32c_hw_supported_avx512() {
+  return false;
+}
+
+bool crc32_hw_supported() {
+  return aarch64_crc32_supported();
+}
+
+bool crc32c_hw_supported_neon() {
+  return false;
+}
+
+bool crc32_hw_supported_neon_eor3_sha3() {
+  return false;
+}
+
+bool crc32c_hw_supported_neon_eor3_sha3() {
+  return false;
+}
+
+#else // !FOLLY_AARCH64
+
 uint32_t crc32_hw(
     const uint8_t* /* data */,
     size_t /* nbytes */,
@@ -281,6 +374,7 @@ bool crc32_hw_supported_neon_eor3_sha3() {
 bool crc32c_hw_supported_neon_eor3_sha3() {
   return false;
 }
+#endif // FOLLY_AARCH64
 #endif
 
 namespace {
