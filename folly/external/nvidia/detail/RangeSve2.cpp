@@ -110,22 +110,16 @@ size_t qfind_first_byte_of_sve2(
     pg = svwhilelt_b8(index, std::min(index+16, haystack.size()));
     arr1 = svld1_u8(pg, reinterpret_cast<uint8_t const*>(haystack.data()+index));
 
-    // Loop through the needles in groups of 16 at a time.
+    // Loop through the needles in groups of 16 at a time. Accumulate the matches
+    // of all groups, since a later group may match earlier in this chunk.
+    svbool_t pm = svpfalse_b();
     size_t j = 0;
     pn = svwhilelt_b8(0, 16);  // pn = ptrue VL16
     for (; j+16 <= needles.size(); j += 16) {
       // Load them.
       arr2 = svld1_u8(pn, reinterpret_cast<uint8_t const*>(needles.data()+j));
 
-      // Carry the match.
-      pc = svmatch_u8(pg, arr1, arr2);
-
-      // If any match is found count and return the index of the first match
-      // via a sequence of brkb+cntp.
-      if (svptest_any(pg, pc)) {
-        pc = svbrkb_z(pg, pc);
-        return index+svcntp_b8(pg, pc);
-      }
+      pm = svorr_b_z(pg, pm, svmatch_u8(pg, arr1, arr2));
     }
 
     // Handle remainder needles.
@@ -136,11 +130,14 @@ size_t qfind_first_byte_of_sve2(
       arr2 = svld1_u8(pn, reinterpret_cast<uint8_t const*>(needles.data()+j));
       arr2 = svsel(pn, arr2, svdup_lane(arr2, 0));
 
-      pc = svmatch_u8(pg, arr1, arr2);
-      if (svptest_any(pg, pc)) {
-        pc = svbrkb_z(pg, pc);
-        return index+svcntp_b8(pg, pc);
-      }
+      pm = svorr_b_z(pg, pm, svmatch_u8(pg, arr1, arr2));
+    }
+
+    // If any match is found count and return the index of the first match
+    // via a sequence of brkb+cntp.
+    if (svptest_any(pg, pm)) {
+      pc = svbrkb_z(pg, pm);
+      return index+svcntp_b8(pg, pc);
     }
   }
 

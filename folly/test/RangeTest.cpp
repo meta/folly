@@ -1047,6 +1047,23 @@ TYPED_TEST(NeedleFinderTest, Needles256) {
   }
 }
 
+// SIMD implementations may search for the needles in groups. The first match in
+// the haystack has to win, whichever group its needle is in.
+TYPED_TEST(NeedleFinderTest, FirstMatchAcrossNeedleGroups) {
+  string needles;
+  for (char c = 1; c <= 64; ++c) {
+    needles.push_back(c);
+  }
+  for (size_t pos : {0, 5, 14, 15, 20}) {
+    for (char first : needles) {
+      for (char second : needles) {
+        string s = string(pos, 'X') + first + second;
+        EXPECT_EQ(pos, this->find_first_byte_of(s, needles));
+      }
+    }
+  }
+}
+
 TYPED_TEST(NeedleFinderTest, Base) {
   for (size_t i = 0; i < 32; ++i) {
     for (int j = 0; j < 32; ++j) {
