@@ -157,13 +157,17 @@ void recursiveAddTest(folly::Executor& parent) {
 
   int i = 0;
   std::function<void()> lambda = [&] {
-    if (i < 10) {
+    // Advance at callback entry and use the old value below. The waiter may
+    // return once the baton is posted, destroying i, so i must not be touched
+    // after that point.
+    const auto index = i++;
+    if (index < 10) {
       // make this extra vulnerable to concurrent execution
       values.push_back(0);
       sleepMs(10);
-      values.back() = i;
+      values.back() = index;
       executor->add(lambda);
-    } else if (i < 12) {
+    } else if (index < 12) {
       // Below we will post this lambda three times to the executor. When
       // executed, the lambda will re-post itself during the first ten
       // executions. Afterwards we do nothing twice (this else-branch), and
@@ -171,7 +175,6 @@ void recursiveAddTest(folly::Executor& parent) {
     } else {
       finished_baton.post();
     }
-    ++i;
   };
 
   executor->add(lambda);
