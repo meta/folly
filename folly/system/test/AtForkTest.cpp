@@ -16,6 +16,8 @@
 
 #include <folly/system/AtFork.h>
 
+#include <sys/wait.h>
+
 #include <atomic>
 #include <mutex>
 #include <thread>
