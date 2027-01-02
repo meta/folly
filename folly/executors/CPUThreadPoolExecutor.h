@@ -201,7 +201,7 @@ class CPUThreadPoolExecutor
   std::array<std::atomic<folly::QueueObserver*>, UCHAR_MAX + 1> queueObservers_;
   std::unique_ptr<folly::QueueObserverFactory> queueObserverFactory_{
       createQueueObserverFactory()};
-  std::atomic<size_t> threadsToStop_{0};
+  std::atomic<uint64_t> stopState_{0};
   Options::Blocking prohibitBlockingOnThreadPools_ = Options::Blocking::allow;
 };
 

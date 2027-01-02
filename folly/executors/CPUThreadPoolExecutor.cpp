@@ -218,7 +218,7 @@ CPUThreadPoolExecutor::~CPUThreadPoolExecutor() {
   deregisterThreadPoolExecutor(this);
   stop();
   destroyTaskObservers();
-  CHECK(threadsToStop_ == 0);
+  CHECK((stopState_.load() & 0xFFFFFFFFull) == 0);
   if (getNumPriorities() == 1) {
     delete queueObservers_[0];
   } else {
@@ -314,18 +314,36 @@ CPUThreadPoolExecutor::getTaskQueue() {
 
 // Does not need threadListLock_ lock.
 bool CPUThreadPoolExecutor::shouldStopThread(bool isPoison) {
-  auto threadsToStop = threadsToStop_.load(std::memory_order_relaxed);
+  constexpr uint64_t kMask = 0xFFFFFFFFull;
+  constexpr uint64_t kStaleOne = 1ull << 32;
+  auto s = stopState_.load(std::memory_order_relaxed);
+  bool stop;
+  uint64_t desired;
   do {
-    if (threadsToStop == 0 ||
-        // If we're joining, do not allow early stopping: only stop threads when
-        // a poison task is received.
-        (!isPoison && isJoin_.load(std::memory_order_acquire))) {
-      return false;
+    uint64_t toStop = s & kMask;
+    uint64_t stale = s >> 32;
+    if (isPoison) {
+      if (stale > 0) {
+        desired = s - kStaleOne;
+        stop = false;
+      } else if (toStop > 0) {
+        desired = s - 1;
+        stop = true;
+      } else {
+        return false;
+      }
+    } else {
+      if (toStop == 0 || isJoin_.load(std::memory_order_acquire)) {
+        return false;
+      }
+      desired = s - 1 + kStaleOne;
+      stop = true;
     }
-  } while (!threadsToStop_.compare_exchange_weak(
-      threadsToStop, threadsToStop - 1, std::memory_order_relaxed));
-  return true;
+  } while (!stopState_.compare_exchange_weak(
+      s, desired, std::memory_order_relaxed));
+  return stop;
 }
+
 
 // threadListLock_ must be writelocked.
 void CPUThreadPoolExecutor::stopThread(const ThreadPtr& thread) {
@@ -393,7 +411,7 @@ void CPUThreadPoolExecutor::threadRun(ThreadPtr thread) {
 }
 
 void CPUThreadPoolExecutor::stopThreads(size_t n) {
-  threadsToStop_ += n;
+  stopState_ += n;
   for (size_t i = 0; i < n; i++) {
     taskQueue_->addWithPriority(CPUTask(), Executor::LO_PRI);
   }

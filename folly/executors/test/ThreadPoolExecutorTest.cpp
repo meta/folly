@@ -1617,6 +1617,8 @@ TEST(ThreadPoolExecutorTest, AddImplNoThreadsAndCreationFails) {
   exe.stop();
 }
 
+
+
 TEST(ThreadPoolExecutorTest, SetNumThreadsNoOpOnFailure_CPU) {
   auto delegate = std::make_shared<NamedThreadFactory>("test");
   auto factory = std::make_shared<FailingThreadFactory>(delegate, 100);
@@ -1646,6 +1648,38 @@ TEST(ThreadPoolExecutorTest, SetNumThreadsNoOpOnFailure_CPU) {
 
   exe.removeObserver(observer);
   exe.join();
+}
+
+TEST(ThreadPoolExecutorTest, JoinIgnoresStalePoison_CPU) {
+  CPUThreadPoolExecutor exe(2);
+  folly::Baton<> startedA, startedB, releaseA, releaseB;
+  exe.add([&] { startedA.post(); releaseA.wait(); });
+  exe.add([&] { startedB.post(); releaseB.wait(); });
+  startedA.wait();
+  startedB.wait();
+
+  // Shrink to 1 thread while both are busy: poison is queued.
+  std::thread shrink([&] { exe.setNumThreads(1); });
+  while (exe.numActiveThreads() != 1) {
+    std::this_thread::yield();
+  }
+
+  releaseA.post();   // A finishes its task and consumes threadsToStop_
+  shrink.join();
+
+  constexpr int kTasks = 10;
+  std::atomic<int> ran{0};
+  for (int i = 0; i < kTasks; i++) {
+    exe.add([&] { ran.fetch_add(1); });
+  }
+
+  std::thread joiner([&] { exe.join(); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+  releaseB.post();
+  joiner.join();
+
+  EXPECT_EQ(kTasks, ran.load());
 }
 
 TEST(ThreadPoolExecutorTest, SetNumThreadsNoOpOnFailure_IO) {
