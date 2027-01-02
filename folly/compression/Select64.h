@@ -72,6 +72,14 @@ inline uint64_t select64(uint64_t x, uint64_t k) {
   constexpr uint64_t kOnesStep4 = 0x1111111111111111ULL;
   constexpr uint64_t kOnesStep8 = 0x0101010101010101ULL;
   constexpr uint64_t kMSBsStep8 = 0x80ULL * kOnesStep8;
+  constexpr bool kHasScalarPopcount =
+#if defined(__POPCNT__) || defined(__ARM_FEATURE_CSSC)
+      true;
+#elif FOLLY_X64 || defined(__i386__)
+      std::is_base_of_v<compression::instructions::Nehalem, Instructions>;
+#else
+      kIsArchRISCVZbb;
+#endif
 
   auto s = x;
   s = s - ((s & 0xA * kOnesStep4) >> 1);
@@ -81,7 +89,12 @@ inline uint64_t select64(uint64_t x, uint64_t k) {
 
   uint64_t kStep8 = k * kOnesStep8;
   uint64_t geqKStep8 = (((kStep8 | kMSBsStep8) - byteSums) & kMSBsStep8);
-  uint64_t place = Instructions::popcount(geqKStep8) * 8;
+  uint64_t place;
+  if constexpr (kHasScalarPopcount) {
+    place = Instructions::popcount(geqKStep8) * 8;
+  } else {
+    place = (((geqKStep8 >> 7) * kOnesStep8) >> 53) & ~uint64_t(7);
+  }
   uint64_t byteRank = k - (((byteSums << 8) >> place) & uint64_t(0xFF));
   return place + detail::kSelectInByte[byteRank][((x >> place) & 0xFF)];
 }
