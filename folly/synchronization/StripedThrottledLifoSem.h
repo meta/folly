@@ -17,6 +17,7 @@
 #pragma once
 
 #include <algorithm>
+#include <mutex>
 #include <optional>
 #include <tuple>
 
@@ -153,6 +154,14 @@ class StripedThrottledLifoSem {
     return consumePost(preferredStripeIdx);
   }
 
+  // During shutdown an empty scan can cause a worker to exit. A balancer
+  // moving a wakeup between stripes can temporarily hide the last post.
+  // Serialize this scan with transfers, leaving ordinary waits unchanged.
+  std::optional<size_t> try_wait_for_join(size_t preferredStripeIdx) {
+    std::lock_guard g(transferMutex_);
+    return try_wait(preferredStripeIdx);
+  }
+
   size_t wait(size_t preferredStripeIdx, const WaitOptions& opt = {}) {
     auto const deadline = std::chrono::steady_clock::time_point::max();
     auto res = try_wait_until(preferredStripeIdx, deadline, opt);
@@ -229,6 +238,7 @@ class StripedThrottledLifoSem {
     std::sort(donors.begin(), donors.end(), std::greater<>{});
     std::sort(recipients.begin(), recipients.end());
 
+    std::lock_guard g(transferMutex_);
     size_t transfers = 0;
     for (size_t i = 0; i < std::min(donors.size(), recipients.size()); ++i) {
       auto& from = stripes_[donors[i].second].sem;
@@ -296,6 +306,7 @@ class StripedThrottledLifoSem {
 
   const size_t numStripes_;
   Stripe* stripes_;
+  std::mutex transferMutex_;
 };
 
 class StripedThrottledLifoSemBalancer {

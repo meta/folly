@@ -371,12 +371,31 @@ void CPUThreadPoolExecutor::threadRun(ThreadPtr thread) {
     // by stopThreads().
     if (bool timeout = !task; FOLLY_UNLIKELY(timeout || !task->func_)) {
       std::unique_lock w{threadListLock_};
-      if (shouldStopThread(/* isPoison */ !timeout) ||
-          (timeout && tryTimeoutThread())) {
-        stopThread(thread);
-        return;
+      if (!timeout && isJoin_.load(std::memory_order_acquire)) {
+        // A local stripe can deliver poison before another stripe's work.
+        // Look past other workers' poison, then restore every wakeup still
+        // needed. Run the task outside the lock on the normal execution path.
+        size_t extraPoison = 0;
+        while (auto pending = taskQueue_->tryTakeForJoin()) {
+          if (pending->func_) {
+            task = std::move(pending);
+            ++extraPoison; // This worker still needs a shutdown marker.
+            break;
+          }
+          ++extraPoison;
+        }
+        for (size_t i = 0; i < extraPoison; ++i) {
+          taskQueue_->addWithPriority(CPUTask(), Executor::LO_PRI);
+        }
       }
-      continue;
+      if (timeout || !task->func_) {
+        if (shouldStopThread(/* isPoison */ !timeout) ||
+            (timeout && tryTimeoutThread())) {
+          stopThread(thread);
+          return;
+        }
+        continue;
+      }
     }
 
     if (auto queueObserver = getQueueObserver(task->priority())) {

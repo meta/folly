@@ -72,6 +72,12 @@ class BlockingQueue {
   virtual folly::Optional<size_t> sizeGuessAtPriority(uint8_t /* index */) {
     return folly::none;
   }
+
+  // Queues without global priority ordering may deliver a low-priority
+  // shutdown marker ahead of pending work. Such queues can provide a
+  // probe that does not wait for new work. The caller must restore any
+  // shutdown markers needed by other workers before releasing the pool lock.
+  virtual folly::Optional<T> tryTakeForJoin() { return folly::none; }
 };
 
 } // namespace folly

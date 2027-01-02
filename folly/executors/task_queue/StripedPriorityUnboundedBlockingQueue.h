@@ -105,6 +105,13 @@ class StripedPriorityUnboundedBlockingQueue : public BlockingQueue<T> {
     return none;
   }
 
+  folly::Optional<T> tryTakeForJoin() override {
+    if (auto stripe = sem_.try_wait_for_join(getStripeIdx())) {
+      return dequeue(*stripe);
+    }
+    return none;
+  }
+
   size_t size() override { return sem_.valueGuess(); }
 
  private:
