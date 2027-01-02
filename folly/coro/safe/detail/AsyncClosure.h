@@ -591,7 +591,8 @@ auto async_closure_inner_coro_and_storage(auto&& make_inner_coro, BTup& b_tup) {
                 return std::type_identity<detected_or_t<
                     void*,
                     invoke_result_t,
-                    decltype(make_inner_coro),
+                    // Match the lvalue call below, not the caller's category
+                    decltype((make_inner_coro)),
                     decltype(async_closure_bind_inner_coro_arg<
                             StorageIs,
                             Bs,

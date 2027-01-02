@@ -991,6 +991,25 @@ CO_TEST(AsyncClosure, nowClosure) {
   EXPECT_EQ(1337, memberRes);
 }
 
+// A temporary callable whose `&&` overload makes a safe `closure_task`, and
+// whose `&` overload makes an unsafe `now_task`.  The closure calls it as an
+// lvalue, so the probe that picks its bindings must resolve `&` too, and give
+// the `now_task` the downgraded `after_cleanup_capture<int>`.  Probing `&&`
+// would give it `capture<int>`.
+struct LvalueCallMakesUnsafeTask {
+  static closure_task<bool> safeTask() { co_return false; }
+  closure_task<bool> operator()(auto) && { return safeTask(); }
+  now_task<bool> operator()(auto n) & {
+    co_return std::is_same_v<after_cleanup_capture<int>, decltype(n)>;
+  }
+};
+
+CO_TEST(AsyncClosure, nowClosureProbesLvalueCall) {
+  EXPECT_TRUE(
+      co_await async_now_closure(
+          bind::capture(7), LvalueCallMakesUnsafeTask{}));
+}
+
 CO_TEST(AsyncClosure, captureByReference) {
   // This demo uses an atomic because e.g. with async scopes, the inner tasks
   // might be concurrent -- and you can't move atomics, so you either need to
