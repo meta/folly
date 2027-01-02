@@ -18,6 +18,8 @@
 #include <folly/system/HardwareConcurrency.h>
 
 #include <atomic>
+#include <chrono>
+#include <thread>
 
 #include <folly/Random.h>
 #include <folly/executors/CPUThreadPoolExecutor.h>
@@ -37,7 +39,45 @@ struct RandomStripe {
   size_t numStripes() const { return 16; }
 };
 
+struct FixedStripe {
+  static FixedStripe& get() {
+    static thread_local FixedStripe instance;
+    return instance;
+  }
+
+  size_t current() const { return stripe; }
+  size_t numStripes() const { return 2; }
+  size_t stripe = 0;
+};
+
 } // namespace
+
+TEST(StripedPriorityUnboundedBlockingQueue, JoinDrainsRemoteStripe) {
+  folly::CPUThreadPoolExecutor pool(
+      std::make_pair(1, 1),
+      folly::StripedPriorityUnboundedBlockingQueue<
+          folly::CPUThreadPoolExecutor::CPUTask,
+          FixedStripe>::create(2));
+
+  // Keep the worker on stripe 0 until both the work on stripe 1 and the
+  // poison on stripe 0 are queued. Neither task can be taken while we wait.
+  pool.add([&] {
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (pool.getPendingTaskCount() < 2) {
+      ASSERT_LT(std::chrono::steady_clock::now(), deadline);
+      std::this_thread::yield();
+    }
+  });
+  bool ran = false;
+  FixedStripe::get().stripe = 1;
+  pool.add([&] { ran = true; });
+  FixedStripe::get().stripe = 0;
+  pool.join();
+
+  EXPECT_TRUE(ran);
+  EXPECT_EQ(pool.getPendingTaskCount(), 0);
+}
 
 TEST(StripedPriorityUnboundedBlockingQueue, SmokeTest) {
   const size_t kNumThreads = folly::available_concurrency();
